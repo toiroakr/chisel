@@ -959,9 +959,9 @@ class CoffCodeTest(unittest.TestCase):
         rel = b"".join(struct.pack("<IIH", pos, 0, kind) for pos, kind in relocations)
         return header + section + code + rel + bytes(18) + struct.pack("<I", len(strings) + 4) + strings
 
-    def compare(self, obj, exe=b"abcd1234efgh", arch="x64", section=".text", path="a/misc.obj"):
+    def compare(self, obj, exe=b"abcd1234efgh", arch="x64", section=".text", path="a/misc.obj", rva=4096):
         member = "libmingw32:misc.obj"
-        row = {"section": section, "member": member, "offset": 0, "bytes": 12, "rva": 4096,
+        row = {"section": section, "member": member, "offset": 0, "bytes": 12, "rva": rva,
                "sha256": hashlib.sha256(exe).hexdigest()}
         return audit.coff_code(exe, arch, [row], {member: path}, {"a/misc.obj": obj, "b/misc.obj": b"bad"})
 
@@ -1001,6 +1001,9 @@ class CoffCodeTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "opcode or register"):
             unaligned = b"abc" + struct.pack("<I", 0x94000000) + b"defgh"
             self.compare(self.obj(((3, 3),), 0xaa64, code=unaligned), unaligned, arch="arm64")
+        with self.assertRaisesRegex(RuntimeError, "Unaligned ARM64 code section"):
+            source = b"abcd" + struct.pack("<I", 0x94000000) + b"efgh"
+            self.compare(self.obj(((4, 3),), 0xaa64, code=source), source, arch="arm64", rva=4097)
 
     def test_rejects_inconsistent_section_and_relocation_inputs(self):
         for obj in (self.obj(machine=0xaa64), self.obj(((4, 0xffff),)), self.obj(((9, 4),)),

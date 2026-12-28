@@ -385,10 +385,11 @@ byte for byte, including the first and last spans. The table counts these
 whole bytes. In each ARM64 instruction the audit additionally compares the
 bits outside the relocation immediate. This checks 142,774 more bits in
 13,692 instructions. Four of the relocations are section-relative ADD
-instructions in `cxa_exception_storage.obj`: two add the high offset
-with a 12-bit shift and two add the low offset without a shift. The audit
-compares the shift along with the opcode and registers. The six types follow
-the [PE/COFF definitions](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#arm64-processors).
+instructions in `cxa_exception_storage.obj`. The reviewed executable has
+two high-offset ADDs with a 12-bit shift and two low-offset ADDs without a
+shift. The audit compares the shift along with the opcode and registers.
+The relocation type numbers are listed in the
+[PE/COFF format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#arm64-processors).
 
 Unknown types, overlapping fields, out-of-range fields and unaligned ARM64
 instructions fail the audit. The complete input and output hashes still

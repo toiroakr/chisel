@@ -375,6 +375,8 @@ def compare_coff(binary, arch, sections, contributors, objects, widths, *, initi
         if path not in pending:
             pending[path] = coff_sections(objects[path], arch, initialized=initialized)
         key = row["section"], row["bytes"]
+        if arm64_code and (row["rva"] % 4 or key[1] % 4):
+            raise RuntimeError(f"Unaligned ARM64 code section in {member}")
         if key not in pending[path]:
             raise RuntimeError(f"Missing or reused COFF section in {member}")
         start = row["offset"]
