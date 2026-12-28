@@ -33,8 +33,9 @@ async function current(run, api) {
 
 function cancelledNativeJobs(run, { jobs, total_count }) {
   if (!Array.isArray(jobs) || jobs.length !== total_count ||
-      jobs.some(j => j.status !== "completed" || j.run_id !== run.id ||
-        j.head_sha !== run.head_sha || j.run_attempt !== run.run_attempt)) return;
+      jobs.some(j => !isId(j.id) || j.status !== "completed" || j.run_id !== run.id ||
+        j.head_sha !== run.head_sha || j.run_attempt !== run.run_attempt) ||
+      new Set(jobs.map(j => j.id)).size !== jobs.length) return;
   const bad = jobs.filter(j => !["success", "skipped"].includes(j.conclusion));
   const cancelled = bad.filter(j => j.conclusion === "cancelled");
   if (bad.length !== cancelled.length + 1 ||
@@ -42,9 +43,9 @@ function cancelledNativeJobs(run, { jobs, total_count }) {
   const arm = cancelled.find(j => armLabels.includes(j.labels?.[0]));
   const intel = cancelled.find(j => j.labels?.[0] === intelLabel);
   if (!arm || cancelled.length !== (intel ? 2 : 1) ||
-      cancelled.some(j => !isId(j.id) || j.labels?.length !== 1 ||
+      cancelled.some(j => j.labels?.length !== 1 ||
         j.name !== "Native Manyan and Z3 (" + j.labels[0] + ")" ||
-        !Array.isArray(j.steps) || j.steps.length !== 0) || (intel && arm.id === intel.id)) return;
+        !Array.isArray(j.steps) || j.steps.length !== 0)) return;
   return intel ? [intel, arm] : [arm];
 }
 
@@ -61,11 +62,14 @@ async function acquisitionFailed(job, api) {
 
 async function inheritedArm(run, arm, jobs, api) {
   if (run.run_attempt < 2 || arm.runner_id !== null || arm.runner_name !== null ||
-      !(elapsed(arm.completed_at, arm.created_at) > 0) || arm.started_at !== arm.created_at ||
-      !jobs.some(job => job.name === "Native Manyan and Z3 (" + intelLabel + ")" &&
-        job.conclusion === "success" && job.labels?.length === 1 && job.labels[0] === intelLabel &&
-        isId(job.runner_id) && job.steps?.length > 0 &&
-        elapsed(arm.created_at, job.completed_at) > 0 && elapsed(arm.created_at, job.started_at) >= 0)) return;
+      !(elapsed(arm.completed_at, arm.created_at) > 0) || arm.started_at !== arm.created_at) return;
+  const intel = jobs.find(job => job.name === "Native Manyan and Z3 (" + intelLabel + ")" &&
+    job.conclusion === "success" && job.labels?.length === 1 && job.labels[0] === intelLabel &&
+    isId(job.runner_id) && job.steps?.length > 0 &&
+    elapsed(job.started_at, job.completed_at) > 0 && elapsed(arm.created_at, job.started_at) >= 0);
+  const aggregate = jobs.find(job => job.name === "check" && job.conclusion === "failure");
+  if (!intel || !isId(aggregate.runner_id) || !aggregate.steps?.some(step => step.conclusion === "failure") ||
+      !(elapsed(intel.completed_at, aggregate.started_at) >= 0)) return;
 
   const previous = { ...run, run_attempt: run.run_attempt - 1 };
   const history = await api("actions/runs/" + run.id + "/attempts/" + previous.run_attempt + "/jobs?per_page=100");
@@ -73,7 +77,7 @@ async function inheritedArm(run, arm, jobs, api) {
   // GitHub remints the skipped sibling's job with a new ID and creation time.
   // Only the original pair can establish that its cancellation was a queue expiry.
   if (pair?.length !== 2 || pair[1].name !== arm.name || pair[1].completed_at !== arm.completed_at ||
-      pair.some(job => !queueExpired(job))) return;
+      pair.some(job => !queueExpired(job)) || history.jobs.some(job => job.id === arm.id)) return;
   for (const job of pair) if (!await acquisitionFailed(job, api)) return;
   return pair[1];
 }

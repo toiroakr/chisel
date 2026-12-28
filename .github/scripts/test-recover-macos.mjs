@@ -11,13 +11,14 @@ function fixture() {
   const arm = { ...job, name: "Native Manyan and Z3 (macos-26)", id: 456,
     labels: ["macos-26"], conclusion: "cancelled", steps: [], runner_id: 0, runner_name: "",
     created_at: "2026-12-24T09:01:02Z", completed_at: "2026-12-24T09:16:06Z" };
-  const result = { total_count: 2, jobs: [arm, { ...job, name: "check", conclusion: "failure" }] };
+  const check = { ...job, id: 455, name: "check", conclusion: "failure" };
+  const result = { total_count: 2, jobs: [arm, check] };
   const pull = { state: "open", base: { ref: "main" },
     head: { repo: repository, ref: "feature/x", sha: run.head_sha } };
   const posts = [], calls = [];
   const annotations = [{ annotation_level: "failure",
     message: "The job was not acquired by Runner of type hosted even after multiple attempts" }];
-  const f = { run, arm, result, pull, posts, main: run.head_sha, after: run, calls, annotations,
+  const f = { run, arm, check, result, pull, posts, main: run.head_sha, after: run, calls, annotations,
     intelAnnotations: annotations };
   const api = async (path, method) => {
     calls.push(path);
@@ -122,6 +123,8 @@ function inheritedFixture() {
   Object.assign(f.arm, { id: 458, runner_id: null, runner_name: null, created_at: created, started_at: created });
   Object.assign(f.intel, { id: 459, runner_id: 18, steps: [{ name: "Set up job" }], conclusion: "success",
     started_at: "2026-12-24T10:00:10Z", completed_at: "2026-12-24T10:02:10Z" });
+  Object.assign(f.check, { id: 460, runner_id: 19, steps: [{ conclusion: "failure" }],
+    started_at: "2026-12-24T10:02:15Z" });
   return f;
 }
 
@@ -137,9 +140,14 @@ test("retry the current ARM64 job ID after Intel passes and GitHub carries over 
 
 test("do not treat a workflow cancellation as an inherited ARM64 expiry without matching history", async () => {
   for (const change of [
-    f => f.result.jobs.find(job => job.name === "check").conclusion = "cancelled",
+    f => f.check.conclusion = "cancelled",
+    f => f.check.runner_id = null,
+    f => f.check.steps = [],
+    f => f.check.started_at = f.intel.started_at,
     f => f.arm.runner_id = 0,
     f => f.arm.started_at = undefined,
+    f => f.arm.id = 456,
+    f => f.arm.id = f.intel.id,
     f => f.intel.steps = [],
     f => f.previous.jobs[0].completed_at = "2026-12-24T09:16:10Z",
     f => f.previous.jobs[0].head_sha = "b".repeat(40),
