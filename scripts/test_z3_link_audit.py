@@ -953,15 +953,16 @@ class MingwDataTest(unittest.TestCase):
 class CoffCodeTest(unittest.TestCase):
     def obj(self, relocations=((4, 4),), machine=0x8664, name=b".text", strings=b"", flags=0x60000020,
             code=b"abcd....efgh"):
-        size = 72 + 10 * len(relocations)
+        reloc_offset = 60 + len(code)
+        size = reloc_offset + 10 * len(relocations)
         header = struct.pack("<HHIIIHH", machine, 1, 0, size, 1, 0, 0)
-        section = struct.pack("<8s6I2HI", name, 0, 0, 12, 60, 72, 0, len(relocations), 0, flags)
+        section = struct.pack("<8s6I2HI", name, 0, 0, len(code), 60, reloc_offset, 0, len(relocations), 0, flags)
         rel = b"".join(struct.pack("<IIH", pos, 0, kind) for pos, kind in relocations)
         return header + section + code + rel + bytes(18) + struct.pack("<I", len(strings) + 4) + strings
 
     def compare(self, obj, exe=b"abcd1234efgh", arch="x64", section=".text", path="a/misc.obj", rva=4096):
         member = "libmingw32:misc.obj"
-        row = {"section": section, "member": member, "offset": 0, "bytes": 12, "rva": rva,
+        row = {"section": section, "member": member, "offset": 0, "bytes": len(exe), "rva": rva,
                "sha256": hashlib.sha256(exe).hexdigest()}
         return audit.coff_code(exe, arch, [row], {member: path}, {"a/misc.obj": obj, "b/misc.obj": b"bad"})
 
@@ -1001,9 +1002,12 @@ class CoffCodeTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "opcode or register"):
             unaligned = b"abc" + struct.pack("<I", 0x94000000) + b"defgh"
             self.compare(self.obj(((3, 3),), 0xaa64, code=unaligned), unaligned, arch="arm64")
+        source = b"abcd" + struct.pack("<I", 0x94000000) + b"efgh"
         with self.assertRaisesRegex(RuntimeError, "Unaligned ARM64 code section"):
-            source = b"abcd" + struct.pack("<I", 0x94000000) + b"efgh"
             self.compare(self.obj(((4, 3),), 0xaa64, code=source), source, arch="arm64", rva=4097)
+        short = source[:10]
+        with self.assertRaisesRegex(RuntimeError, "Unaligned ARM64 code section"):
+            self.compare(self.obj(((4, 3),), 0xaa64, code=short), short, arch="arm64")
 
     def test_rejects_inconsistent_section_and_relocation_inputs(self):
         for obj in (self.obj(machine=0xaa64), self.obj(((4, 0xffff),)), self.obj(((9, 4),)),
