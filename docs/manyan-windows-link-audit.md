@@ -154,6 +154,23 @@ agree for both replicas on both architectures. These checks cover the
 on-disk startup pointers only. They do not identify all inlined code,
 establish header attribution or resolve other relocation targets.
 
+### Resolving startup code relocations
+
+For the pinned `crt2.obj` text section, the audit also checks all 74 x64
+and 111 ARM64 code relocations. It resolves each COFF symbol through the
+linker map and checks the corresponding PE address. Locally defined
+symbols must come from `crt2.obj`. A symbol defined in the audited text
+section must also match its original offset from the section start.
+
+The check compares x64's signed RIP-relative displacements and ARM64's
+branch displacements, signed page deltas, and scaled load or store offsets
+against the mapped addresses. The prior code comparison covers the ARM64
+opcode and register bits. The audit pins each relocation's input offset,
+type, symbol, defining object, destination RVA and original addend. The
+two build replicas agree for both architectures. Imported calls resolve
+to the linked thunk or import slot. This check does not trace code in
+system DLLs or establish the source of inlined instructions.
+
 ### Matching initialized data to pinned sources
 
 The build checks 806 initialized bytes in the following ranges against
