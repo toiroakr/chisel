@@ -104,18 +104,24 @@ class ArchiveCodeTests(unittest.TestCase):
                 audit.compare_direct_code("x64", raw, bad, [[4, 4]])
 
     def test_arm64_direct_code_compares_every_bit_outside_its_relocation_field(self):
-        for kind, word, immediate in ((3, 0x94000000, 0x03ffffff), (4, 0x90000005, 0x60ffffe0),
-                                      (6, 0x910000a6, 0x003ffc00), (7, 0xf94000a6, 0x003ffc00)):
-            raw = struct.pack("<I", word)
+        examples = {
+            3: (0x03ffffff, (0x14000000, 0x94000000)),
+            4: (0x60ffffe0, (0x90000005, 0x9000001e)),
+            6: (0x003ffc00, (0x910000a6, 0x110000a6, 0x310000a6)),
+            7: (0x003ffc00, (0xf94000a6, 0x394000a6, 0x3d8000a6, 0x3dc000a6)),
+        }
+        for kind, (immediate, instructions) in examples.items():
             fields = [[0, kind]]
-            for bit in range(32):
-                linked = struct.pack("<I", word ^ (1 << bit))
-                with self.subTest(kind=kind, bit=bit):
-                    if (1 << bit) & immediate:
-                        audit.compare_direct_code("arm64", raw, linked, fields)
-                    else:
-                        with self.assertRaisesRegex(ValueError, "opcode or register"):
+            for word in instructions:
+                raw = struct.pack("<I", word)
+                for bit in range(32):
+                    linked = struct.pack("<I", word ^ (1 << bit))
+                    with self.subTest(kind=kind, word=hex(word), bit=bit):
+                        if (1 << bit) & immediate:
                             audit.compare_direct_code("arm64", raw, linked, fields)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "opcode or register"):
+                                audit.compare_direct_code("arm64", raw, linked, fields)
             with self.assertRaisesRegex(ValueError, "opcode or register"):
                 audit.compare_direct_code("arm64", b"\0" * 4, b"\0" * 4, fields)
 
