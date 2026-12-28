@@ -117,9 +117,16 @@ Each pair shows bytes compared out of bytes mapped.
 | ARM64 | `manyan-std.obj` | 28,760 / 36,048 | 16,490 / 18,506 |
 | ARM64 | `crt2.obj` | 716 / 1,160 | 0 / 144 |
 
-The comparison skips four bytes per code relocation, including the
-entire affected instruction on ARM64. It skips four or eight bytes per
-data relocation. All 18 mapped `crt2.obj` data fields are eight-byte
+The table counts whole code bytes outside relocation fields. The x64
+comparison skips the four-byte displacement in each code relocation.
+On ARM64 it checks the opcode and register bits of all 62,873 instructions
+with a code relocation, covering 831,994 additional bits across the three
+objects. Only the immediate bits for the branch, page base or page offset
+are excluded. The relocation types follow the
+[PE/COFF specification](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#arm64-processors).
+
+The data comparison skips four or eight bytes per relocation. All 18
+mapped `crt2.obj` data fields are eight-byte
 pointers. Their input and output hashes are pinned, but no unrelocated
 bytes remain to compare. The separate check below covers these 144 bytes
 per target.

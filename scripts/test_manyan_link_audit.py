@@ -95,7 +95,6 @@ class ArchiveCodeTests(unittest.TestCase):
         raw = b"abcd....efgh"
         linked = b"abcd1234efgh"
         audit.compare_direct_code("x64", raw, linked, [[4, 4]])
-        audit.compare_direct_code("arm64", raw, linked, [[4, 7]])
         for arch, fields in (("x64", [[4, 7]]), ("arm64", [[4, 14]]), ("arm64", [[3, 4]]),
                              ("x64", [[4, 4], [7, 4]]), ("x64", [[4, 4], [9, 4]]), ("x64", [])):
             with self.assertRaises(ValueError):
@@ -103,6 +102,22 @@ class ArchiveCodeTests(unittest.TestCase):
         for bad in (b"X" + linked[1:], linked[:-1] + b"X", linked[:-1]):
             with self.assertRaises(ValueError):
                 audit.compare_direct_code("x64", raw, bad, [[4, 4]])
+
+    def test_arm64_direct_code_compares_every_bit_outside_its_relocation_field(self):
+        for kind, word, immediate in ((3, 0x94000000, 0x03ffffff), (4, 0x90000005, 0x60ffffe0),
+                                      (6, 0x910000a6, 0x003ffc00), (7, 0xf94000a6, 0x003ffc00)):
+            raw = struct.pack("<I", word)
+            fields = [[0, kind]]
+            for bit in range(32):
+                linked = struct.pack("<I", word ^ (1 << bit))
+                with self.subTest(kind=kind, bit=bit):
+                    if (1 << bit) & immediate:
+                        audit.compare_direct_code("arm64", raw, linked, fields)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "opcode or register"):
+                            audit.compare_direct_code("arm64", raw, linked, fields)
+            with self.assertRaisesRegex(ValueError, "opcode or register"):
+                audit.compare_direct_code("arm64", b"\0" * 4, b"\0" * 4, fields)
 
     def test_direct_input_binds_text_data_and_relocations(self):
         name = "manyan.obj"
