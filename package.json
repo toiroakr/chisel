@@ -99,7 +99,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@politty/zod": "^0.10.0",
+    "@politty/zod": "^0.10.2",
     "@soasme/manyan": "0.33.2",
     "decimal.js": "^10.6.0",
     "temporal-spec": "^1.0.1",
