@@ -138,11 +138,17 @@ def symbol_key(symbol):
     return symbol.name, symbol["st_info"]["type"], symbol["st_size"]
 
 
-def linked_text(table, work, selected, ar_members):
+def linked_text(table, work, selected, ar_members, system_notices):
+    from collections import Counter
     from elftools.elf.elffile import ELFFile
+    from manyan_calls import check_system_code, system_relocations, system_targets
 
     mapped = mapped_text(table, work, selected)
     executable = ELFFile(io.BytesIO((work / "manyan").read_bytes()))
+    targets, tls = system_targets(executable)
+    system_members = {Path(name).stem + ".o" for name in system_notices}
+    kinds = Counter()
+    excluded = Counter()
     target = executable.get_section_by_name(".text")
     target_index = executable.get_section_index(".text")
     symbols = {}
@@ -159,6 +165,10 @@ def linked_text(table, work, selected, ar_members):
                 raise ValueError("Selected archive member changed before text comparison")
             obj = ELFFile(io.BytesIO(data))
             definitions = list(obj.get_section_by_name(".symtab").iter_symbols())
+            system = Path(archive).name == "libc.a" and member in system_members
+            if system:
+                layout = {s.name: mapped[archive, member, s.name] for s in obj.iter_sections()
+                          if (archive, member, s.name) in mapped}
             for index, section in enumerate(obj.iter_sections()):
                 size = section["sh_size"]
                 if not size or section["sh_flags"] & 6 != 6:
@@ -170,11 +180,28 @@ def linked_text(table, work, selected, ar_members):
                 candidates = [set(value - s["st_value"] for value in symbols[symbol_key(s)])
                               for s in definitions if s["st_shndx"] == index and symbol_key(s) in symbols]
                 delta, count = text_location(address, size, target["sh_addr"], len(text), candidates)
+                if system:
+                    if obj["e_machine"] != executable["e_machine"]:
+                        raise ValueError("Wrong Linux system object architecture")
+                    relocs = list(system_relocations(obj, index, targets, tls, layout))
+                    check_system_code(obj["e_machine"], section.data(), text[delta:delta + size], address, relocs)
+                    kinds.update(r[1] for r in relocs)
+                    excluded.update(r[1] for r in relocs if r[3] is None)
                 records.append({"archive": archive, "member": member, "section": section.name,
                                 "address": address, "offset": target["sh_offset"] + delta, "bytes": size,
                                 "symbolCandidates": count,
                                 "inputSha256": hashlib.sha256(section.data()).hexdigest(),
                                 "linkedSha256": hashlib.sha256(text[delta:delta + size]).hexdigest()})
+    expected = {
+        "EM_X86_64": {2: 109, 4: 237, 22: 71},
+        "EM_AARCH64": {275: 43, 277: 49, 282: 6, 283: 242, 286: 2, 311: 82, 312: 82, 541: 71, 542: 71},
+    }
+    address_fields = {
+        "EM_X86_64": {2: 104},
+        "EM_AARCH64": {275: 42, 277: 48, 286: 2, 311: 82, 312: 82},
+    }
+    if kinds != expected[executable["e_machine"]] or excluded != address_fields[executable["e_machine"]]:
+        raise ValueError("Unexpected Linux system relocation counts")
     return checked_text(records, mapped)
 
 
@@ -478,7 +505,7 @@ def relink(arch, inputs, snapshot, index, save_relink_inputs=None):
         table = (work / "link.map").read_text()
         loaded = link_inputs(table, work, root, arch)
         selected = selected_members(table, trace, loaded, work, observer["ar_members"])
-        text = linked_text(table, work, selected, observer["ar_members"])
+        text = linked_text(table, work, selected, observer["ar_members"], observer["LINUX_SYSTEM_NOTICES"])
         observer["check_linked_libc"](text)
         report = {"architecture": arch, "manyanCommit": SOURCE, "sources": sources, "snapshot": snapshot,
                 "selectedMembers": selected,

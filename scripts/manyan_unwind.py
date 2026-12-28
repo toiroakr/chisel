@@ -20,7 +20,8 @@ ARM64 = {
                              ".rodata": 0x66c868, ".rodata.cst8": 0x6540d8, ".rodata.cst16": 0x6542b0},
     "unwind-c.o": {".text": 0x628040},
 }
-X64_PLT = {"memcpy": 0x401050, "memmove": 0x401040, "strlen": 0x401260}
+X64_PLT = {"memcpy": 0x401050, "memmove": 0x401040, "strlen": 0x401260,
+           "__strchrnul": 0x401110, "__mempcpy": 0x4011f0}
 ARM64_PLT = {"memcpy": 0x400280, "memmove": 0x400270, "memset": 0x4002a0, "strlen": 0x4002b0}
 
 

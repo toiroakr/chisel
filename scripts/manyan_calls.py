@@ -123,6 +123,104 @@ def relax_tls(machine, original, address, changes):
     return relocate(machine, code, address, calls) if calls else bytes(code)
 
 
+def system_targets(image):
+    from manyan_unwind import indirections
+
+    table = image.get_section_by_name(".symtab")
+    stubs, _ = indirections(image, table, image["e_machine"] == "EM_AARCH64")
+    targets = {}
+    for sym in table.iter_symbols():
+        if not isinstance(sym["st_shndx"], int):
+            continue
+        kind = "STT_LOOS" if sym.name in stubs else "STT_FUNC"
+        valid = (sym["st_info"]["type"] == kind and sym["st_info"]["bind"] in ("STB_GLOBAL", "STB_WEAK")
+                 and code_section(image, sym))
+        targets[sym.name] = stubs.get(sym.name, sym["st_value"]) if valid and sym.name not in targets else None
+    return targets, thread_offsets(image)
+
+
+def system_relocations(obj, index, targets, tls, layout):
+    machine = obj["e_machine"]
+    for section in obj.iter_sections():
+        if not isinstance(section, RelocationSection) or section["sh_info"] != index:
+            continue
+        table = obj.get_section(section["sh_link"])
+        if not section.is_RELA() or table.name != ".symtab":
+            raise ValueError("Unexpected Linux system relocation table")
+        for rel in section.iter_relocations():
+            kind = rel["r_info_type"]
+            ref = table.get_symbol(rel["r_info_sym"])
+            target = None
+            if kind in TLS_TYPES[machine]:
+                values = tls.get(ref.name, [])
+                if (len(values) != 1 or values[0] is None or ref["st_info"]["type"] != "STT_TLS"
+                        or ref["st_info"]["bind"] != "STB_GLOBAL"):
+                    raise ValueError("Ambiguous Linux system TLS symbol")
+                target = values[0]
+            elif kind in ((4,) if machine == "EM_X86_64" else (282, 283)):
+                target = targets.get(ref.name)
+                if not ref.name or target is None or ref["st_info"]["bind"] not in ("STB_GLOBAL", "STB_WEAK"):
+                    raise ValueError("Ambiguous Linux system branch target")
+            elif isinstance(ref["st_shndx"], int):
+                source = obj.get_section(ref["st_shndx"])
+                if source["sh_flags"] & 4:
+                    location = layout.get(source.name)
+                    if (not location or location[1] != source["sh_size"] or ref["st_value"]
+                            or ref["st_info"]["type"] != "STT_SECTION"):
+                        raise ValueError("Unknown Linux system code reference")
+                    target = location[0]
+                    displacement = rel["r_addend"] + (4 if machine == "EM_X86_64" else 0)
+                    if not 0 <= displacement < location[1]:
+                        raise ValueError("Linux system reference outside code section")
+            yield rel["r_offset"], kind, rel["r_addend"], target, ref.name
+
+
+def check_system_code(machine, original, linked, address, relocations):
+    from manyan_unwind import arm_word
+
+    x64 = machine == "EM_X86_64"
+    if len(original) != len(linked) or (not x64 and (len(original) % 4 or address % 4)):
+        raise ValueError("Invalid Linux system section layout")
+    expected = bytearray(original)
+    changes = []
+    end = 0
+    for offset, kind, addend, target, name in sorted(relocations, key=lambda r: r[0]):
+        prefix = {4: 1, 22: 3}.get(kind, 0) if x64 else 0
+        if x64 and kind == 2 and target is not None:
+            prefix = 1 if offset and original[offset - 1] == 0xe9 else 2
+        if offset - prefix < end or offset + 4 > len(original) or (not x64 and offset % 4):
+            raise ValueError("Invalid Linux system relocation extent")
+        end = offset + 4
+        if x64 and kind == 2 and target is not None:
+            delta = target + addend - address - offset
+            if (original[offset - prefix:offset] not in (b"\xe9", b"\x0f\x84")
+                    or original[offset:end] != bytes(4) or addend != -4 or not -(1 << 31) <= delta < 1 << 31):
+                raise ValueError("Unexpected Linux system cold branch")
+            struct.pack_into("<i", expected, offset, delta)
+            continue
+        if not x64 and kind in (275, 277) and target is not None:
+            word = struct.unpack_from("<I", original, offset)[0]
+            struct.pack_into("<I", expected, offset, arm_word(word, kind, address + offset, target + addend))
+            continue
+        if target is not None:
+            changes.append((offset, kind, addend, target, name))
+            continue
+        if x64:
+            mask = {2: 0xffffffff}.get(kind)
+        else:
+            mask = {275: 0x60ffffe0, 311: 0x60ffffe0, 277: 0x3ffc00, 286: 0x3ffc00, 312: 0x3ffc00}.get(kind)
+        if mask is None or struct.unpack_from("<I", original, offset)[0] & mask:
+            raise ValueError("Unexpected Linux system address field")
+        value = struct.unpack_from("<I", linked, offset)[0] & mask
+        struct.pack_into("<I", expected, offset, struct.unpack_from("<I", original, offset)[0] | value)
+    if any(r[1] in TLS_TYPES[machine] for r in changes):
+        expected = relax_tls(machine, expected, address, changes)
+    elif changes:
+        expected = relocate(machine, expected, address, [r[:4] for r in changes])
+    if expected != linked:
+        raise ValueError("Linux system code differs from linked text")
+
+
 def branches(obj, symbol, targets, tls=None):
     table = obj.get_section_by_name(".symtab")
     branch_types = {"EM_X86_64": (4,), "EM_AARCH64": (282, 283)}[obj["e_machine"]]
