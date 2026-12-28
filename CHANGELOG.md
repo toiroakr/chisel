@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.36
+
+### Patch Changes
+
+- 92e8a61: Update the CLI dependency `@politty/zod` to 0.10.2.
+
 ## 0.9.35
 
 ### Patch Changes
