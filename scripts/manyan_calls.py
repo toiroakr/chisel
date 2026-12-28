@@ -139,7 +139,7 @@ def system_targets(image):
     return targets, thread_offsets(image)
 
 
-def system_relocations(obj, index, targets, tls):
+def system_relocations(obj, index, targets, tls, layout):
     machine = obj["e_machine"]
     for section in obj.iter_sections():
         if not isinstance(section, RelocationSection) or section["sh_info"] != index:
@@ -161,10 +161,23 @@ def system_relocations(obj, index, targets, tls):
                 target = targets.get(ref.name)
                 if not ref.name or target is None or ref["st_info"]["bind"] not in ("STB_GLOBAL", "STB_WEAK"):
                     raise ValueError("Ambiguous Linux system branch target")
+            elif isinstance(ref["st_shndx"], int):
+                source = obj.get_section(ref["st_shndx"])
+                if source["sh_flags"] & 4:
+                    location = layout.get(source.name)
+                    if (not location or location[1] != source["sh_size"] or ref["st_value"]
+                            or ref["st_info"]["type"] != "STT_SECTION"):
+                        raise ValueError("Unknown Linux system code reference")
+                    target = location[0]
+                    displacement = rel["r_addend"] + (4 if machine == "EM_X86_64" else 0)
+                    if not 0 <= displacement < location[1]:
+                        raise ValueError("Linux system reference outside code section")
             yield rel["r_offset"], kind, rel["r_addend"], target, ref.name
 
 
 def check_system_code(machine, original, linked, address, relocations):
+    from manyan_unwind import arm_word
+
     x64 = machine == "EM_X86_64"
     if len(original) != len(linked) or (not x64 and (len(original) % 4 or address % 4)):
         raise ValueError("Invalid Linux system section layout")
@@ -173,9 +186,22 @@ def check_system_code(machine, original, linked, address, relocations):
     end = 0
     for offset, kind, addend, target, name in sorted(relocations, key=lambda r: r[0]):
         prefix = {4: 1, 22: 3}.get(kind, 0) if x64 else 0
+        if x64 and kind == 2 and target is not None:
+            prefix = 1 if offset and original[offset - 1] == 0xe9 else 2
         if offset - prefix < end or offset + 4 > len(original) or (not x64 and offset % 4):
             raise ValueError("Invalid Linux system relocation extent")
         end = offset + 4
+        if x64 and kind == 2 and target is not None:
+            delta = target + addend - address - offset
+            if (original[offset - prefix:offset] not in (b"\xe9", b"\x0f\x84")
+                    or original[offset:end] != bytes(4) or addend != -4 or not -(1 << 31) <= delta < 1 << 31):
+                raise ValueError("Unexpected Linux system cold branch")
+            struct.pack_into("<i", expected, offset, delta)
+            continue
+        if not x64 and kind in (275, 277) and target is not None:
+            word = struct.unpack_from("<I", original, offset)[0]
+            struct.pack_into("<I", expected, offset, arm_word(word, kind, address + offset, target + addend))
+            continue
         if target is not None:
             changes.append((offset, kind, addend, target, name))
             continue

@@ -9,6 +9,44 @@ from manyan_calls import (branches, branch_summary, check_system_code, relax_tls
 
 
 class SystemCodeTests(unittest.TestCase):
+    def test_executable_reference_requires_an_exact_section_mapping(self):
+        obj = MagicMock()
+        obj.__getitem__.return_value = "EM_X86_64"
+        section = MagicMock(spec=RelocationSection)
+        section.__getitem__.side_effect = {"sh_info": 1, "sh_link": 2}.__getitem__
+        section.is_RELA.return_value = True
+        section.iter_relocations.return_value = [{"r_info_type": 2, "r_info_sym": 4, "r_addend": -4, "r_offset": 1}]
+        obj.iter_sections.return_value = [section]
+        table, cold = MagicMock(), MagicMock()
+        table.name, cold.name = ".symtab", ".text.unlikely"
+        cold.__getitem__.side_effect = {"sh_flags": 6, "sh_size": 8}.__getitem__
+        obj.get_section.side_effect = {2: table, 3: cold}.__getitem__
+        ref = table.get_symbol.return_value
+        ref.name = ""
+        ref.__getitem__.side_effect = {"st_shndx": 3, "st_value": 0, "st_info": {"type": "STT_SECTION"}}.__getitem__
+        self.assertEqual(list(system_relocations(obj, 1, {}, {}, {cold.name: (0x800, 8)})),
+                         [(1, 2, -4, 0x800, "")])
+        for layout in ({}, {cold.name: (0x800, 9)}):
+            with self.assertRaisesRegex(ValueError, "Unknown Linux system code reference"):
+                list(system_relocations(obj, 1, {}, {}, layout))
+
+    def test_cross_section_branches_use_the_cold_section_address(self):
+        for opcode in (b"\xe9", b"\x0f\x84"):
+            original = opcode + bytes(4)
+            linked = opcode + struct.pack("<i", 0x800 - 0x1000 - len(original))
+            relocs = [(len(opcode), 2, -4, 0x800, "")]
+            check_system_code("EM_X86_64", original, linked, 0x1000, relocs)
+            with self.assertRaises(ValueError):
+                check_system_code("EM_X86_64", original, linked, 0x1001, relocs)
+
+    def test_arm_local_code_pointer_uses_the_mapped_text(self):
+        original = struct.pack("<II", 0x90000002, 0x91000042)
+        linked = struct.pack("<II", 0x90000002, 0x91000042 | (932 << 10))
+        relocs = [(0, 275, 932, 0x1000, ""), (4, 277, 932, 0x1000, "")]
+        check_system_code("EM_AARCH64", original, linked, 0x1000, relocs)
+        with self.assertRaises(ValueError):
+            check_system_code("EM_AARCH64", original, original, 0x1000, relocs)
+
     def test_x64_branch_beside_pc_relative_data(self):
         original = bytes.fromhex("e800000000488d0500000000")
         linked = bytes.fromhex("e8fb000000488d05aabbccdd")
@@ -63,7 +101,7 @@ class SystemCodeTests(unittest.TestCase):
         for kind in (4, 22):
             section.iter_relocations.return_value = [{"r_info_type": kind, "r_info_sym": 2}]
             with self.assertRaisesRegex(ValueError, "Ambiguous"):
-                list(system_relocations(obj, 1, {"symbol": None}, {"symbol": [-4, -8]}))
+                list(system_relocations(obj, 1, {"symbol": None}, {"symbol": [-4, -8]}, {}))
 
 
 class CallTests(unittest.TestCase):

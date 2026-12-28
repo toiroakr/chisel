@@ -1029,13 +1029,15 @@ The x64 report has 42 ranges totaling 17,098 bytes. ARM64 has 40 ranges
 totaling 17,480 bytes. The relink check requires all 40 members on each target.
 
 For these ranges the audit reconstructs 237 x64 branches and 248 ARM64
-branches from the input relocations and executable symbols. For indirect
+branches from the input relocations and executable symbols. The section
+map also resolves five x64 jumps into `.text.unlikely` and the ARM64
+instruction pair that forms a local code pointer in `spawni.o`. For indirect
 functions it checks the PLT stub and its resolver relocation. It also
 reconstructs 71 thread-local accesses on each target, including the paired
 instructions on ARM64. It compares the remaining code byte for byte except
-for 109 x64 PC-relative address fields and the immediate bits of 258 ARM64
+for 104 x64 PC-relative address fields and the immediate bits of 256 ARM64
 address instructions. The check preserves the ARM64 opcodes and register
-fields. It does not independently resolve those data addresses or identify
+fields. It does not independently resolve those addresses or identify
 which implementation a resolver selects at runtime.
 
 Several glibc source trees contain files with these names. The supplement
