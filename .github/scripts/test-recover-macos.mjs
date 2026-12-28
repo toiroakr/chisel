@@ -17,7 +17,8 @@ function fixture() {
   const posts = [], calls = [];
   const annotations = [{ annotation_level: "failure",
     message: "The job was not acquired by Runner of type hosted even after multiple attempts" }];
-  const f = { run, arm, result, pull, posts, main: run.head_sha, after: run, calls, annotations };
+  const f = { run, arm, result, pull, posts, main: run.head_sha, after: run, calls, annotations,
+    intelAnnotations: annotations };
   const api = async (path, method) => {
     calls.push(path);
     if (method === "POST") return posts.push(path);
@@ -26,7 +27,9 @@ function fixture() {
     if (path === "branches/main") return { commit: { sha: f.main } };
     if (path === "pulls?state=open&base=main&head=toiroakr%3Afeature%2Fx") return [pull];
     if (path === "actions/runs/123/attempts/" + run.run_attempt + "/jobs?per_page=100") return result;
+    if (path === "actions/runs/123/attempts/1/jobs?per_page=100") return f.previous;
     if (path === "check-runs/456/annotations?per_page=100") return f.annotations;
+    if (path === "check-runs/457/annotations?per_page=100") return f.intelAnnotations;
     assert.fail(path);
   };
   f.api = api;
@@ -77,12 +80,88 @@ test("ignore cancelled workflow, other failures, assigned jobs and ambiguous or 
   }
 });
 
-test("signal exhaustion without posting", async () => {
+function pairedFixture() {
   const f = fixture();
-  f.run.run_attempt = 5;
-  for (const job of f.result.jobs) job.run_attempt = 5;
-  await assert.rejects(f.execute(), /Retry limit/);
-  assert.deepEqual(f.posts, []);
+  f.intel = { ...f.arm, id: 457, labels: ["macos-15-intel"],
+    name: "Native Manyan and Z3 (macos-15-intel)" };
+  f.result.jobs.push(f.intel);
+  f.result.total_count++;
+  return f;
+}
+
+test("retry only Intel first when both macOS jobs have confirmed queue expiries", async () => {
+  const f = pairedFixture();
+  await f.execute();
+  assert.deepEqual(f.posts, ["actions/jobs/457/rerun"]);
+});
+
+test("reject a lone Intel expiry or a pair with missing evidence or another failure", async () => {
+  for (const change of [
+    f => f.arm.conclusion = "success",
+    f => f.arm.labels = undefined,
+    f => f.intelAnnotations = [],
+    f => f.intel.runner_id = 42,
+    f => f.intel.created_at = f.intel.completed_at,
+    f => f.intel.id = f.arm.id,
+    f => f.intel.conclusion = "failure",
+    f => f.run.conclusion = "cancelled",
+  ]) {
+    const f = pairedFixture();
+    change(f);
+    await f.execute();
+    assert.deepEqual(f.posts, [], change.toString());
+  }
+});
+
+function inheritedFixture() {
+  const f = pairedFixture();
+  f.previous = { total_count: f.result.total_count, jobs: f.result.jobs.map(job => ({ ...job })) };
+  Object.assign(f.run, { run_attempt: 2, conclusion: "cancelled" });
+  for (const job of f.result.jobs) job.run_attempt = 2;
+  const created = "2026-12-24T10:00:00Z";
+  Object.assign(f.arm, { id: 458, runner_id: null, runner_name: null, created_at: created, started_at: created });
+  Object.assign(f.intel, { id: 459, runner_id: 18, steps: [{ name: "Set up job" }], conclusion: "success",
+    started_at: "2026-12-24T10:00:10Z", completed_at: "2026-12-24T10:02:10Z" });
+  return f;
+}
+
+test("retry the current ARM64 job ID after Intel passes and GitHub carries over a proven expiry", async () => {
+  const f = inheritedFixture();
+  const api = (path, method) => path.startsWith("actions/workflows/check.yml/runs?")
+    ? { total_count: 1, workflow_runs: [f.run] } : f.api(path, method);
+  await scan(api, () => {});
+  assert.deepEqual(f.posts, ["actions/jobs/458/rerun"]);
+  assert.ok(f.calls.includes("check-runs/456/annotations?per_page=100"));
+  assert.ok(!f.calls.includes("check-runs/458/annotations?per_page=100"));
+});
+
+test("do not treat a workflow cancellation as an inherited ARM64 expiry without matching history", async () => {
+  for (const change of [
+    f => f.result.jobs.find(job => job.name === "check").conclusion = "cancelled",
+    f => f.arm.runner_id = 0,
+    f => f.arm.started_at = undefined,
+    f => f.intel.steps = [],
+    f => f.previous.jobs[0].completed_at = "2026-12-24T09:16:10Z",
+    f => f.previous.jobs[0].head_sha = "b".repeat(40),
+    f => f.previous.jobs[0].runner_name = "Mac",
+    f => f.previous.jobs.find(job => job.id === 457).conclusion = "success",
+    f => f.annotations = [],
+    f => f.after = { ...f.run, run_attempt: 3 },
+  ]) {
+    const f = inheritedFixture();
+    change(f);
+    await f.execute();
+    assert.deepEqual(f.posts, [], change.toString());
+  }
+});
+
+test("signal exhaustion without posting", async () => {
+  for (const [f, attempt] of [[fixture(), 5], [pairedFixture(), 4]]) {
+    f.run.run_attempt = attempt;
+    for (const job of f.result.jobs) job.run_attempt = attempt;
+    await assert.rejects(f.execute(), /Retry limit/);
+    assert.deepEqual(f.posts, []);
+  }
 });
 
 test("a newer run prevents stale recovery and a successful retry is reported", async () => {

@@ -54,11 +54,19 @@ duplicate ID, incomplete page or more than 1,000 results stops the scan
 without a retry. A maintainer can dispatch the same scan on
 main. It uses the default branch's script with no PR checkout, build, artifact or comment input. It
 checks the workflow ID, current same-repository PR head or main, and exact
-attempt. An isolated ARM cancellation with no runner, no steps, at least
+attempt. An ARM cancellation with no runner, no steps, at least
 14 minutes elapsed and GitHub's hosted runner acquisition failure annotation
 matches the roughly 15-minute queue expiries in #583.
-The aggregate must have failed. A cancelled workflow, assigned runner, real
-test failure, stale ref or incomplete job list does not qualify.
+The aggregate must have failed. If both macOS jobs have this same evidence,
+the scan requests Intel first and reserves a second attempt for ARM64. After
+Intel succeeds, GitHub can copy the cancelled ARM64 job into the new attempt
+with a new job ID, a null runner and a completion time from the earlier
+attempt. The scan can retry this job if its prior attempt has evidence of
+both expiries and the copied ARM64 result matches the original. GitHub may
+report the copied cancellation as the workflow conclusion even though the
+aggregate ran and failed. A manually cancelled workflow, assigned runner on
+a cancelled job, real test failure, stale ref or incomplete job list does
+not qualify.
 
 The script checks ref freshness just before requesting the job and its
 dependents, including the aggregate. GitHub's rerun API accepts a job ID,

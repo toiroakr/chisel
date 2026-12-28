@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 
 const repo = "toiroakr/chisel";
 const maxAttempts = 5;
+const armLabels = ["macos-15", "macos-26"];
+const intelLabel = "macos-15-intel";
 const isId = n => Number.isSafeInteger(n) && n > 0;
 const elapsed = (start, end) => (Date.parse(end) - Date.parse(start)) / 1000;
 
@@ -13,7 +15,8 @@ function eligible(run, trigger, workflowId) {
     run.repository?.full_name === repo && run.head_repository?.full_name === repo &&
     run.id === trigger.id && run.run_attempt === trigger.run_attempt &&
     run.head_sha === trigger.head_sha && /^[a-f0-9]{40}$/.test(run.head_sha) &&
-    run.status === "completed" && run.conclusion === "failure" &&
+    run.status === "completed" && run.conclusion === trigger.conclusion &&
+    ["failure", "cancelled"].includes(run.conclusion) &&
     isId(run.run_attempt) && !!run.head_branch &&
     (run.event === "pull_request" || (run.event === "push" && run.head_branch === "main"));
 }
@@ -28,22 +31,51 @@ async function current(run, api) {
     pulls[0].head.sha === run.head_sha && pulls[0].base.ref === "main";
 }
 
-// Only a completed failed run with the observed queue-expiry signature.
-// In particular, a cancelled *workflow* or a started test is never retried.
-export function stranded(run, { jobs, total_count }) {
+function cancelledNativeJobs(run, { jobs, total_count }) {
   if (!Array.isArray(jobs) || jobs.length !== total_count ||
       jobs.some(j => j.status !== "completed" || j.run_id !== run.id ||
         j.head_sha !== run.head_sha || j.run_attempt !== run.run_attempt)) return;
   const bad = jobs.filter(j => !["success", "skipped"].includes(j.conclusion));
-  if (bad.length !== 2 || !bad.some(j => j.name === "check" && j.conclusion === "failure")) return;
-  const job = bad.find(j => j.conclusion === "cancelled");
-  if (!job || !isId(job.id) || job.labels?.length !== 1 ||
-      !["macos-15", "macos-26"].includes(job.labels[0]) ||
-      job.name !== "Native Manyan and Z3 (" + job.labels[0] + ")" ||
-      job.runner_id !== 0 || job.runner_name !== "" ||
-      !Array.isArray(job.steps) || job.steps.length !== 0 ||
-      !(elapsed(job.created_at, job.completed_at) >= 840)) return;
-  return job;
+  const cancelled = bad.filter(j => j.conclusion === "cancelled");
+  if (bad.length !== cancelled.length + 1 ||
+      !bad.some(j => j.name === "check" && j.conclusion === "failure")) return;
+  const arm = cancelled.find(j => armLabels.includes(j.labels?.[0]));
+  const intel = cancelled.find(j => j.labels?.[0] === intelLabel);
+  if (!arm || cancelled.length !== (intel ? 2 : 1) ||
+      cancelled.some(j => !isId(j.id) || j.labels?.length !== 1 ||
+        j.name !== "Native Manyan and Z3 (" + j.labels[0] + ")" ||
+        !Array.isArray(j.steps) || j.steps.length !== 0) || (intel && arm.id === intel.id)) return;
+  return intel ? [intel, arm] : [arm];
+}
+
+function queueExpired(job) {
+  return job.runner_id === 0 && job.runner_name === "" &&
+    elapsed(job.created_at, job.completed_at) >= 840;
+}
+
+async function acquisitionFailed(job, api) {
+  const annotations = await api("check-runs/" + job.id + "/annotations?per_page=100");
+  return annotations.some(annotation => annotation.annotation_level === "failure" &&
+    annotation.message === "The job was not acquired by Runner of type hosted even after multiple attempts");
+}
+
+async function inheritedArm(run, arm, jobs, api) {
+  if (run.run_attempt < 2 || arm.runner_id !== null || arm.runner_name !== null ||
+      !(elapsed(arm.completed_at, arm.created_at) > 0) || arm.started_at !== arm.created_at ||
+      !jobs.some(job => job.name === "Native Manyan and Z3 (" + intelLabel + ")" &&
+        job.conclusion === "success" && job.labels?.length === 1 && job.labels[0] === intelLabel &&
+        isId(job.runner_id) && job.steps?.length > 0 &&
+        elapsed(arm.created_at, job.completed_at) > 0 && elapsed(arm.created_at, job.started_at) >= 0)) return;
+
+  const previous = { ...run, run_attempt: run.run_attempt - 1 };
+  const history = await api("actions/runs/" + run.id + "/attempts/" + previous.run_attempt + "/jobs?per_page=100");
+  const pair = cancelledNativeJobs(previous, history);
+  // GitHub remints the skipped sibling's job with a new ID and creation time.
+  // Only the original pair can establish that its cancellation was a queue expiry.
+  if (pair?.length !== 2 || pair[1].name !== arm.name || pair[1].completed_at !== arm.completed_at ||
+      pair.some(job => !queueExpired(job))) return;
+  for (const job of pair) if (!await acquisitionFailed(job, api)) return;
+  return pair[1];
 }
 
 async function retryRead(read, log, pause = delay) {
@@ -68,22 +100,28 @@ async function inspect(trigger, api, log) {
   if (run.run_attempt !== trigger.run_attempt || run.status !== "completed")
     return void log("Superseded or active attempt.");
   log("Run " + run.id + ", attempt " + run.run_attempt + ": " + run.conclusion);
-  if (run.conclusion !== "failure") return;
   const workflow = await api("actions/workflows/check.yml");
   if (!eligible(run, trigger, workflow.id)) return void log("Out of scope.");
   const result = await api(path + "/attempts/" + run.run_attempt + "/jobs?per_page=100");
-  const job = stranded(run, result);
-  if (!job) return void log("No isolated ARM64 queue expiry.");
-  const annotations = await api("check-runs/" + job.id + "/annotations?per_page=100");
-  if (!annotations.some(annotation => annotation.annotation_level === "failure" &&
-      annotation.message === "The job was not acquired by Runner of type hosted even after multiple attempts"))
-    return void log("No hosted runner acquisition failure annotation.");
-  log("Unassigned for " + elapsed(job.created_at, job.completed_at) + "s. No test steps started.");
+  const jobs = cancelledNativeJobs(run, result);
+  if (!jobs) return void log("No eligible macOS queue expiry.");
+  if (run.conclusion === "cancelled") {
+    if (jobs.length !== 1) return;
+    const original = await inheritedArm(run, jobs[0], result.jobs, api);
+    if (!original) return void log("No verified inherited ARM64 queue expiry.");
+    log("Inherited ARM64 job was unassigned for " + elapsed(original.created_at, original.completed_at) + "s.");
+  } else {
+    for (const job of jobs) {
+      if (!queueExpired(job) || !await acquisitionFailed(job, api))
+        return void log("No hosted runner acquisition failure for " + job.name + ".");
+      log(job.name + " was unassigned for " + elapsed(job.created_at, job.completed_at) + "s. No test steps started.");
+    }
+  }
   if (!eligible(await api(path), trigger, workflow.id) || !await current(run, api))
     return void log("Ref or attempt changed.");
-  if (run.run_attempt >= maxAttempts)
+  if (run.run_attempt + jobs.length > maxAttempts)
     throw Error("Retry limit reached. Inspect the queue and follow docs/native-ci.md.");
-  return job;
+  return jobs[0];
 }
 
 export async function recover(trigger, api, log, pause) {
@@ -127,7 +165,7 @@ export async function scan(api, log, now = Date.now()) {
     if (run.status !== "completed") continue;
     if (run.conclusion === "success" && run.run_attempt > 1)
       log("Run " + run.id + " aggregate passed on attempt " + run.run_attempt + ".");
-    if (run.conclusion !== "failure") continue;
+    if (!["failure", "cancelled"].includes(run.conclusion)) continue;
     try {
       if (!await retryRead(() => current(run, api), log)) continue;
       await recover(run, api, log);
