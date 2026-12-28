@@ -951,12 +951,13 @@ class MingwDataTest(unittest.TestCase):
 
 
 class CoffCodeTest(unittest.TestCase):
-    def obj(self, relocations=((4, 4),), machine=0x8664, name=b".text", strings=b"", flags=0x60000020):
+    def obj(self, relocations=((4, 4),), machine=0x8664, name=b".text", strings=b"", flags=0x60000020,
+            code=b"abcd....efgh"):
         size = 72 + 10 * len(relocations)
         header = struct.pack("<HHIIIHH", machine, 1, 0, size, 1, 0, 0)
         section = struct.pack("<8s6I2HI", name, 0, 0, 12, 60, 72, 0, len(relocations), 0, flags)
         rel = b"".join(struct.pack("<IIH", pos, 0, kind) for pos, kind in relocations)
-        return header + section + b"abcd....efgh" + rel + bytes(18) + struct.pack("<I", len(strings) + 4) + strings
+        return header + section + code + rel + bytes(18) + struct.pack("<I", len(strings) + 4) + strings
 
     def compare(self, obj, exe=b"abcd1234efgh", arch="x64", section=".text", path="a/misc.obj"):
         member = "libmingw32:misc.obj"
@@ -971,9 +972,35 @@ class CoffCodeTest(unittest.TestCase):
         for binary in (b"abcX1234efgh", b"abcd1234Xfgh"):
             with self.assertRaises(RuntimeError):
                 self.compare(self.obj(), binary)
-        item, = self.compare(self.obj(((4, 3),), 0xaa64, b"/4", b".text$long\0"),
-                             arch="arm64", section=".text$long")
+        source = b"abcd" + struct.pack("<I", 0x94000000) + b"efgh"
+        linked = b"abcd" + struct.pack("<I", 0x94000001) + b"efgh"
+        item, = self.compare(self.obj(((4, 3),), 0xaa64, b"/4", b".text$long\0", code=source),
+                             linked, arch="arm64", section=".text$long")
         self.assertEqual(item["compared"], 8)
+
+    def test_arm64_archive_code_checks_all_non_immediate_bits(self):
+        for kind, opcode, mask in (
+            (3, 0x94000000, 0x03ffffff), (4, 0x90000005, 0x60ffffe0),
+            (6, 0x910000a6, 0x003ffc00), (7, 0xf94000a6, 0x003ffc00),
+            (9, 0x91000100, 0x003ffc00), (10, 0x91400108, 0x003ffc00),
+        ):
+            source = b"abcd" + struct.pack("<I", opcode) + b"efgh"
+            obj = self.obj(((4, kind),), 0xaa64, code=source)
+            for bit in range(32):
+                word = opcode ^ (1 << bit)
+                linked = b"abcd" + struct.pack("<I", word) + b"efgh"
+                with self.subTest(kind=kind, bit=bit):
+                    if (1 << bit) & mask:
+                        self.compare(obj, linked, arch="arm64")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "opcode or register"):
+                            self.compare(obj, linked, arch="arm64")
+            wrong_opcode = b"abcd" + bytes(4) + b"efgh"
+            with self.assertRaisesRegex(RuntimeError, "opcode or register"):
+                self.compare(self.obj(((4, kind),), 0xaa64, code=wrong_opcode), wrong_opcode, arch="arm64")
+        with self.assertRaisesRegex(RuntimeError, "opcode or register"):
+            unaligned = b"abc" + struct.pack("<I", 0x94000000) + b"defgh"
+            self.compare(self.obj(((3, 3),), 0xaa64, code=unaligned), unaligned, arch="arm64")
 
     def test_rejects_inconsistent_section_and_relocation_inputs(self):
         for obj in (self.obj(machine=0xaa64), self.obj(((4, 0xffff),)), self.obj(((9, 4),)),

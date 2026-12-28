@@ -23,7 +23,7 @@ import tarfile
 import uuid
 
 from manyan_zig_text import archive_members as coff_members
-from pe_runtime import canonical_sha256, coff_sections, interval_locator, map_rows, runtime_ranges
+from pe_runtime import arm64_relocation_matches, canonical_sha256, coff_sections, interval_locator, map_rows, runtime_ranges
 
 MEMBER = re.compile(r"^lld-link: Loaded ([^()]+)\(([^()]+)\) for (.+)$")
 NOTICE = re.compile(r"copyright|licen[cs]e|permission to|redistribut|public domain|no warranty", re.I)
@@ -364,6 +364,7 @@ def coff_data(binary, arch, sections, contributors, objects):
 
 
 def compare_coff(binary, arch, sections, contributors, objects, widths, *, initialized):
+    arm64_code = arch == "arm64" and not initialized
     pending = {}
     records = []
     for row in sections:
@@ -400,6 +401,8 @@ def compare_coff(binary, arch, sections, contributors, objects, widths, *, initi
                 raise RuntimeError("Unknown, overlapping or out-of-bounds COFF relocation")
             if linked[cursor:offset] != raw[cursor:offset]:
                 raise RuntimeError(f"COFF section differs before relocation in {member}")
+            if arm64_code and (offset % 4 or not arm64_relocation_matches(raw, linked, offset, kind)):
+                raise RuntimeError(f"ARM64 code relocation changed an opcode or register in {member}")
             cursor = offset + width
             excluded += width
         if linked[cursor:] != raw[cursor:]:
