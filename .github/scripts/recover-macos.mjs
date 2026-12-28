@@ -69,7 +69,8 @@ async function inheritedArm(run, arm, jobs, api) {
     elapsed(job.started_at, job.completed_at) > 0 && elapsed(arm.created_at, job.started_at) >= 0);
   const aggregate = jobs.find(job => job.name === "check" && job.conclusion === "failure");
   if (!intel || !isId(aggregate.runner_id) || !aggregate.steps?.some(step => step.conclusion === "failure") ||
-      !(elapsed(intel.completed_at, aggregate.started_at) >= 0)) return;
+      !(elapsed(intel.completed_at, aggregate.started_at) >= 0) ||
+      !(elapsed(aggregate.started_at, aggregate.completed_at) >= 0)) return;
 
   const previous = { ...run, run_attempt: run.run_attempt - 1 };
   const history = await api("actions/runs/" + run.id + "/attempts/" + previous.run_attempt + "/jobs?per_page=100");

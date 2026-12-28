@@ -124,7 +124,7 @@ function inheritedFixture() {
   Object.assign(f.intel, { id: 459, runner_id: 18, steps: [{ name: "Set up job" }], conclusion: "success",
     started_at: "2026-12-24T10:00:10Z", completed_at: "2026-12-24T10:02:10Z" });
   Object.assign(f.check, { id: 460, runner_id: 19, steps: [{ conclusion: "failure" }],
-    started_at: "2026-12-24T10:02:15Z" });
+    started_at: "2026-12-24T10:02:15Z", completed_at: "2026-12-24T10:02:18Z" });
   return f;
 }
 
@@ -144,6 +144,7 @@ test("do not treat a workflow cancellation as an inherited ARM64 expiry without 
     f => f.check.runner_id = null,
     f => f.check.steps = [],
     f => f.check.started_at = f.intel.started_at,
+    f => f.check.completed_at = f.intel.started_at,
     f => f.arm.runner_id = 0,
     f => f.arm.started_at = undefined,
     f => f.arm.id = 456,
