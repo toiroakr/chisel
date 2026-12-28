@@ -1028,6 +1028,16 @@ Filter `linkedText` by archive and the stems in `LINUX_SYSTEM_NOTICES`.
 The x64 report has 42 ranges totaling 17,098 bytes. ARM64 has 40 ranges
 totaling 17,480 bytes. The relink check requires all 40 members on each target.
 
+For these ranges the audit reconstructs 237 x64 branches and 248 ARM64
+branches from the input relocations and executable symbols. For indirect
+functions it checks the PLT stub and its resolver relocation. It also
+reconstructs 71 thread-local accesses on each target, including the paired
+instructions on ARM64. It compares the remaining code byte for byte except
+for 109 x64 PC-relative address fields and the immediate bits of 258 ARM64
+address instructions. The check preserves the ARM64 opcodes and register
+fields. It does not independently resolve those data addresses or identify
+which implementation a resolver selects at runtime.
+
 Several glibc source trees contain files with these names. The supplement
 preserves the preambles from the 40 Linux candidates, the POSIX implementations
 included by `getcwd`, `getdtsz`, `libc_fatal` and `sysconf`, both x86 and
