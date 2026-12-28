@@ -4,6 +4,23 @@ import re
 import struct
 
 
+ARM64_CODE_RELOCATIONS = {
+    3: (0x7c000000, 0x14000000, 0x03ffffff),
+    4: (0x9f000000, 0x90000000, 0x60ffffe0),
+    6: (0x5fc00000, 0x11000000, 0x003ffc00),
+    7: (0x3b000000, 0x39000000, 0x003ffc00),
+    9: (0x5fc00000, 0x11000000, 0x003ffc00),
+    10: (0x5fc00000, 0x11400000, 0x003ffc00),
+}
+
+
+def arm64_relocation_matches(raw, linked, offset, kind):
+    opcode_mask, opcode, immediate_mask = ARM64_CODE_RELOCATIONS[kind]
+    expected = struct.unpack_from("<I", raw, offset)[0]
+    actual = struct.unpack_from("<I", linked, offset)[0]
+    return expected & opcode_mask == opcode and not ((expected ^ actual) & ~immediate_mask)
+
+
 def coff_sections(data, arch, *, initialized):
     if len(data) < 20:
         raise RuntimeError("Missing COFF header")

@@ -550,16 +550,8 @@ DIRECT_INPUTS = {
 }
 
 
-ARM64_CODE_RELOCATIONS = {
-    3: (0x7c000000, 0x14000000, 0x03ffffff),
-    4: (0x9f000000, 0x90000000, 0x60ffffe0),
-    6: (0x5fc00000, 0x11000000, 0x003ffc00),
-    7: (0x3b000000, 0x39000000, 0x003ffc00),
-}
-
-
 def compare_direct_code(arch, raw, linked, fields):
-    allowed = {"x64": {4}, "arm64": ARM64_CODE_RELOCATIONS}[arch]
+    allowed = {"x64": {4}, "arm64": {3, 4, 6, 7}}[arch]
     if len(raw) != len(linked):
         raise ValueError("Direct code size mismatch")
     cursor = 0
@@ -569,13 +561,8 @@ def compare_direct_code(arch, raw, linked, fields):
             raise ValueError("Invalid direct code relocation")
         if raw[cursor:offset] != linked[cursor:offset]:
             raise ValueError("Direct code mismatch")
-        if arch == "arm64":
-            opcode_mask, opcode, immediate_mask = ARM64_CODE_RELOCATIONS[kind]
-            expected = struct.unpack_from("<I", raw, offset)[0]
-            actual = struct.unpack_from("<I", linked, offset)[0]
-            if (expected & opcode_mask != opcode or
-                    (expected ^ actual) & ~immediate_mask):
-                raise ValueError("Direct code relocation changed an ARM64 opcode or register")
+        if arch == "arm64" and not pe_runtime.arm64_relocation_matches(raw, linked, offset, kind):
+            raise ValueError("Direct code relocation changed an ARM64 opcode or register")
         cursor = offset + 4
     if raw[cursor:] != linked[cursor:]:
         raise ValueError("Direct code mismatch")

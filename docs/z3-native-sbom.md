@@ -381,10 +381,19 @@ the report digest.
 The [original maps](https://github.com/toiroakr/chisel/actions/runs/52016034325)
 and the [combined experiment](https://github.com/toiroakr/chisel/actions/runs/51998376094)
 give the same records per target. Compare each span between relocations
-byte for byte, including the first and last spans. Each observed relocation
-excludes four bytes. On ARM64 this excludes the whole affected instruction.
-An unknown relocation type, overlap or out-of-range field fails the audit.
-The complete input and output hashes still cover those excluded bytes.
+byte for byte, including the first and last spans. The table counts these
+whole bytes. In each ARM64 instruction the audit additionally compares the
+bits outside the relocation immediate. This checks 142,774 more bits in
+13,692 instructions. Four of the relocations are section-relative ADD
+instructions in `cxa_exception_storage.obj`. The reviewed executable has
+two high-offset ADDs with a 12-bit shift and two low-offset ADDs without a
+shift. The audit compares the shift along with the opcode and registers.
+The relocation type numbers are listed in the
+[PE/COFF format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#arm64-processors).
+
+Unknown types, overlapping fields, out-of-range fields and unaligned ARM64
+instructions fail the audit. The complete input and output hashes still
+cover all bytes.
 
 This check does not reconstruct the relocation targets, count direct
 objects such as `crt2.obj`, or attribute inlined header code. The numbers
