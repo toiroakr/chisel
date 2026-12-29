@@ -61,12 +61,13 @@ The aggregate must have failed. If both macOS jobs have this same evidence,
 the scan requests Intel first and reserves a second attempt for ARM64. After
 Intel succeeds, GitHub can copy the cancelled ARM64 job into the new attempt
 with a new job ID, a null runner and a completion time from the earlier
-attempt. The scan can retry this job if its prior attempt has evidence of
-both expiries and the copied ARM64 result matches the original. GitHub may
-report the copied cancellation as the workflow conclusion even though the
-aggregate ran and failed. A manually cancelled workflow, assigned runner on
-a cancelled job, real test failure, stale ref or incomplete job list does
-not qualify.
+attempt. The scan can retry this job if the prior attempts lead to evidence
+of both expiries and the copied ARM64 result still matches the original.
+If Intel expires again before starting, the scan can retry it with the same
+evidence and limits. GitHub may report the copied cancellation as the
+workflow conclusion even though the aggregate ran and failed. A manually
+cancelled workflow, assigned runner on a cancelled job, real test failure,
+stale ref or incomplete job list does not qualify.
 
 The script checks ref freshness just before requesting the job and its
 dependents, including the aggregate. GitHub's rerun API accepts a job ID,

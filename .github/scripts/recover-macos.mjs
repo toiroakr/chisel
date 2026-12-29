@@ -60,27 +60,38 @@ async function acquisitionFailed(job, api) {
     annotation.message === "The job was not acquired by Runner of type hosted even after multiple attempts");
 }
 
+function copiedCancellation(job) {
+  return job.runner_id === null && job.runner_name === null &&
+    elapsed(job.completed_at, job.created_at) > 0 && job.started_at === job.created_at;
+}
+
 async function inheritedArm(run, arm, jobs, api) {
-  if (run.run_attempt < 2 || arm.runner_id !== null || arm.runner_name !== null ||
-      !(elapsed(arm.completed_at, arm.created_at) > 0) || arm.started_at !== arm.created_at) return;
   const intel = jobs.find(job => job.name === "Native Manyan and Z3 (" + intelLabel + ")" &&
-    job.conclusion === "success" && job.labels?.length === 1 && job.labels[0] === intelLabel &&
-    isId(job.runner_id) && job.steps?.length > 0 &&
-    elapsed(job.started_at, job.completed_at) > 0 && elapsed(arm.created_at, job.started_at) >= 0);
+    job.labels?.length === 1 && job.labels[0] === intelLabel &&
+    (job.conclusion === "cancelled" ? queueExpired(job) :
+      job.conclusion === "success" && isId(job.runner_id) && job.steps?.length > 0) &&
+    elapsed(job.started_at, job.completed_at) > 0 && elapsed(arm.created_at, job.completed_at) > 0 &&
+    elapsed(arm.completed_at, job.created_at) > 0);
   const aggregate = jobs.find(job => job.name === "check" && job.conclusion === "failure");
   if (!intel || !isId(aggregate.runner_id) || !aggregate.steps?.some(step => step.conclusion === "failure") ||
       !(elapsed(intel.completed_at, aggregate.started_at) >= 0) ||
       !(elapsed(aggregate.started_at, aggregate.completed_at) >= 0)) return;
 
-  const previous = { ...run, run_attempt: run.run_attempt - 1 };
-  const history = await api("actions/runs/" + run.id + "/attempts/" + previous.run_attempt + "/jobs?per_page=100");
-  const pair = cancelledNativeJobs(previous, history);
   // GitHub remints the skipped sibling's job with a new ID and creation time.
   // Only the original pair can establish that its cancellation was a queue expiry.
-  if (pair?.length !== 2 || pair[1].name !== arm.name || pair[1].completed_at !== arm.completed_at ||
-      pair.some(job => !queueExpired(job)) || history.jobs.some(job => job.id === arm.id)) return;
-  for (const job of pair) if (!await acquisitionFailed(job, api)) return;
-  return pair[1];
+  const seen = new Set([arm.id]);
+  for (let attempt = run.run_attempt - 1; attempt > 0; attempt--) {
+    const previous = { ...run, run_attempt: attempt };
+    const history = await api("actions/runs/" + run.id + "/attempts/" + attempt + "/jobs?per_page=100");
+    const pair = cancelledNativeJobs(previous, history);
+    if (pair?.length !== 2 || pair[1].name !== arm.name || pair[1].completed_at !== arm.completed_at ||
+        history.jobs.some(job => seen.has(job.id)) || !queueExpired(pair[0]) ||
+        !await acquisitionFailed(pair[0], api)) return;
+    const priorArm = pair[1];
+    if (queueExpired(priorArm)) return await acquisitionFailed(priorArm, api) ? priorArm : undefined;
+    if (!copiedCancellation(priorArm)) return;
+    seen.add(priorArm.id);
+  }
 }
 
 async function retryRead(read, log, pause = delay) {
@@ -107,20 +118,23 @@ async function inspect(trigger, api, log) {
   log("Run " + run.id + ", attempt " + run.run_attempt + ": " + run.conclusion);
   const workflow = await api("actions/workflows/check.yml");
   if (!eligible(run, trigger, workflow.id)) return void log("Out of scope.");
+  if (run.run_attempt > maxAttempts) return void log("Past the retry limit.");
   const result = await api(path + "/attempts/" + run.run_attempt + "/jobs?per_page=100");
   const jobs = cancelledNativeJobs(run, result);
   if (!jobs) return void log("No eligible macOS queue expiry.");
-  if (run.conclusion === "cancelled") {
-    if (jobs.length !== 1) return;
-    const original = await inheritedArm(run, jobs[0], result.jobs, api);
+  const arm = jobs.at(-1);
+  const copied = copiedCancellation(arm);
+  if (copied) {
+    const original = await inheritedArm(run, arm, result.jobs, api);
     if (!original) return void log("No verified inherited ARM64 queue expiry.");
     log("Inherited ARM64 job was unassigned for " + elapsed(original.created_at, original.completed_at) + "s.");
-  } else {
-    for (const job of jobs) {
-      if (!queueExpired(job) || !await acquisitionFailed(job, api))
-        return void log("No hosted runner acquisition failure for " + job.name + ".");
-      log(job.name + " was unassigned for " + elapsed(job.created_at, job.completed_at) + "s. No test steps started.");
-    }
+  } else if (run.conclusion === "cancelled") {
+    return void log("No inherited ARM64 cancellation.");
+  }
+  for (const job of copied ? jobs.slice(0, -1) : jobs) {
+    if (!queueExpired(job) || !await acquisitionFailed(job, api))
+      return void log("No hosted runner acquisition failure for " + job.name + ".");
+    log(job.name + " was unassigned for " + elapsed(job.created_at, job.completed_at) + "s. No test steps started.");
   }
   if (!eligible(await api(path), trigger, workflow.id) || !await current(run, api))
     return void log("Ref or attempt changed.");

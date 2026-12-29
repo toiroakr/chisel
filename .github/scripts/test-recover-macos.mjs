@@ -29,8 +29,10 @@ function fixture() {
     if (path === "pulls?state=open&base=main&head=toiroakr%3Afeature%2Fx") return [pull];
     if (path === "actions/runs/123/attempts/" + run.run_attempt + "/jobs?per_page=100") return result;
     if (path === "actions/runs/123/attempts/1/jobs?per_page=100") return f.previous;
+    if (path === "actions/runs/123/attempts/2/jobs?per_page=100") return f.intermediate;
     if (path === "check-runs/456/annotations?per_page=100") return f.annotations;
     if (path === "check-runs/457/annotations?per_page=100") return f.intelAnnotations;
+    if (path === "check-runs/459/annotations?per_page=100") return f.retryIntelAnnotations;
     assert.fail(path);
   };
   f.api = api;
@@ -122,6 +124,7 @@ function inheritedFixture() {
   const created = "2026-12-24T10:00:00Z";
   Object.assign(f.arm, { id: 458, runner_id: null, runner_name: null, created_at: created, started_at: created });
   Object.assign(f.intel, { id: 459, runner_id: 18, steps: [{ name: "Set up job" }], conclusion: "success",
+    created_at: created,
     started_at: "2026-12-24T10:00:10Z", completed_at: "2026-12-24T10:02:10Z" });
   Object.assign(f.check, { id: 460, runner_id: 19, steps: [{ conclusion: "failure" }],
     started_at: "2026-12-24T10:02:15Z", completed_at: "2026-12-24T10:02:18Z" });
@@ -129,13 +132,39 @@ function inheritedFixture() {
 }
 
 test("retry the current ARM64 job ID after Intel passes and GitHub carries over a proven expiry", async () => {
-  const f = inheritedFixture();
-  const api = (path, method) => path.startsWith("actions/workflows/check.yml/runs?")
-    ? { total_count: 1, workflow_runs: [f.run] } : f.api(path, method);
-  await scan(api, () => {});
-  assert.deepEqual(f.posts, ["actions/jobs/458/rerun"]);
-  assert.ok(f.calls.includes("check-runs/456/annotations?per_page=100"));
-  assert.ok(!f.calls.includes("check-runs/458/annotations?per_page=100"));
+  for (const conclusion of ["cancelled", "failure"]) {
+    const f = inheritedFixture();
+    f.run.conclusion = conclusion;
+    const api = (path, method) => path.startsWith("actions/workflows/check.yml/runs?")
+      ? { total_count: 1, workflow_runs: [f.run] } : f.api(path, method);
+    await scan(api, () => {});
+    assert.deepEqual(f.posts, ["actions/jobs/458/rerun"]);
+    assert.ok(f.calls.includes("check-runs/456/annotations?per_page=100"));
+    assert.ok(!f.calls.includes("check-runs/458/annotations?per_page=100"));
+  }
+});
+
+test("retry Intel again only with both proven expiries and budget for ARM64", async () => {
+  for (const annotation of [false, true]) {
+    const f = inheritedFixture();
+    Object.assign(f.intel, { conclusion: "cancelled", runner_id: 0, runner_name: "", steps: [],
+      completed_at: "2026-12-24T10:15:10Z" });
+    Object.assign(f.check, { started_at: "2026-12-24T10:15:11Z", completed_at: "2026-12-24T10:15:12Z" });
+    f.retryIntelAnnotations = annotation ? f.annotations : [];
+    await f.execute();
+    assert.deepEqual(f.posts, annotation ? ["actions/jobs/459/rerun"] : []);
+
+    f.intermediate = { total_count: f.result.total_count, jobs: f.result.jobs.map(job => ({ ...job })) };
+    f.posts.length = 0;
+    f.run.run_attempt = 3;
+    for (const job of f.result.jobs) job.run_attempt = 3;
+    Object.assign(f.arm, { id: 461, created_at: "2026-12-24T10:30:00Z", started_at: "2026-12-24T10:30:00Z" });
+    Object.assign(f.intel, { id: 462, conclusion: "success", runner_id: 18, steps: [{}],
+      created_at: "2026-12-24T10:30:00Z", started_at: "2026-12-24T10:30:02Z", completed_at: "2026-12-24T10:32:00Z" });
+    Object.assign(f.check, { id: 463, started_at: "2026-12-24T10:32:02Z", completed_at: "2026-12-24T10:32:03Z" });
+    await f.execute();
+    assert.deepEqual(f.posts, annotation ? ["actions/jobs/461/rerun"] : []);
+  }
 });
 
 test("do not treat a workflow cancellation as an inherited ARM64 expiry without matching history", async () => {
