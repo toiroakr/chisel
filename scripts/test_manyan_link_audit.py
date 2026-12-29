@@ -164,12 +164,32 @@ class ArchiveCodeTests(unittest.TestCase):
                 return audit.DIRECT_INPUTS[arch].get(body.decode())
 
             with (patch.object(audit, "direct_digest", side_effect=digest),
-                  patch.object(audit, "verify_crt_pointers") as crt):
+                  patch.object(audit, "verify_crt_pointers") as crt,
+                  patch.object(audit, "verify_crt_code") as code):
                 audit.verify_direct_inputs(b"pe", "arm64", b"table", [], paths, root, "link")
                 crt.assert_called_once_with(b"pe", "arm64", b"crt2.obj", [], "link")
+                code.assert_called_once_with(b"pe", "arm64", b"table", paths["crt2.obj"], b"crt2.obj", "link")
                 (root / paths["manyan.obj"]).write_bytes(b"changed")
                 with self.assertRaisesRegex(ValueError, "manyan.obj"):
                     audit.verify_direct_inputs(b"pe", "arm64", b"table", [], paths, root, "link")
+
+    def test_startup_code_requires_every_relocated_immediate_to_match_its_target(self):
+        for arch, kind, raw, linked, source, target, addend, mask in (
+            ("x64", 4, 0xfffffffc, 0xffffffd8, 0x1020, 0x1000, -4, 0xffffffff),
+            ("arm64", 3, 0x94000000, 0x97ffffff, 0x1004, 0x1000, 0, 0x03ffffff),
+            ("arm64", 4, 0x90000000, 0xd0ffffe0, 0x3000, 0x1010, 0, 0x60ffffe0),
+            ("arm64", 6, 0x91000800, 0x91006800, 0x1000, 0x2018, 2, 0x003ffc00),
+            ("arm64", 7, 0xf9400000, 0xf9401000, 0x1000, 0x2020, 0, 0x003ffc00),
+        ):
+            with self.subTest(arch=arch, kind=kind):
+                raw = raw.to_bytes(4, "little")
+                self.assertEqual(audit.crt_code_addend(arch, kind, raw, linked.to_bytes(4, "little"), source, target),
+                                 addend)
+                for bit in range(32):
+                    if mask & (1 << bit):
+                        changed = (linked ^ (1 << bit)).to_bytes(4, "little")
+                        with self.assertRaisesRegex(ValueError, "relocation destination"):
+                            audit.crt_code_addend(arch, kind, raw, changed, source, target)
 
     def test_function_labels_disambiguate_sections_with_equal_nonrelocated_bytes(self):
         table = (b"00001000 0000000c    4    /cache/a.obj:(.text)\n"

@@ -86,7 +86,7 @@ def map_rows(binary, arch, link_map, marker, selected):
             continue
         match = re.fullmatch(r"\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8})\s+(\S+)\s+"
                              r"([0-9a-fA-F]{16})\s+(\S+)\s*", line)
-        if not match or match[5] not in selected:
+        if not match or (selected is not None and match[5] not in selected):
             raise RuntimeError("Malformed or unselected linker map entry")
         index, offset = int(match[1], 16), int(match[2], 16)
         if not 1 <= index <= count:
