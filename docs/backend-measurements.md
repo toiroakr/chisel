@@ -27,9 +27,9 @@ Manyan 0.33.2 runs in strict mode. Native mode requires the managed binary and f
 
 ## Native SMT
 
-The Linux x64 native CI job runs the `smt` benchmark with the verified Z3 executable after its solver tests. Its **Measure native SMT proofs and check solver verdicts** log records the OS, CPU, Node and solver versions, executable bytes, samples and medians. It uses the same warm-up and timing method as above. The workloads, in order, are a guarded increment over the full signed 64-bit domain, an unguarded increment, and an object with a bounded array of nonnegative int64 values and a quantified invariant.
-
-Both successful proofs must name the SMT engine and discharge every expected obligation. The unguarded case must be undetermined with the state contract's SAT diagnostic. Missing executables, unknown results and other errors cannot satisfy it. There is no timing threshold. The local machine above had no Z3 executable, so its table contains only measurements of the checker and finite induction.
+The native SMT backend has been removed. It had no local timings here, since
+the machine above had no Z3 executable. The size figures below still name
+its pull requests.
 
 ## Distribution size
 
@@ -45,7 +45,7 @@ All sizes are bytes. The npm columns cover Chisel alone, including its source ma
 
 #525 removed `tla-ts`, `@typescript/typescript6` and its `@typescript/old` alias. It added `@soasme/manyan` including WASM. This reduced installed checker files by 79,033,137 bytes and increased Chisel's tarball by 19,777 bytes. #530 and #531 together added 16,292 tarball bytes without adding a solver dependency. The later snapshot includes other features and attribution files.
 
-The native Manyan executable measured 1,554,840 bytes on this host. For comparison, the [pinned asset manifest](../src/z3-assets.json) at `2638aa6` specifies 46,997,577 download bytes and 33,950,640 executable bytes for macOS arm64 Z3 5.5.0. These are separate on-demand costs. Neither executable ships in the npm tarball.
+The native Manyan executable measured 1,554,840 bytes on this host. For comparison, the [pinned asset manifest](https://github.com/toiroakr/chisel/blob/2638aa6/src/z3-assets.json) at `2638aa6` specifies 46,997,577 download bytes and 33,950,640 executable bytes for macOS arm64 Z3 5.5.0. These are separate on-demand costs. Neither executable ships in the npm tarball.
 
 ### Runtime bundles
 
@@ -72,12 +72,4 @@ Run `node --import tsx bench/proof-backends.mjs legacy` only at `f50f595`. On th
 ```sh
 node --import tsx bench/proof-backends.mjs native
 node --import tsx bench/proof-backends.mjs wasm
-```
-
-On a supported host at `2638aa6` or later, use the managed solver for the symbolic workloads.
-
-```sh
-CHISEL_TEST_Z3=$(node --import tsx scripts/prepare-z3.ts)
-export CHISEL_TEST_Z3
-node --import tsx bench/proof-backends.mjs smt
 ```

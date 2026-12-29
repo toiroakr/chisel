@@ -553,7 +553,7 @@ export interface InductiveProof {
   readonly status: "proved" | "undetermined";
   readonly obligations: readonly { readonly name: string; readonly status: "proved" | "undetermined"; readonly reason?: string }[];
   readonly source?: string;
-  readonly engine?: "manyan" | "lean" | "smt";
+  readonly engine?: "manyan" | "lean";
   readonly reason?: string;
   readonly induction?: InductionCounterexample;
 }
@@ -561,23 +561,18 @@ export interface InductiveProof {
 // Finite induction runs the independent checker from *every* schema state
 // satisfying the invariants, not just the reachable states. Open domains go to Lean. The old "tla" spelling remains an
 // alias for the default to avoid breaking callers.
-export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" | "tla" | "smt"; readonly z3?: string };
+export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" | "tla" };
 
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: InductiveOptions): Promise<InductiveProof>;
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
-export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "lean" | "smt"; readonly z3?: string } = {}): Promise<InductiveProof | LeanMachineProof> {
+export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "lean" } = {}): Promise<InductiveProof | LeanMachineProof> {
   refuseAssumed(specification, "proveMachine");
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
-  if (options.backend === "smt") {
-    // The typed SMT lowering is independent of TLA text generation and of
-    // finite counterexample search. It accepts only explicit initial states.
-    const names = obligationNames(specification);
-    const result = specification.machine.initialFrom === undefined
-      ? await (await import("./smt-machine.js")).proveMachineSmt(specification, options.timeoutMs, options.z3)
-      : undefined;
-    if (result?.status === "proved") return { status: "proved", engine: "smt", obligations: names.map(name => ({ name, status: "proved" })) };
-    const reason = result?.reason ?? "The specification is outside the typed SMT fragment";
-    return { status: "undetermined", obligations: names.map(name => ({ name, status: "undetermined", reason })), reason };
+  // Untyped callers can still name a removed backend. Refuse it instead of
+  // proving with another engine than the one they asked for.
+  const backend: unknown = options.backend;
+  if (backend !== undefined && backend !== "auto" && backend !== "tla") {
+    throw new SpecificationError(`proveMachine has no backend ${JSON.stringify(backend)}. Use "auto", "tla" or "lean"`);
   }
   const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
   const listed = withStarts(specification, limit);
@@ -601,16 +596,6 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
     const finite = await finiteInduction(specification, Math.min(limit, 1000));
     if (finite === true) return { status: "proved", engine: "manyan", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
     if (typeof finite === "string") return unknown(finite);
-  }
-  // Try the exact symbolic backend for a non-enumerable domain only when
-  // explicitly configured. Default checks never trigger a large download.
-  const z3 = options.z3 ?? process.env.CHISEL_Z3;
-  if (z3 !== undefined) {
-    const requested = options.timeoutMs ?? 30000;
-    const bounded = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 5000) : 5000;
-    const smt = await (await import("./smt-machine.js")).proveMachineSmt(specification, bounded, z3);
-    if (smt?.status === "proved") return { status: "proved", engine: "smt", obligations: names.map(name => ({ name, status: "proved" })), ...diagnostic };
-    if (smt?.reason?.includes("Z3 returned sat")) return unknown(smt.reason);
   }
   if (renderError !== undefined) return { status: "undetermined", obligations: [], reason: renderError };
   // The existing Lean translation models mathematical integers. It does not
@@ -637,7 +622,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
 // Any checker/translation limit falls back to universal proof, not success.
 async function finiteInduction<State, Command>(specification: MachineSpecification<State, Command>, limit: number): Promise<true | string | undefined> {
   // Restrict the eager finite proof to small, uncomplicated schemas and
-  // cap the cross product; the symbolic engines handle larger domains.
+  // cap the cross product; Lean handles larger domains.
   const small = (schema: AnySchema): boolean => schema.kind === "object"
     ? Object.values((schema as ObjectSchema<ObjectShape>).shape).every(child => small(child as AnySchema))
     : schema.kind === "variants" ? Object.values((schema as AnyVariantsSchema).variants).every(child => small(child as AnySchema))

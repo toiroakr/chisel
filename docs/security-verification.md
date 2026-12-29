@@ -1,6 +1,6 @@
 # Security and dependency verification
 
-The npm tarball does not include the managed Manyan or Z3 native executables.
+The npm tarball does not include the managed Manyan native executables.
 They are fetched separately by platform when the corresponding backend is
 needed. A package attestation does not prove the provenance of a subsequently
 downloaded executable. See [native notices](../licenses/README.md) for the
@@ -13,7 +13,7 @@ production graph with the public npm advisory service. It separately scans the
 full locked SPDX schema validator graph under `scripts/spdx` as build-only
 tooling, retained as `npm-spdx-validator.json` in the npm audit artifact.
 Those dependencies are not runtime dependencies of the published package.
-The workflow queries OSV for exact Manyan, Z3 and Python tool versions
+The workflow queries OSV for exact Manyan and Python tool versions
 and for the upstream commits recorded in the audit. The `wasm-toolchain`
 query covers the Emscripten source revision used in the [Manyan WASM
 reproduction](manyan-wasm-attribution.md). The audit compares that pin
@@ -22,8 +22,8 @@ against the native manifest. A WASM pin mismatch fails the scan and
 leaves a diagnostic alongside the other query results. A commit query cannot cover the full SDK
 image or identify every library linked into the published WASM.
 
-Both Linux runtime
-audits install the same [hash-pinned ELF reader](../scripts/elf-audit-requirements.txt).
+The Linux runtime
+audit installs a [hash-pinned ELF reader](../scripts/elf-audit-requirements.txt).
 The advisory report lists pyelftools under `audit-tool`. The reader
 inspects the binaries and is absent from the distributed package. Each reported advisory, invalid
 response, or unavailable service fails its corresponding job; review findings
@@ -64,11 +64,10 @@ authorization.
 
 ### Zig advisory identities
 
-Each Windows cross-build has two separate OSV queries, one for the
+The Windows cross-build has two separate OSV queries, one for the
 `ziglang` Python distribution and one for the reviewed upstream Zig commit.
 The audit requires the Linux x64 wheel digest in that version's requirement
 and a source mapping. A toolchain upgrade needs a new review of both.
-For Z3 see [the Zig 0.15.2 source inventory](z3-native-sbom.md).
 
 For Windows Manyan the [0.17.1 tag](https://codeberg.org/ziglang/zig/src/tag/0.17.1)
 resolves through annotated tag `4fe56ac80cdd98e7cfb267acfebaaf9fc5255279`
@@ -111,17 +110,14 @@ from the package's release commit.
 | --- | --- |
 | Chisel npm tarball | [Compare the signed SPDX predicate with the release job's inventory](package-sbom.md#verify-the-signed-artifact), including packaged notices. |
 | Windows Manyan executable | [Verify the immutable release, asset and build provenance](windows-manyan-sbom.md#online-exact-windows-manyan-release), then verify the SPDX observation of the same bytes. |
-| Linux or macOS Manyan or Z3 executable | [Verify the extracted executable](managed-unix-sbom.md#consumer-verification) for the installed version and architecture. Chisel signs the observation. The original build belongs to the upstream project. |
+| Linux or macOS Manyan executable | [Verify the extracted executable](managed-unix-sbom.md#consumer-verification) for the installed version and architecture. Chisel signs the observation. The original build belongs to the upstream project. |
 
 The dependency audit and a PR's unsigned inventory cannot establish that
 a particular release has a signed SBOM. Check the exact subject and workflow.
 A signed inventory can still have gaps in static code or header attribution.
-Windows Z3 remains a candidate pending the distribution audit, verified
-publication and production manifest update.
 
 Before going offline, prepare a verified cache for the destination platform.
 Keep the matching notices, signed evidence, reviewed pins and trusted root
 with the [offline verification instructions](windows-manyan-sbom.md#offline-preparation).
 The downloader rechecks the pinned digests on cache reuse. A missing or invalid
-executable may require a new download. Manyan can fall back to WASM. An
-explicit `CHISEL_Z3` or a Z3 executable on PATH needs separate verification.
+executable may require a new download. Manyan can fall back to WASM.

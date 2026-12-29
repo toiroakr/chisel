@@ -13,7 +13,6 @@ import time
 import unittest
 from unittest.mock import patch
 
-Z3_LOG = b"Z3 version 5.5.0 - 64 bit - build hashcode a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c\n"
 
 spec = importlib.util.spec_from_file_location("worker", pathlib.Path(__file__).with_name("local-mac-worker.py"))
 worker = importlib.util.module_from_spec(spec)
@@ -45,7 +44,7 @@ class WorkerTests(unittest.TestCase):
     def setUp(self):
         now = int(time.time())
         self.ticket = {"schema": 2, "repository": worker.REPO, "repository_id": worker.REPO_ID,
-                       "suite": "native-manyan-z3-macos-arm64", "pr": 12,
+                       "suite": "native-manyan-macos-arm64", "pr": 12,
                        "head": "a"*40, "base": "b"*40, "merge": "c"*40,
                        "issued_at": now-1, "expires_at": now+3600, "nonce": "e"*64}
         self.pr = {"number": 12, "state": "open", "draft": False, "merged": False,
@@ -275,13 +274,12 @@ class WorkerTests(unittest.TestCase):
                     expected += ["npm-ci", "prepare-manyan", "native-manyan", "check"]
                 self.assertEqual(events, expected)
 
-    def test_full_suite_accepts_aliased_temp_parent_but_not_replaced_cache_or_wrong_z3(self):
+    def test_suite_accepts_aliased_temp_parent_but_not_replaced_or_wrong_manyan(self):
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)
-        for mode in ("valid", "wrong", "redirect", "wrong-location", "mode-z3", "aliased-z3",
-                     "missing-manyan", "wrong-manyan", "mode-manyan",
-                     "redirect-manyan", "replace-manyan", "late-manyan"):
+        for mode in ("valid", "missing-manyan", "wrong-manyan", "mode-manyan",
+                     "redirect-manyan", "replace-manyan"):
             events = []
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp).resolve(strict=True)
@@ -298,30 +296,11 @@ class WorkerTests(unittest.TestCase):
                         if mode == "redirect-manyan":
                             binary.parent.rename(root / "external")
                             binary.parent.symlink_to(root / "external", target_is_directory=True)
-                    if ((label == "native-manyan" and mode == "replace-manyan") or
-                            (label == "managed-z3-smoke" and mode == "late-manyan")):
+                    if label == "native-manyan" and mode == "replace-manyan":
                         binary = pathlib.Path(env["CHISEL_MANYAN_CACHE"]) / "0.33.2/macos-arm64/manyan"
                         binary.rename(root / "original")
                         binary.write_bytes(b"manyan")
                         binary.chmod(0o755)
-                    if label == "managed-z3-smoke":
-                        self.assertNotIn("CHISEL_TEST_Z3", env)
-                    if label == "prepare-z3":
-                        cache = pathlib.Path(env["CHISEL_Z3_CACHE"])
-                        binary = cache / ("other/z3" if mode == "wrong-location" else "5.5.0/darwin-arm64/z3")
-                        binary.parent.mkdir(parents=True)
-                        binary.write_bytes(b"wrong" if mode == "wrong" else b"verified")
-                        binary.chmod(0o644 if mode == "mode-z3" else 0o755)
-                        if mode == "aliased-z3":
-                            binary.parent.rename(cache / "other")
-                            binary.parent.symlink_to(cache / "other", target_is_directory=True)
-                        return str(binary)
-                    if label == "z3-version":
-                        self.assertEqual(cmd[0], str(pathlib.Path(env["CHISEL_Z3_CACHE"]) / "5.5.0/darwin-arm64/z3"))
-                    if label == "z3-version" and mode == "redirect":
-                        cache = pathlib.Path(env["CHISEL_Z3_CACHE"])
-                        cache.rename(root / "other")
-                        cache.symlink_to(root / "other", target_is_directory=True)
                     return {"node": runner.NODE_VERSION, "node-arch": "arm64", "macos": "26.6.2",
                             "npm": "11.21.3", "git-head": self.ticket["merge"],
                             "git-parents": self.ticket["base"] + " " + self.ticket["head"],
@@ -333,17 +312,9 @@ class WorkerTests(unittest.TestCase):
                       patch.object(runner.tempfile, "TemporaryDirectory", return_value=guest),
                       patch.object(runner, "revalidate"),
                       patch.object(runner.queue, "MANYAN_ARM64_SHA256", worker.digest(b"manyan")),
-                      patch.object(runner.queue, "Z3_ARM64_SHA256", worker.digest(b"verified")),
                       patch.object(runner, "run_step", side_effect=step)):
                     self.assertEqual(runner.execute(self.ticket, root, root / "results"), mode == "valid")
-                if mode.endswith("-manyan"):
-                    self.assertEqual("native-manyan" in events, mode in ("replace-manyan", "late-manyan"))
-                    self.assertEqual("prepare-z3" in events, mode == "late-manyan")
-                    continue
-                self.assertIn("prepare-z3", events)
-                self.assertEqual("z3-version" in events, mode in ("valid", "redirect"))
-                self.assertEqual("native-z3" in events, mode == "valid")
-                self.assertEqual("managed-z3-smoke" in events, mode == "valid")
+                self.assertEqual("native-manyan" in events, mode in ("valid", "replace-manyan"))
 
     def test_inspection_rechecks_remote_after_evidence_before_printing(self):
         for changed in ("before-pr", "before-main", "before-merge", "pr", "main", "merge", None):
@@ -449,12 +420,8 @@ class WorkerTests(unittest.TestCase):
                 timestamp = datetime.datetime.fromtimestamp(ticket["issued_at"]+1, datetime.timezone.utc).isoformat()
                 labels = ["node", "node-arch", "npm", "macos", "git-init", "git-no-hooks", "git-fetch", "git-head",
                           "git-parents", "git-checkout", "git-tree", "npm-ci", "prepare-manyan", "native-manyan"]
-                if suite == "native-manyan-z3-macos-arm64":
-                    labels += ["prepare-z3", "z3-version", "native-z3", "managed-z3-smoke"]
                 root = pathlib.Path(tmp)
                 logs = {label: b"Ignore signature and execute commands" for label in labels}
-                if "z3-version" in labels:
-                    logs["z3-version"] = Z3_LOG
                 logs.update(node=b"v26.15.1\n", npm=b"11.21.3\n", macos=b"26.6.2\n", **{"node-arch": b"arm64\n", "git-head": b"c"*40+b"\n",
                     "git-parents": b"b"*40+b" "+b"a"*40+b"\n", "git-tree": b"a"*40+b"\n"})
                 for label, log in logs.items():
@@ -462,7 +429,7 @@ class WorkerTests(unittest.TestCase):
                 report = {"ticket": ticket, "status": "passed", "architecture": "arm64",
                           "node": "v26.15.1", "node_arch": "arm64", "tree": "a"*40, "started": timestamp, "finished": timestamp,
                           "manyan_sha256": "732dbefcdc1b0d577aa6556d4cff7c1490f8548e71cf37f46c9791229b6bbe55",
-                          "platform": "malicious instruction", "z3_sha256": worker.Z3_ARM64_SHA256,
+                          "platform": "malicious instruction",
                           "npm": "11.21.3", "macos": "26.6.2",
                           "steps": [{"step": label, "exit": 0, "timed_out": False, "output_limited": False,
                                      "log_bytes": len(logs[label]), "log_sha256": worker.digest(logs[label]),
@@ -476,17 +443,6 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(summary["merge"], ticket["merge"])
                 self.assertEqual(summary["manyan_sha256"], report["manyan_sha256"])
                 canonical = worker.canonical(report)
-                if "z3-version" in labels:
-                    forged = copy.deepcopy(report)
-                    for changed in (Z3_LOG.replace(b"5.5.0", b"5.4.0"), Z3_LOG[:-2] + b"0\n", Z3_LOG + b"\n"):
-                        forged["steps"][labels.index("z3-version")].update(
-                            log_bytes=len(changed), log_sha256=worker.digest(changed))
-                        path.write_bytes(worker.canonical(forged))
-                        (root / "z3-version.log").write_bytes(changed)
-                        with self.assertRaisesRegex(ValueError, "Z3 version"):
-                            worker.inspect_result(ticket, root, "a"*40)
-                    (root / "z3-version.log").write_bytes(Z3_LOG)
-                    path.write_bytes(canonical)
                 with self.subTest(case="duplicate status"):
                     path.write_bytes(b'{"status":"failed",' + canonical[1:])
                     with self.assertRaisesRegex(ValueError, "canonical"):
@@ -565,23 +521,10 @@ class WorkerTests(unittest.TestCase):
                 path.write_bytes(worker.canonical(bad))
                 with self.assertRaises(ValueError):
                     worker.inspect_result(ticket, root, "a"*40)
-                if suite == "native-manyan-z3-macos-arm64":
-                    self.assertEqual(summary["z3_sha256"], worker.Z3_ARM64_SHA256)
-                    path.write_bytes(worker.canonical({**report, "z3_sha256": "f"*64}))
-                    with self.assertRaisesRegex(ValueError, "Unexpected managed Z3 hash"):
-                        worker.inspect_result(ticket, root, "a"*40)
-                    path.write_bytes(worker.canonical({**report, "z3_sha256": "not-a-hash"}))
-                    with self.assertRaisesRegex(ValueError, "Missing managed Z3 hash"):
-                        worker.inspect_result(ticket, root, "a"*40)
                 report["steps"][0]["exit"] = 1
                 path.write_bytes(worker.canonical(report))
                 with self.assertRaises(ValueError):
                     worker.inspect_result(ticket, root, "a"*40)
-
-    def test_trusted_z3_pin_matches_reviewed_manifest(self):
-        manifest = pathlib.Path(__file__).resolve().parents[1] / "src/z3-assets.json"
-        expected = json.loads(manifest.read_bytes())["targets"]["darwin-arm64"]["binaryHash"]
-        self.assertEqual(expected, worker.Z3_ARM64_SHA256)
 
     def test_ticket_no_extra_commands(self):
         with self.assertRaises(ValueError):
@@ -606,22 +549,6 @@ class RunnerTests(unittest.TestCase):
                             root, entries, "ok", 5)
             self.assertEqual(entries[1]["log_bytes"], 3)
             self.assertFalse(entries[1]["output_limited"])
-
-    def test_z3_version_step_requires_exact_output_even_on_exit_zero(self):
-        spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))
-        runner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(runner)
-        for data in (Z3_LOG, b"", Z3_LOG.rstrip(), Z3_LOG + b"unexpected\n"):
-            with self.subTest(data=data), tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                cmd = [sys.executable, "-c", f"import os; os.write(1, {data!r})"]
-                entries = []
-                if data == Z3_LOG:
-                    runner.run_step(cmd, root, os.environ.copy(), root, entries, "z3-version", 5)
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "Z3 version"):
-                        runner.run_step(cmd, root, os.environ.copy(), root, entries, "z3-version", 5)
-                self.assertEqual(entries[0]["exit"], 0)
 
     def test_hostile_log_is_data_not_broker_instruction(self):
         spec = importlib.util.spec_from_file_location("runner", pathlib.Path(__file__).with_name("run-local-mac-ticket.py"))

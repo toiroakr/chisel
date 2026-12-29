@@ -6,23 +6,14 @@ on:
       - ".github/workflows/attest-managed-unix-sbom.yml"
       - "scripts/managed-unix-sbom.mjs"
       - "scripts/manyan-linux-runtime-evidence.json"
-      - "scripts/z3-linux-runtime-evidence.json"
       - "scripts/spdx/**"
       - "scripts/test_managed_unix_sbom.mjs"
       - "src/native-notices.ts"
       - "src/manyan-notices.json"
-      - "src/z3-notices.json"
       - "src/manyan-download.ts"
       - "src/manyan-windows.json"
-      - "src/z3-download.ts"
-      - "src/z3-assets.json"
       - "licenses/manyan.txt"
       - "licenses/manyan-linux-runtime.txt"
-      - "licenses/z3.txt"
-      - "licenses/z3-linux-arm64-runtime.txt"
-      - "licenses/z3-linux-x64-runtime.txt"
-      - "licenses/z3-windows-source.txt"
-      - "licenses/zig-libcxx.txt"
       - "CHANGELOG.md"
   push:
     branches: [main]
@@ -30,23 +21,14 @@ on:
       - ".github/workflows/attest-managed-unix-sbom.yml"
       - "scripts/managed-unix-sbom.mjs"
       - "scripts/manyan-linux-runtime-evidence.json"
-      - "scripts/z3-linux-runtime-evidence.json"
       - "scripts/spdx/**"
       - "scripts/test_managed_unix_sbom.mjs"
       - "src/native-notices.ts"
       - "src/manyan-notices.json"
-      - "src/z3-notices.json"
       - "src/manyan-download.ts"
       - "src/manyan-windows.json"
-      - "src/z3-download.ts"
-      - "src/z3-assets.json"
       - "licenses/manyan.txt"
       - "licenses/manyan-linux-runtime.txt"
-      - "licenses/z3.txt"
-      - "licenses/z3-linux-arm64-runtime.txt"
-      - "licenses/z3-linux-x64-runtime.txt"
-      - "licenses/z3-windows-source.txt"
-      - "licenses/zig-libcxx.txt"
       - "CHANGELOG.md"
   workflow_dispatch:
 
@@ -84,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        solver: [manyan, z3]
+        solver: [manyan]
         platform: [linux, darwin]
         arch: [x64, arm64]
     steps:
@@ -126,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        solver: [manyan, z3]
+        solver: [manyan]
         platform: [linux, darwin]
         arch: [x64, arm64]
     steps:

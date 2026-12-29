@@ -546,7 +546,23 @@ class TestPackageSbom(unittest.TestCase):
         v098 = v094 | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
         v099 = v098 | {"licenses/zig-0.17.1-manyan-llvm.txt"}
         v0925 = v099 | {"licenses/mingw-w64-widl.txt"}
-        required = v0925 | {"licenses/zig-0.17.1-manyan-musl-math.txt"}
+        v0928 = v0925 | {"licenses/zig-0.17.1-manyan-musl-math.txt"}
+        required = {
+            "LICENSE", "licenses/README.md", "licenses/emscripten-7.0.0-manyan-wasm.txt",
+            "licenses/manyan-linux-runtime.txt", "licenses/manyan.txt", "licenses/mingw-w64-widl.txt",
+            "licenses/mingw-w64.txt", "licenses/zig-0.17.1-manyan-crt-stdarg.txt",
+            "licenses/zig-0.17.1-manyan-headers.txt", "licenses/zig-0.17.1-manyan-llvm.txt",
+            "licenses/zig-0.17.1-manyan-mingw-references.txt", "licenses/zig-0.17.1-manyan-mingw-selected.txt",
+            "licenses/zig-0.17.1-manyan-musl-math.txt", "licenses/zig-0.17.1-manyan-musl.txt",
+            "licenses/zig-libcxx.txt", "licenses/zig.txt",
+        }
+        with_z3 = {name: "1" * 64 for name in v0928}
+        with_z3_files = {"package/" + name: ("", value) for name, value in with_z3.items()}
+        for commit in ("eda2781d5944559bbb464af513b644c4ae49cc75", "9af63d8804930d104c17540abf4cc98473d795f7"):
+            sbom.verify_notices(with_z3_files, with_z3, commit)
+            without = {name: value for name, value in with_z3.items() if name != "licenses/z3.txt"}
+            with self.assertRaisesRegex(ValueError, "z3.txt"):
+                sbom.verify_notices({"package/" + name: ("", value) for name, value in without.items()}, without, commit)
         widl = {name: "1" * 64 for name in v0925}
         widl_files = {"package/" + name: ("", value) for name, value in widl.items()}
         for commit in ("16a27cece7c051963224f965005d507ca6c0ee58",
@@ -606,7 +622,7 @@ class TestPackageSbom(unittest.TestCase):
                                     {k: v for k, v in notices.items() if k != name}, COMMIT)
         with self.assertRaises(ValueError):
             sbom.verify_notices({**files, "package/licenses/extra.txt": ("", "a" * 64)}, notices, COMMIT)
-        published = {k: v for k, v in notices.items() if k in v091}
+        published = {name: "1" * 64 for name in v091}
         published_files = {"package/" + k: ("", v) for k, v in published.items()}
         sbom.verify_notices(published_files, published, sbom.V091_COMMIT)
         with self.assertRaises(ValueError):
@@ -615,7 +631,7 @@ class TestPackageSbom(unittest.TestCase):
             with self.subTest(v091_missing=name), self.assertRaises(ValueError):
                 sbom.verify_notices({k: v for k, v in published_files.items() if k != "package/" + name},
                                     {k: v for k, v in published.items() if k != name}, sbom.V091_COMMIT)
-        old = {k: v for k, v in notices.items() if k in legacy}
+        old = {name: "1" * 64 for name in legacy}
         legacy_files = {"package/" + k: ("", v) for k, v in old.items()}
         sbom.verify_notices(legacy_files, old, sbom.LEGACY_COMMIT)
         with self.assertRaises(ValueError):

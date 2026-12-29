@@ -68,9 +68,8 @@ jobs:
       # finite proofs are also tested with a deliberately missing Lean.
       - name: Install Lean for induction regression tests
         run: bash scripts/setup-lean-ci.sh
-      - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
-      - run: python3 -m unittest discover -s scripts -p test_z3_native_sbom.py
-      - run: python3 -m unittest discover -s scripts -p test_z3_link_audit.py
+      - run: python3 -m unittest discover -s scripts -p test_pe_runtime.py
+      - run: python3 -m unittest discover -s scripts -p test_windows_guid_exclusion.py
       - run: python3 -m unittest discover -s scripts -p test_publish_manyan_windows.py
       - run: python3 -m unittest discover -s scripts -p test_manyan_link_audit.py
       - name: Require system OpenSSH for real ticket signature tests
@@ -80,13 +79,6 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p test_manyan_header_audit.py
       - run: python3 -m unittest discover -s scripts -p test_manyan_stdarg_observation.py
       - run: python3 -m unittest discover -s scripts -p "test_manyan_wasm_*.py"
-      - name: Verify pinned Windows Z3 notices and release safeguards
-        if: matrix.node == '26.13.1'
-        run: |
-          python -m venv "$RUNNER_TEMP/z3-audit"
-          "$RUNNER_TEMP/z3-audit/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
-          "$RUNNER_TEMP/z3-audit/bin/python" scripts/verify-z3-windows-notices.py
-          python3 -m unittest discover -s scripts -p test_publish_z3_windows.py
       - name: Check Mermaid SVG geometry in installed Chrome
         if: matrix.node == '24.15.0'
         run: |
@@ -207,7 +199,7 @@ jobs:
   native-windows:
     needs: [native-plan, manyan-windows-build]
     if: needs.native-plan.outputs.native == 'true'
-    name: Native Manyan and Z3 lifecycle (${{ matrix.os }})
+    name: Native Manyan lifecycle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -235,26 +227,12 @@ jobs:
           "CHISEL_MANYAN_BUILD=$(Resolve-Path dist-manyan)" >> $env:GITHUB_ENV
           "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-cache" >> $env:GITHUB_ENV
       - run: npm run prepare:manyan
-      - run: npx vitest run test/native-manyan.test.ts test/native-z3.test.ts
-      - name: Exercise native Windows solver cancellation and timeout
-        shell: pwsh
-        run: |
-          python -m venv "$env:RUNNER_TEMP/z3-fixture-zig"
-          $python = Join-Path $env:RUNNER_TEMP "z3-fixture-zig\Scripts\python.exe"
-          & $python -m pip install --require-hashes -r scripts/zig-requirements.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $target = if ("${{ runner.arch }}" -eq "ARM64") { "aarch64-windows-gnu" } else { "x86_64-windows-gnu" }
-          $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
-          & $python -m ziglang cc -target "$target" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:CHISEL_TEST_Z3_FIXTURE = $fixture
-          npx vitest run test/windows-z3-process.test.ts
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: npx vitest run test/native-manyan.test.ts
 
   native-unix:
     needs: native-plan
     if: needs.native-plan.outputs.native == 'true'
-    name: Native Manyan and Z3 (${{ matrix.os }})
+    name: Native Manyan (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -277,22 +255,6 @@ jobs:
       - run: npm ci
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts
-      - name: Download and verify managed native Z3
-        run: |
-          export CHISEL_Z3_CACHE="$RUNNER_TEMP/chisel-z3"
-          binary=$(node --import tsx scripts/prepare-z3.ts)
-          "$binary" -version
-          echo "CHISEL_Z3_CACHE=$CHISEL_Z3_CACHE" >> "$GITHUB_ENV"
-          echo "CHISEL_TEST_Z3=$binary" >> "$GITHUB_ENV"
-      - run: npx vitest run test/native-z3.test.ts test/prove-smt.test.ts
-      - name: Measure native SMT proofs and check solver verdicts
-        if: matrix.os == 'ubuntu-latest'
-        run: node --import tsx bench/proof-backends.mjs smt
-      - name: Prove using the managed executable without configuring its path
-        run: |
-          node_binary=$(command -v node)
-          mkdir -p "$RUNNER_TEMP/no-local-z3"
-          env -u CHISEL_Z3 PATH="$RUNNER_TEMP/no-local-z3" "$node_binary" --import tsx src/cli.ts prove-machine examples/open-machine.spec.ts --backend smt
 
   changeset:
     name: Changeset validity

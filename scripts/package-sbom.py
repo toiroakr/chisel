@@ -191,7 +191,14 @@ V094_NOTICES = V092_NOTICES | {"licenses/manyan-linux-runtime.txt"}
 V098_NOTICES = V094_NOTICES | {"licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"}
 V099_NOTICES = V098_NOTICES | {"licenses/zig-0.17.1-manyan-llvm.txt"}
 V0925_NOTICES = V099_NOTICES | {"licenses/mingw-w64-widl.txt"}
-REQUIRED_NOTICES = V0925_NOTICES | {"licenses/zig-0.17.1-manyan-musl-math.txt"}
+V0928_NOTICES = V0925_NOTICES | {"licenses/zig-0.17.1-manyan-musl-math.txt"}
+# Later sources no longer install Z3 or build its Windows executable.
+REQUIRED_NOTICES = V0928_NOTICES - {"licenses/" + name for name in (
+    "z3.txt", "z3-windows-source.txt", "z3-linux-arm64-runtime.txt", "z3-linux-x64-runtime.txt",
+    "zig-0.15.2-z3-header-notices.txt", "zig-libcxx-ryu.txt", "zig-libcxx-unicode.txt",
+    "zig-libcxxabi.txt", "zig-libunwind.txt", "zig-mingw-pthread.txt", "zig-mingw-stdarg.txt",
+    "zig-windows-runtime.txt",
+)}
 
 
 def tagged_notices(commit):
@@ -245,6 +252,15 @@ def verify_notices(files, expected, commit):
         "16a27cece7c051963224f965005d507ca6c0ee58": V0925_NOTICES,
         "963a26f51ec1d78db18cbc82636caeb41346d098": V0925_NOTICES,
         "25c97ec75f2247d28001e69419f63878e257544f": V0925_NOTICES,
+        "eda2781d5944559bbb464af513b644c4ae49cc75": V0928_NOTICES,
+        "6bbeb7bbe6110883a0d3be0461e5c17145041c90": V0928_NOTICES,
+        "743cbb1b3801566f6b300414bc84b981148f82c9": V0928_NOTICES,
+        "ae2003c7a4031c8049942c5b12705b5eab231fff": V0928_NOTICES,
+        "62b030614f178f28ff7ce61d40dab5e624abcaeb": V0928_NOTICES,
+        "9c2d8e84cc0dfd587782c04399ecd80954d1929e": V0928_NOTICES,
+        "1b6c172450a2dc21d7685377898c26a6a2d99658": V0928_NOTICES,
+        "ee98cc229d9fc90844caf310ad5bfc895aab265a": V0928_NOTICES,
+        "9af63d8804930d104c17540abf4cc98473d795f7": V0928_NOTICES,
     }
     required = historical.get(commit, REQUIRED_NOTICES)
     missing = required.difference(expected)

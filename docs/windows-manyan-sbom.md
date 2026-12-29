@@ -92,8 +92,7 @@ verified cache directory (including notices), npm package and dependencies
 needed for the intended offline use, and the reviewed pins. Test that
 setup offline before relying on it. An absent or corrupt cache may require
 a network download; stop and recover it from trusted pinned bytes rather
-than weakening checks. Explicit Z3 overrides and executables found on
-PATH are user-managed, not established by Chisel's managed-download pins.
+than weakening checks.
 
 For managed Windows Manyan, keep all twelve files listed in
 [`src/manyan-notices.json`](../src/manyan-notices.json) beside `manyan.exe`.

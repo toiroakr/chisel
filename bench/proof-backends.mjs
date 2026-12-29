@@ -40,7 +40,6 @@ function proved(report, engine, ...names) {
 const max = 9223372036854775807n;
 async function checks() {
   assert.equal(mode === "legacy", legacy, "Use legacy only on the pre-#525 checkout");
-  delete process.env.CHISEL_Z3;
   if (!legacy) {
     const { manyanBinary } = await import("../src/native-manyan.js");
     if (mode === "native") {
@@ -88,30 +87,6 @@ async function checks() {
   }
 }
 
-async function smt() {
-  const z3 = process.env.CHISEL_TEST_Z3;
-  assert.ok(z3, "Set CHISEL_TEST_Z3 to the verified Z3 executable");
-  result.solver = execFileSync(z3, ["-version"], { encoding: "utf8" }).trim();
-  result.executableBytes = statSync(z3).size;
-  const prove = spec => v.proveMachine(spec, { backend: "smt", z3, lean: "/nonexistent/lean" });
-  const increment = guarded => v.specifyMachine(c.machine("increment", {
-    state: c.int64(), command: c.boolean(), initial: [0n],
-    update: n => ({ state: guarded ? c.choose(n.$lt(max), c.arithmetic("add", n, 1n), n) : c.arithmetic("add", n, 1n) }),
-  }));
-  const safe = increment(true), unsafe = increment(false);
-  await measure("int64", () => prove(safe), report => proved(report, "smt"));
-  await measure("overflow", () => prove(unsafe), report => {
-    assert.equal(report.status, "undetermined");
-    assert.match(report.reason, /state contract: Z3 returned sat\b/);
-  });
-  const items = c.array(c.int64().min(0n)).max(3);
-  const arrays = v.specifyMachine(c.machine("arrays", {
-    state: c.object({ xs: items }), command: c.object({ ys: items }), initial: [{ xs: [0n] }],
-    update: (state, command) => ({ state: { xs: c.choose(command.ys.$length().$gt(0), command.ys, state.xs) } }),
-  }), { invariants: [c.invariant("nonnegative", state => state.xs.$all(item => item.$gte(0n)))] });
-  await measure("boundedArrays", () => prove(arrays), report => proved(report, "smt", "nonnegative"));
-}
-
 function bytes(dir) {
   let size = 0;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -126,7 +101,7 @@ async function sizes() {
   const { build } = await import("esbuild");
   const [pack] = JSON.parse(execFileSync("npm", ["pack", "--offline", "--ignore-scripts", "--dry-run", "--json"]));
   assert.ok(pack.files.some(file => file.path === "dist/cli.js"), "Compile first");
-  assert.ok(!pack.files.some(file => /(^|\/)(manyan|z3)(\.exe)?$/i.test(file.path)));
+  assert.ok(!pack.files.some(file => /(^|\/)manyan(\.exe)?$/i.test(file.path)));
   result.package = { compressed: pack.size, unpacked: pack.unpackedSize };
   const deps = legacy ? ["tla-ts", "@typescript/typescript6", "@typescript/old"] : ["@soasme/manyan"];
   if (!legacy) assert.ok(!Object.keys(lock).some(path => path.endsWith("/tla-ts")));
@@ -136,14 +111,13 @@ async function sizes() {
     const out = await build({ entryPoints: [entry], bundle: true, write: false, platform: "node", format: "esm",
       external: ["temporal-spec"], minify: true, metafile: true });
     for (const path of Object.keys(out.metafile.inputs))
-      assert.doesNotMatch(path, /tla-ts|manyan|smt-machine|z3-download|verification\.ts/);
+      assert.doesNotMatch(path, /tla-ts|manyan|verification\.ts/);
     const data = out.outputFiles[0].contents;
     result.bundles[entry] = { bytes: data.length, gzip: gzipSync(data).length, sha256: createHash("sha256").update(data).digest("hex") };
   }
 }
 
 if (mode === "size") await sizes();
-else if (mode === "smt") await smt();
 else if (["legacy", "native", "wasm"].includes(mode)) await checks();
-else throw new Error("Expected legacy, native, wasm, smt or size");
+else throw new Error("Expected legacy, native, wasm or size");
 console.log(JSON.stringify(result, null, 2));

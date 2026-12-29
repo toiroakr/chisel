@@ -226,7 +226,7 @@ def check_libsrc_values(values):
 
 
 def guid_observation(cache, manifests, arch, binary):
-    spec = importlib.util.spec_from_file_location("guid", Path(__file__).with_name("verify-z3-windows-guid-exclusion.py"))
+    spec = importlib.util.spec_from_file_location("guid", Path(__file__).with_name("windows_guid_exclusion.py"))
     guid = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guid)
     refs = guid_references(manifests, arch)

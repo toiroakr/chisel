@@ -44,13 +44,13 @@ presence; this boundary is an operator requirement.
 
 ## Approve an exact ticket
 
-Manually review the repository, exact source and merge parents, and one of
-`native-manyan-macos-arm64` or `native-manyan-z3-macos-arm64`. Create the
+Manually review the repository, exact source and merge parents, and the
+`native-manyan-macos-arm64` suite. Create the
 canonical v2 JSON ticket on the independent approval machine, using exactly
 these fields:
 
 - `schema`: integer 2; `repository`: `toiroakr/chisel`; `repository_id`: 1375054096
-- `suite`: one fixed suite above; `pr`: positive integer PR number
+- `suite`: the fixed suite above; `pr`: positive integer PR number
 - `head`, `base`, `merge`: exact lowercase 40-digit Git SHAs
 - `issued_at`, `expires_at`: integer UTC Unix seconds, expiry no more than two hours after issuance
 - `nonce`: fresh random 32 bytes represented by 64 lowercase hex digits
@@ -109,8 +109,7 @@ python3 scripts/run-local-mac-ticket.py \
 
 The runner verifies the signature again and checks current GitHub state and
 ticket expiry before and after execution. It runs fixed suite commands only
-(npm ci, Manyan native tests; optionally Z3 exact managed download, native
-proof tests and managed/no-PATH smoke test). The exact PR merge ref and both
+(npm ci and Manyan native tests). The exact PR merge ref and both
 parents are checked; steps use bounded subprocess timeouts and log bytes and
 hashes. Each step fails if combined stdout/stderr exceeds 8 MiB. The fixed
 commands still execute PR code and dependency lifecycle scripts: they are not
@@ -138,20 +137,11 @@ Check both clocks before running the suite.
 
 The structured summary includes the suite, exact refs and tree, numeric macOS
 and npm versions checked against their logs, the Node version, architecture,
-timestamps, exit codes, byte counts and hashes. Both suites require the
+timestamps, exit codes, byte counts and hashes. The suite requires the
 reviewed Manyan 0.33.2 ARM64 digest. The runner checks the fixed managed
-cache path before native tests, compares file identity and bytes afterward,
-and repeats that comparison after the optional Z3 tests. The broker rejects
-older reports that lack the Manyan digest. The full suite uses only
-`5.5.0/darwin-arm64/z3` under the guest's managed Z3 cache. The runner
-compares the preparation output with this fixed path and checks that it
-resolves directly to an executable. The runner checks the reviewed ARM64
-digest before execution and the broker checks the reported digest during
-evidence inspection. Both require the exact output of the pinned binary's
-version command, including its build hash and one trailing newline.
-When reviewing a new Z3 pin, capture the output on ARM64 macOS using
-the verified executable and update both trusted scripts together.
-Older reports without the macOS version step fail closed. The summary never
+cache path before native tests and compares file identity and bytes
+afterward. The broker rejects
+older reports that lack the Manyan digest. Older reports without the macOS version step fail closed. The summary never
 relays arbitrary log prose or VM-provided instructions. A compromised VM could fabricate its report/logs:
 consistent evidence is **advisory**, not independent proof of execution or an
 authoritative GitHub check. Do not expose raw hostile logs to an agent as

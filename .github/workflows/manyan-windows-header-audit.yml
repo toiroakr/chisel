@@ -10,7 +10,8 @@ on:
       - "scripts/observe-manyan-stdarg.py"
       - "scripts/manyan_zig_text.py"
       - "scripts/pe_runtime.py"
-      - "scripts/verify-z3-windows-guid-exclusion.py"
+      - "scripts/windows_guid_exclusion.py"
+      - "scripts/test_windows_guid_exclusion.py"
       - "scripts/test_manyan_stdarg_observation.py"
       - "licenses/zig-0.17.1-manyan-headers.txt"
       - "licenses/zig-0.17.1-manyan-mingw-references.txt"
@@ -121,7 +122,9 @@ jobs:
           python -m venv "$RUNNER_TEMP/manyan-stdarg/venv"
           "$RUNNER_TEMP/manyan-stdarg/venv/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
       - name: Test manifest and mutation gates
-        run: python -m unittest discover -s scripts -p test_manyan_stdarg_observation.py
+        run: |
+          python -m unittest discover -s scripts -p test_manyan_stdarg_observation.py
+          python -m unittest discover -s scripts -p test_windows_guid_exclusion.py
       - name: Compare the baseline, individual and combined header controls
         env:
           ARCH: ${{ matrix.arch }}

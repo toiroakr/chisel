@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { archiveComparison, document, elfFunctionRanges, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate, verifyZ3Ranges, z3ObjectComparison } from "./managed-unix-sbom.mjs";
+import { archiveComparison, document, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const manyanNotices = {
   cachedNotice: "LICENSE",
@@ -23,63 +23,11 @@ const linuxManyanNotices = {
     "licenses/manyan-linux-runtime.txt": "946ca6a9b3bf5bcd802d53df059385667d57baa5a0251091fc19cabf1f951902",
   },
 };
-const z3Notices = {
-  cachedNotice: "Z3-SOURCE-NOTICES.txt",
-  noticeSha256: "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
-  packagedNoticeSha256: {
-    "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
-    "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
-  },
-};
-
-const macZ3Notices = {
-  ...z3Notices,
-  cachedRuntimeNotices: {
-    "z3-macos-libcxx-539dd7aed86e.txt": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
-  },
-  packagedNoticeSha256: {
-    ...z3Notices.packagedNoticeSha256,
-    "licenses/zig-libcxx.txt": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b",
-  },
-};
-const linuxArmZ3Notices = {
-  ...z3Notices,
-  cachedRuntimeNotices: {
-    "z3-linux-arm64-runtime-78e2af021af1.txt": "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158",
-  },
-  packagedNoticeSha256: {
-    ...z3Notices.packagedNoticeSha256,
-    "licenses/z3-linux-arm64-runtime.txt": "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158",
-  },
-};
-const linuxX64Z3Notices = {
-  ...z3Notices,
-  cachedRuntimeNotices: {
-    "z3-linux-x64-runtime-f3030847f290.txt": "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731",
-  },
-  packagedNoticeSha256: {
-    ...z3Notices.packagedNoticeSha256,
-    "licenses/z3-linux-x64-runtime.txt": "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731",
-  },
-};
-
-test("Linux Z3 supplements include the startup code notices for each architecture", async () => {
-  for (const [arch, sysdeps] of [["arm64", "aarch64"], ["x64", "x86_64"]]) {
-    const text = await readFile(new URL(`../licenses/z3-linux-${arch}-runtime.txt`, import.meta.url), "utf8");
-    for (const source of [`glibc sysdeps/${sysdeps}/crti.S`, `glibc sysdeps/${sysdeps}/crtn.S`, "GCC libgcc/crtstuff.c"]) {
-      assert.equal(text.split(`===== ${source} =====`).length, 2);
-    }
-  }
-});
-
 test("each Unix solver checks real packaged and cached notice bytes against independent pins", async () => {
-  for (const [solver, platform, expected, source, arch = "x64", extra = "manyan-linux-runtime.txt"] of [
+  for (const [solver, platform, expected, source, arch = "x64"] of [
     ["manyan", "darwin", manyanNotices, "manyan.txt"],
     ["manyan", "linux", linuxManyanNotices, "manyan.txt"],
-    ["z3", "linux", linuxX64Z3Notices, "z3-windows-source.txt", "x64", "z3-linux-x64-runtime.txt"],
-    ["z3", "linux", linuxArmZ3Notices, "z3-windows-source.txt", "arm64", "z3-linux-arm64-runtime.txt"],
-    ["z3", "darwin", macZ3Notices, "z3-windows-source.txt", "x64", "zig-libcxx.txt"],
-    ["z3", "darwin", macZ3Notices, "z3-windows-source.txt", "arm64", "zig-libcxx.txt"],
+    ["manyan", "linux", linuxManyanNotices, "manyan.txt", "arm64"],
   ]) {
     const dir = await mkdtemp(join(tmpdir(), "notice-fixture-"));
     try {
@@ -88,7 +36,7 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
       await writeFile(cache, original);
       const runtimeFiles = Object.keys(expected.cachedRuntimeNotices ?? {});
       for (const name of runtimeFiles) {
-        await writeFile(join(dir, name), await readFile(new URL("../licenses/" + extra, import.meta.url)));
+        await writeFile(join(dir, name), await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url)));
       }
       assert.deepEqual(await observeNotices(solver, platform, arch, dir), expected);
       const base = pathToFileURL(dir + "/");
@@ -319,168 +267,10 @@ test("SPDX links exact executable, archive identity and external OS dependencies
 
 });
 
-function chainedMachO(arch = "x64") {
-  const binary = macho(arch, [[0xc, "/usr/lib/libSystem.B.dylib"]]);
-  const end = 32 + binary.readUInt32LE(20);
-  const symtab = end - 104, dysymtab = end - 80;
-  const names = Buffer.from("\0___divti3\0_weak\0");
-  const data = Buffer.alloc(40 + names.length);
-  [0, 28, 32, 40, 2, 1, 0, 0, 1 | (1 << 9), 0xfd | (11 << 9)]
-    .forEach((v, i) => data.writeUInt32LE(v, 4 * i));
-  names.copy(data, 40);
-  const command = Buffer.alloc(16);
-  const fixups = end + command.length, symbols = fixups + data.length;
-  [0x80000034, 16, fixups, data.length].forEach((v, i) => command.writeUInt32LE(v, 4 * i));
-  binary.writeUInt32LE(binary.readUInt32LE(16) + 1, 16);
-  binary.writeUInt32LE(fixups - 32, 20);
-  [symbols, 2, symbols + 32, names.length].forEach((v, i) => binary.writeUInt32LE(v, symtab + 8 + i * 4));
-  binary.writeUInt32LE(1, dysymtab + 20);
-  binary.writeUInt32LE(1, dysymtab + 24);
-  const weak = Buffer.alloc(16);
-  weak.writeUInt32LE(11); weak[4] = 15; weak[5] = 1; weak[6] = 0x80;
-  weak.writeBigUInt64LE(0x100001000n, 8);
-  return { fixups, symbols, binary: Buffer.concat([
-    binary.subarray(0, end), command, data, weak, binary.subarray(end, end + 16), names,
-  ]) };
-}
-
-test("Mach-O local section-one std symbols preserve aliases and exclude unrelated names and sections", () => {
-  for (const arch of ["arm64", "x64"]) {
-    const { binary, fixups } = chainedMachO(arch);
-    const symtab = fixups - 120, dysymtab = symtab + 24;
-    const start = binary.readUInt32LE(symtab + 8);
-    const names = ["__ZNSt3__11aEv", "__ZNKSt3__11bB8ne190102Ev", "__ZNSt3__11cEv", "__ZNSt3__21dEv"];
-    const records = Buffer.alloc(names.length * 16);
-    let size = binary.readUInt32LE(symtab + 20);
-    for (const [i, name] of names.entries()) {
-      records.writeUInt32LE(size, i * 16);
-      records[i * 16 + 4] = i === 1 ? 0x1e : 0xe;
-      records[i * 16 + 5] = i === 2 ? 6 : 1;
-      records.writeBigUInt64LE(0x100001234n, i * 16 + 8);
-      size += name.length + 1;
-    }
-    const count = names.length + 2;
-    binary.writeUInt32LE(count, symtab + 12);
-    binary.writeUInt32LE(start + count * 16, symtab + 16);
-    binary.writeUInt32LE(size, symtab + 20);
-    binary.writeUInt32LE(names.length, dysymtab + 12);
-    binary.writeUInt32LE(names.length, dysymtab + 16);
-    binary.writeUInt32LE(count - 1, dysymtab + 24);
-    const segment = fixups, command = segment + 152, text = 0x1234;
-    const section = segment + 72, data = text + 16, starts = data + start - fixups;
-    const symbols = starts + 8;
-    const buf = Buffer.concat([binary.subarray(0, segment), Buffer.alloc(data - segment),
-      binary.subarray(fixups, start), Buffer.from([0xb4, 0x24, 8, 0, 0, 0, 0, 0]),
-      records, binary.subarray(start), Buffer.from(names.join("\0") + "\0")]);
-    buf.writeUInt32LE(buf.readUInt32LE(16) + 2, 16);
-    buf.writeUInt32LE(command + 16 - 32, 20);
-    buf.writeUInt32LE(symbols, symtab + 8);
-    buf.writeUInt32LE(symbols + count * 16, symtab + 16);
-    buf.writeUInt32LE(data, fixups - 8);
-    buf.writeUInt32LE(0x19, segment);
-    buf.writeUInt32LE(152, segment + 4);
-    buf.write("__TEXT", segment + 8);
-    buf.writeBigUInt64LE(0x100000000n, segment + 24);
-    buf.writeUInt32LE(data, segment + 32);
-    buf.writeUInt32LE(data, segment + 48);
-    buf.writeUInt32LE(5, segment + 60);
-    buf.writeUInt32LE(1, segment + 64);
-    buf.write("__text", section);
-    buf.write("__TEXT", section + 16);
-    buf.writeBigUInt64LE(0x100001234n, section + 32);
-    buf.writeUInt32LE(16, section + 40);
-    buf.writeUInt32LE(text, section + 48);
-    buf.writeUInt32LE(0x80000400, section + 64);
-    [0x26, 16, starts, 8].forEach((v, i) => buf.writeUInt32LE(v, command + i * 4));
-    const observe = () => imports(buf, "darwin", arch).localStdSymbols;
-    const first = "0000000100001234 8 " + sha(Buffer.alloc(8)) + "\n";
-    const last = "000000010000123c 8 " + sha(Buffer.alloc(8)) + "\n";
-    assert.deepEqual(observe(), { count: 2, distinctAddresses: 1, taggedNe190102: 1,
-      functionStarts: { count: 2, intervalBytes: 8, sha256: sha(first) },
-      sha256: sha("__ZNKSt3__11bB8ne190102Ev 0000000100001234\n__ZNSt3__11aEv 0000000100001234\n") });
-    buf[symbols + 8] += 8;
-    assert.equal(observe().distinctAddresses, 2);
-    assert.deepEqual(observe().functionStarts, { count: 2, intervalBytes: 16, sha256: sha(first + last) });
-    buf[text + 15]++;
-    assert.notEqual(observe().functionStarts.sha256, sha(first + last));
-    for (const [pos, value, error] of [
-      [symbols + 8, 0x35, /not a Mach-O function start/],
-      [section, 65, /executable section/], [section + 48, 1, /executable section/],
-      [segment + 60, 1, /executable section/], [segment + 64, 2, /LC_SEGMENT_64/],
-      [command, 0, /Missing Mach-O/], [command + 8, 0, /function starts range/],
-      [command + 12, 2, /terminator/], [starts + 7, 1, /terminator/],
-      [starts + 1, 0, /function start/], [starts + 2, 16, /function start/],
-      [starts + 2, 128, /function start/], [starts + 1, 255, /delta/],
-      [dysymtab + 8, 1, /local symbol range/],
-    ]) {
-      const saved = buf[pos];
-      buf[pos] = value;
-      assert.throws(observe, error);
-      buf[pos] = saved;
-    }
-    buf.writeUInt32LE(size, symbols);
-    assert.throws(observe, /name offset/);
-  }
-});
-
-test("chained imports distinguish library requests, weak lookups and weak definitions", () => {
-  for (const arch of ["arm64", "x64"]) {
-    const { binary, fixups } = chainedMachO(arch);
-    const observation = imports(binary, "darwin", arch);
-    assert.deepEqual(observation.chainedImports, [
-      { name: "___divti3", library: "/usr/lib/libSystem.B.dylib" },
-      { name: "_weak", weakLookup: "weak-definition" },
-    ]);
-    assert.deepEqual(observation.undefinedSymbols, [observation.chainedImports[0]]);
-    binary[fixups + 32] = 0xfd;
-    assert.deepEqual(imports(binary, "darwin", arch).chainedImports[0], { name: "___divti3", weakLookup: "undefined" });
-  }
-});
-
-test("chained imports reject mismatched symbols, ordinals, flags and out-of-range tables", () => {
-  const { binary, fixups, symbols } = chainedMachO();
-  for (const [offset, value] of [
-    [-12, 8], [-8, 0], [-4, 27], [-4, binary.length], [0, 1], [4, 32], [8, 36], [12, 35],
-    [16, 1], [20, 2], [24, 1], [32, 2 | (1 << 9)], [32, 0x101 | (1 << 9)],
-    [36, 0xfd | (1 << 9)], [36, 0xfd | (250 << 9)], [36, 1 | (11 << 9)],
-  ]) {
-    const changed = Buffer.from(binary);
-    changed.writeUInt32LE(value, fixups + offset);
-    assert.throws(() => imports(changed, "darwin", "x64"), /Mach-O|weak-import|Truncated/);
-  }
-  for (const at of [symbols + 5, symbols + 6, fixups + 41, symbols - 1]) {
-    const changed = Buffer.from(binary);
-    changed[at] ^= 1;
-    assert.throws(() => imports(changed, "darwin", "x64"));
-  }
-});
-
-test("macOS Z3 binds the source and libc++ notices in both the cache and the package", () => {
-  const { binary } = chainedMachO();
-  const info = { solver: "z3", platform: "darwin", arch: "x64", version: "5.5.0", executable: "z3",
-    archiveUrl: "https://example.invalid/z3.whl", archiveSha256: "a".repeat(64), archiveSize: 1000,
-    binarySha256: sha(binary), binarySize: binary.length, ...macZ3Notices };
-  const commit = "c".repeat(40);
-  const result = document(binary, info, commit, "2026-12-24T00:00:00Z");
-  const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
-  assert.deepEqual(observation.chainedImports, imports(binary, "darwin", "x64").chainedImports);
-  const missing = macho("x64", [[0xc, "/usr/lib/libSystem.B.dylib"]]);
-  assert.throws(() => document(missing, { ...info, binarySha256: sha(missing), binarySize: missing.length },
-    commit, result.creationInfo.created), /Missing Z3 chained/);
-  for (const [key, value] of Object.entries(macZ3Notices)) assert.deepEqual(observation[key], value);
-  for (const wrong of [{...z3Notices, cachedRuntimeNotices: undefined}, {...manyanNotices}, { cachedNotice: "LICENSE" }, { packagedNoticeSha256: {} },
-    { packagedNoticeSha256: { ...info.packagedNoticeSha256, "licenses/z3.txt": "b".repeat(64) } }]) {
-    assert.throws(() => document(binary, { ...info, ...wrong }, commit, result.creationInfo.created), /cached or packaged notice/);
-  }
-  const forged = structuredClone(result);
-  forged.comment = forged.comment.replace(info.packagedNoticeSha256["licenses/z3.txt"], "b".repeat(64));
-  assert.throws(() => regenerateValidatedDocument(binary, info, commit, forged), /differs/);
-});
-
 test("each Unix SPDX attestation has exactly one correctly named subject", () => {
   // Independent literal statement fixtures, not values copied from the verifier.
   const digest = "0123456789abcdef".repeat(4);
-  for (const solver of ["z3", "manyan"]) {
+  for (const solver of ["manyan"]) {
     const expected = { spdxVersion: "SPDX-2.3", name: solver + " observed executable inventory" };
     const statement = {
       _type: "https://in-toto.io/Statement/v1", predicateType: "https://spdx.dev/Document/v2.3",
@@ -491,7 +281,7 @@ test("each Unix SPDX attestation has exactly one correctly named subject", () =>
     for (const mutate of [
       s => s.subject.push({ name: "other", digest: { sha256: "f".repeat(64) } }),
       s => s.subject.push(structuredClone(s.subject[0])),
-      s => s.subject[0].name = solver === "z3" ? "manyan" : "z3",
+      s => s.subject[0].name = "other",
       s => delete s.subject[0].name,
       s => s.subject[0].name = "./" + solver,
       s => s.subject[0].digest.sha512 = "f".repeat(128),
@@ -551,15 +341,10 @@ function staticElf(arch) {
   symbol(344, "__libc_malloc", 0, 7); symbol(368, "_Unwind_Resume", 7, 9);
   return b;
 }
-test("Linux Z3 ranges require executable file bytes at the declared virtual address", () => {
+test("Linux runtime functions require executable file bytes at the declared virtual address", () => {
   for (const arch of ["arm64", "x64"]) {
     const binary = staticElf(arch);
     const names = ["__libc_malloc", "_Unwind_Resume"];
-    const expected = names.map((name, i) => ({
-      name, address: 0x400000 + i * 7, offset: 272 + i * 7, size: i ? 9 : 7,
-      sha256: sha(binary.subarray(i ? 279 : 272, i ? 288 : 279)),
-    }));
-    assert.deepEqual(elfFunctionRanges(binary, arch, names), expected);
     for (const mutate of [
       b => {
         b.copy(b, 400, 128, 172);
@@ -579,12 +364,8 @@ test("Linux Z3 ranges require executable file bytes at the declared virtual addr
     ]) {
       const changed = Buffer.from(binary);
       mutate(changed);
-      assert.throws(() => elfFunctionRanges(changed, arch, names), /Missing defined|load segment/);
+      assert.throws(() => elfRuntimeSymbols(changed, arch, names), /Missing defined|load segment/);
     }
-    const info = { solver: "z3", platform: "linux", arch, version: "5.5.0", executable: "z3",
-      archiveUrl: "https://example.invalid/z3.whl", archiveSha256: "a".repeat(64), archiveSize: 1000,
-      binarySha256: sha(binary), binarySize: binary.length, ...(arch === "arm64" ? linuxArmZ3Notices : linuxX64Z3Notices) };
-    assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Z3/);
   }
 });
 
@@ -619,43 +400,6 @@ test("static evidence requires defined nonempty functions inside file-backed exe
     assert.throws(() => document(binary, { ...info, ...manyanNotices }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
     assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Manyan/);
   }
-});
-
-test("Linux Z3 comparisons check section bytes and every named ELF address", () => {
-  const binary = Buffer.from("abc");
-  const range = { function: "_start", address: 4096, offset: 0, size: 2, sha256: sha("ab") };
-  const section = { section: ".init", address: 4098, offset: 2, size: 1, sha256: sha("c") };
-  const { function: name, ...fields } = range;
-  const functions = [{ name, ...fields }];
-  const report = { ranges: [range, section] };
-  assert.equal(verifyZ3Ranges(binary, functions, report), report);
-  assert.throws(() => verifyZ3Ranges(Buffer.from("abd"), functions, report), /comparison bytes/);
-  for (const ranges of [[section], [range, range], [{ ...range, address: 4097 }], [{ ...range, function: "other" }]]) {
-    assert.throws(() => verifyZ3Ranges(binary, functions, { ranges }), /ELF functions/);
-  }
-});
-
-test("Linux Z3 comparisons bind the CLI, wheel, notice and every relocated range", async () => {
-  const bytes = await readFile(new URL("./z3-linux-runtime-evidence.json", import.meta.url));
-  for (const [arch, expected] of [["x64", [11, 431, 21]], ["arm64", [13, 480, 36]]]) {
-    const report = JSON.parse(bytes)[arch];
-    const notices = arch === "x64" ? linuxX64Z3Notices : linuxArmZ3Notices;
-    const info = { arch, binarySha256: report.binarySha256, archiveSha256: report.wheelSha256, ...notices };
-    const evidence = z3ObjectComparison(info, bytes);
-    const { ranges } = evidence;
-    assert.deepEqual([ranges.length, ranges.reduce((n, r) => n + r.size, 0),
-      ranges.reduce((n, r) => n + r.fixes.length, 0)], expected);
-    const [scope, record] = observationComment({ z3ObjectComparison: evidence }).split(" Observation: ");
-    assert.match(scope, /Historical build inputs are unknown/);
-    assert.deepEqual(JSON.parse(record).z3ObjectComparison, report);
-    for (const field of ["binarySha256", "archiveSha256", "arch"]) {
-      assert.throws(() => z3ObjectComparison({ ...info, [field]: "0".repeat(64) }, bytes), /different inputs/);
-    }
-    assert.throws(() => z3ObjectComparison({ ...info, packagedNoticeSha256: {} }, bytes), /different inputs/);
-    const changed = Buffer.from(bytes.toString().replace(ranges.at(-1).sha256, "0".repeat(64)));
-    assert.throws(() => z3ObjectComparison(info, changed), /Review changed/);
-  }
-  assert.doesNotMatch(observationComment({}), /Linux Z3 object comparison/);
 });
 
 test("Linux Manyan archive comparisons are bound to both exact inputs and the full report", async () => {
@@ -735,7 +479,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "scripts/z3-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/zig-libcxx.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
+  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "src/manyan-notices.json"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");

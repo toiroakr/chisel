@@ -44,7 +44,7 @@ function cancelledNativeJobs(run, { jobs, total_count }) {
   const intel = cancelled.find(j => j.labels?.[0] === intelLabel);
   if (!arm || cancelled.length !== (intel ? 2 : 1) ||
       cancelled.some(j => j.labels?.length !== 1 ||
-        j.name !== "Native Manyan and Z3 (" + j.labels[0] + ")" ||
+        j.name !== "Native Manyan (" + j.labels[0] + ")" ||
         !Array.isArray(j.steps) || j.steps.length !== 0)) return;
   return intel ? [intel, arm] : [arm];
 }
@@ -66,7 +66,7 @@ function copiedCancellation(job) {
 }
 
 async function inheritedArm(run, arm, jobs, api) {
-  const intel = jobs.find(job => job.name === "Native Manyan and Z3 (" + intelLabel + ")" &&
+  const intel = jobs.find(job => job.name === "Native Manyan (" + intelLabel + ")" &&
     job.labels?.length === 1 && job.labels[0] === intelLabel &&
     (job.conclusion === "cancelled" ? queueExpired(job) :
       job.conclusion === "success" && isId(job.runner_id) && job.steps?.length > 0) &&
