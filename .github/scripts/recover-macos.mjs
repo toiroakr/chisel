@@ -79,7 +79,7 @@ async function inheritedArm(run, arm, jobs, api) {
 
   // GitHub remints the skipped sibling's job with a new ID and creation time.
   // Only the original pair can establish that its cancellation was a queue expiry.
-  const seen = new Set([arm.id]);
+  const seen = new Set([arm.id, intel.id]);
   for (let attempt = run.run_attempt - 1; attempt > 0; attempt--) {
     const previous = { ...run, run_attempt: attempt };
     const history = await api("actions/runs/" + run.id + "/attempts/" + attempt + "/jobs?per_page=100");
@@ -90,6 +90,7 @@ async function inheritedArm(run, arm, jobs, api) {
     const priorArm = pair[1];
     if (queueExpired(priorArm)) return await acquisitionFailed(priorArm, api) ? priorArm : undefined;
     if (!copiedCancellation(priorArm)) return;
+    seen.add(pair[0].id);
     seen.add(priorArm.id);
   }
 }

@@ -164,6 +164,22 @@ test("retry Intel again only with both proven expiries and budget for ARM64", as
     Object.assign(f.check, { id: 463, started_at: "2026-12-24T10:32:02Z", completed_at: "2026-12-24T10:32:03Z" });
     await f.execute();
     assert.deepEqual(f.posts, annotation ? ["actions/jobs/461/rerun"] : []);
+
+    f.posts.length = 0;
+    f.intermediate.jobs.find(job => job.id === 459).id = 457;
+    await f.execute();
+    assert.deepEqual(f.posts, []);
+  }
+});
+
+test("do not reuse an earlier job ID for an Intel retry", async () => {
+  for (const id of [456, 457]) {
+    const f = inheritedFixture();
+    Object.assign(f.intel, { id, conclusion: "cancelled", runner_id: 0, runner_name: "", steps: [],
+      completed_at: "2026-12-24T10:15:10Z" });
+    Object.assign(f.check, { started_at: "2026-12-24T10:15:11Z", completed_at: "2026-12-24T10:15:12Z" });
+    await f.execute();
+    assert.deepEqual(f.posts, []);
   }
 });
 
