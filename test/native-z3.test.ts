@@ -29,7 +29,7 @@ function fixture(): { archive: Buffer; target: Z3Target; binary: Buffer } {
     binaryHash: hash(binary), binarySize: binary.length, member: name.toString(), executable: "z3" } };
 }
 describe("managed native Z3", () => {
-  it("pins four Unix architectures without treating Windows CRT-dependent releases as standalone", () => {
+  it("pins four Unix architectures and two Windows ones", () => {
     const pins = [
       ["linux", "x64", "https://files.pythonhosted.org/packages/7e/46/fae38234604627a175c91baa0a02bcb4c42786e33102a0f83cd3604e5965/z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl", "fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060", "da6ff4e0768c4deb4fff02b9feb77d7f0a300fcef85dccb96dff896330e874fa"],
       ["linux", "arm64", "https://files.pythonhosted.org/packages/d0/a2/e73af2bcc8d59f9b6b459e381fb3002d5df83342ceefc26ec24329cd8d90/z3_solver-5.5.0.0-py3-none-manylinux_2_38_aarch64.whl", "c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4", "61a9fdcb995c7d0a8f63d9afed24bf60415362458c24a6ba19b9d4678aadb59a"],
@@ -39,8 +39,40 @@ describe("managed native Z3", () => {
     for (const [os, arch, url, archiveHash, binaryHash] of pins) {
       expect(z3Target(os, arch)).toMatchObject({ url, archiveHash, binaryHash });
     }
-    expect(z3Target("win32", "x64")).toBeUndefined();
+    const names = (arch: "x64" | "arm64") => z3Target("win32", arch)!.libraries!.map(library => library.name);
+    // The Visual C++ runtime each z3.exe imports; the ARM64 one imports no vcruntime140_1.dll.
+    expect(names("x64")).toStrictEqual(["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]);
+    expect(names("arm64")).toStrictEqual(["msvcp140.dll", "vcruntime140.dll"]);
+    expect(z3Target("win32", "ia32")).toBeUndefined();
     expect(z3Target("linux", "ia32")).toBeUndefined();
+  });
+  it("keeps the pinned runtime libraries beside a wheel's executable and verifies them on reuse", async () => {
+    const { archive, target, binary } = fixture();
+    // The fixture wheel holds one member, so the library is read from the same one.
+    const library = { member: target.member!, name: "msvcp140.dll", size: binary.length, hash: hash(binary) };
+    const windows: Z3Target = { ...target, executable: "z3.exe", libraries: [library] };
+    const cache = await mkdtemp(join(tmpdir(), "chisel-z3-libraries-"));
+    const fetcher = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(archive)));
+    try {
+      const options = { target: windows, cache, key: "win32-x64", fetcher };
+      for (const [changed, message] of [
+        [{ ...library, hash: "0".repeat(64) }, "msvcp140.dll checksum"], [{ ...library, member: "other" }, "Missing Z3 msvcp140.dll"],
+      ] as const) {
+        await expect(prepareZ3({ ...options, target: { ...windows, libraries: [changed] } })).rejects.toThrow(message);
+        expect(await readdir(cache)).toStrictEqual([]);
+      }
+      fetcher.mockClear();
+      const path = (await prepareZ3(options))!;
+      // The notices of the executable Chisel builds with Zig are not the official wheel's.
+      expect((await readdir(dirname(path))).sort()).toStrictEqual(["Z3-SOURCE-NOTICES.txt", "msvcp140.dll", "z3.exe"]);
+      expect(await prepareZ3(options)).toBe(path);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await writeFile(join(dirname(path), "msvcp140.dll"), "modified");
+      await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 cache");
+      await rm(join(dirname(path), "msvcp140.dll"));
+      await expect(prepareZ3(options)).rejects.toThrow("Invalid Z3 cache");
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally { await rm(cache, { recursive: true, force: true }); }
   });
   it("extracts only the pinned executable, refusing wrong archive or binary digests", () => {
     const { archive, target, binary } = fixture();

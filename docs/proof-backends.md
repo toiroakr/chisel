@@ -7,7 +7,7 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 | TLA+ model checking, validation, replay, interleavings | Manyan (strict arithmetic) | Automatic cached native download or WASM fallback; optionally `CHISEL_MANYAN` |
 | Small finite inductive domains | Manyan | Same |
 | Other supported universal induction | Lean 4 | A Lean toolchain (`CHISEL_LEAN` or `--lean`) |
-| Explicit symbolic induction (`backend: "smt"`) | Z3 (native CLI) | Automatic cached download on supported Linux/macOS; otherwise an installed executable |
+| Explicit symbolic induction (`backend: "smt"`) | Z3 (native CLI) | Automatic cached download on supported Linux/macOS/Windows; otherwise an installed executable |
 
 `proveMachine(spec)`, `proveMachine(spec, { backend: "auto" })`, and the legacy `{ backend: "tla" }` use the same dispatcher. `{ backend: "lean" }` keeps the existing detailed theorem/axiom/trace report. The CLI has the same names. Successful default reports include `engine`; `source` is the diagnostic TLA module, not a Lean proof certificate.
 
@@ -18,13 +18,17 @@ Chisel no longer installs or calls tla-ts. Verification is lazy-loaded and no ch
 use Z3's native SMT-LIB CLI. The path is optional (defaults to
 `CHISEL_Z3`, then `z3` on PATH, then Chisel's managed download).
 The managed Z3 5.5.0 executable is extracted from a pinned official wheel
-only on demand: Linux x64 (glibc 2.27+), Linux arm64 (glibc 2.38+), and
-macOS x64/arm64 (macOS 13+). A wheel is 34–51 MB; only the 25–36 MB
-CLI executable is cached, with both archive and executable SHA-256
-verified. No Python runtime is needed. The cache is under the platform's
+only on demand: Linux x64 (glibc 2.27+), Linux arm64 (glibc 2.38+),
+macOS x64/arm64 (macOS 13+), and Windows x64/arm64. A wheel is 18–51 MB;
+only the 19–36 MB CLI executable is cached, with both archive and
+executable SHA-256 verified. No Python runtime is needed. The cache is under the platform's
 normal Chisel cache directory (`chisel/z3`); set `CHISEL_Z3_CACHE` to change it.
-Windows official executables depend on the Visual C++ redistributable, so
-Windows currently requires an externally installed Z3 or an explicit path.
+The Windows executable needs Microsoft's Visual C++ runtime. The same wheel
+carries it, so `msvcp140.dll`, `vcruntime140.dll` and, on x64,
+`vcruntime140_1.dll` are extracted beside `z3.exe` and verified the same way.
+Windows looks there first, so no Visual C++ redistributable has to be
+installed. Every file comes from PyPI to the user's machine; Chisel
+publishes neither Z3 nor the Microsoft libraries.
 No solver is bundled in npm or downloaded at npm install.
 
 Automatic proof selection still tries finite Manyan first. If the caller
