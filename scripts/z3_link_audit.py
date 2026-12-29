@@ -23,7 +23,10 @@ import tarfile
 import uuid
 
 from manyan_zig_text import archive_members as coff_members
-from pe_runtime import arm64_relocation_matches, canonical_sha256, coff_sections, interval_locator, map_rows, runtime_ranges
+from pe_runtime import (
+    arm64_relocation_matches, canonical_sha256, coff_sections, crt_code_fixups,
+    interval_locator, map_rows, runtime_ranges,
+)
 
 MEMBER = re.compile(r"^lld-link: Loaded ([^()]+)\(([^()]+)\) for (.+)$")
 NOTICE = re.compile(r"copyright|licen[cs]e|permission to|redistribut|public domain|no warranty", re.I)
@@ -558,6 +561,23 @@ def resolve_data(binary, arch, data, compared, sections, code, pointers, contrib
         seen.add((member, matches[0]))
         resolved.append([member, row["rva"], matches[0]])
     return resolved
+
+
+CRT_CODE_FIXUPS = {
+    "x64": "81458c1d672739f3e49fe485d2ad6b62640dcb1021a7f88c396037683cb7d600",
+    "arm64": "dd1db06ef5bf2a7548594b85165eba131c2053afce3df2f90f4c84e08f6ac5b8",
+}
+
+
+def crt_code_evidence(binary, arch, sections, body, expected_object, link_map):
+    if hashlib.sha256(body).hexdigest() != expected_object:
+        raise RuntimeError("Audited startup object changed during replay")
+    text, = [row for row in sections if row["member"] == "crt2.obj" and row["section"] == ".text"]
+    records = crt_code_fixups(binary, arch, text["rva"], text["bytes"], body, link_map)
+    sha256 = canonical_sha256(records)
+    if sha256 != CRT_CODE_FIXUPS[arch]:
+        raise RuntimeError("Review the Windows Z3 startup code relocation inventory")
+    return {"count": len(records), "sha256": sha256, "entries": records}
 
 
 def crt_exit(binary, arch, sections, link_map):
@@ -1732,6 +1752,8 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
     write_json(out / "charconv-tables.json", match_charconv(binary, data, root))
     write_json(out / "observed-link.json", {
         **verify_runtime_matches(references, target["runtimeReferences"]),
+        "crtCodeRelocations": crt_code_evidence(binary, arch, sections, (build / crt["path"]).read_bytes(),
+                                                crt["sha256"], link_map),
         "runtimeDataSections": verify_runtime_data(data, target["runtimeDataSections"]),
         **verify_runtime_matches(additional_data, target["runtimeDataMatches"]),
         "lldMapSha256": digest(out / "link.lldmap"),
