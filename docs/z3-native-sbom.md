@@ -510,6 +510,20 @@ pinned `libc/mingw/crt/crtexe.c`. The comparison stops at the mapped
 target. It does not inspect the system DLL, establish which headers
 contributed code or change the publication gate.
 
+### Destinations in the MinGW startup code
+
+The link replay verifies all 67 x64 and 102 ARM64 code relocations in
+the pinned `crt2.obj` text section. It reads the COFF symbol references,
+checks the linked PE addresses and uses the same displacement and immediate
+comparison as the [Windows Manyan audit](manyan-windows-link-audit.md#resolving-startup-code-relocations).
+The `crtCodeRelocations` report in `observed-link.json` lists the reference
+offset, relocation type, symbol name, owner, target RVA and addend. The
+canonical digest covers all entries as well as their order.
+
+The comparison identifies where these instructions point in the candidate,
+including import thunks and slots. It does not attribute code inside system
+DLLs or identify every header that contributed instructions to the build.
+
 ### Runtime data inputs
 
 The exact and combined replays also produce `runtime-data-sections.json`.

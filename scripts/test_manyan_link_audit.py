@@ -94,14 +94,14 @@ class ArchiveCodeTests(unittest.TestCase):
     def test_direct_code_limits_exclusions_to_disjoint_target_relocations(self):
         raw = b"abcd....efgh"
         linked = b"abcd1234efgh"
-        audit.compare_direct_code("x64", raw, linked, [[4, 4]])
+        audit.pe_runtime.compare_direct_code("x64", raw, linked, [[4, 4]])
         for arch, fields in (("x64", [[4, 7]]), ("arm64", [[4, 14]]), ("arm64", [[3, 4]]),
                              ("x64", [[4, 4], [7, 4]]), ("x64", [[4, 4], [9, 4]]), ("x64", [])):
             with self.assertRaises(ValueError):
-                audit.compare_direct_code(arch, raw, linked, fields)
+                audit.pe_runtime.compare_direct_code(arch, raw, linked, fields)
         for bad in (b"X" + linked[1:], linked[:-1] + b"X", linked[:-1]):
             with self.assertRaises(ValueError):
-                audit.compare_direct_code("x64", raw, bad, [[4, 4]])
+                audit.pe_runtime.compare_direct_code("x64", raw, bad, [[4, 4]])
 
     def test_arm64_direct_code_compares_every_bit_outside_its_relocation_field(self):
         examples = {
@@ -118,12 +118,12 @@ class ArchiveCodeTests(unittest.TestCase):
                     linked = struct.pack("<I", word ^ (1 << bit))
                     with self.subTest(kind=kind, word=hex(word), bit=bit):
                         if (1 << bit) & immediate:
-                            audit.compare_direct_code("arm64", raw, linked, fields)
+                            audit.pe_runtime.compare_direct_code("arm64", raw, linked, fields)
                         else:
                             with self.assertRaisesRegex(ValueError, "opcode or register"):
-                                audit.compare_direct_code("arm64", raw, linked, fields)
+                                audit.pe_runtime.compare_direct_code("arm64", raw, linked, fields)
             with self.assertRaisesRegex(ValueError, "opcode or register"):
-                audit.compare_direct_code("arm64", b"\0" * 4, b"\0" * 4, fields)
+                audit.pe_runtime.compare_direct_code("arm64", b"\0" * 4, b"\0" * 4, fields)
 
     def test_direct_input_binds_text_data_and_relocations(self):
         name = "manyan.obj"
@@ -183,13 +183,13 @@ class ArchiveCodeTests(unittest.TestCase):
         ):
             with self.subTest(arch=arch, kind=kind):
                 raw = raw.to_bytes(4, "little")
-                self.assertEqual(audit.crt_code_addend(arch, kind, raw, linked.to_bytes(4, "little"), source, target),
+                self.assertEqual(audit.pe_runtime.crt_code_addend(arch, kind, raw, linked.to_bytes(4, "little"), source, target),
                                  addend)
                 for bit in range(32):
                     if mask & (1 << bit):
                         changed = (linked ^ (1 << bit)).to_bytes(4, "little")
                         with self.assertRaisesRegex(ValueError, "relocation destination"):
-                            audit.crt_code_addend(arch, kind, raw, changed, source, target)
+                            audit.pe_runtime.crt_code_addend(arch, kind, raw, changed, source, target)
 
     def test_function_labels_disambiguate_sections_with_equal_nonrelocated_bytes(self):
         table = (b"00001000 0000000c    4    /cache/a.obj:(.text)\n"

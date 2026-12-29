@@ -550,24 +550,6 @@ DIRECT_INPUTS = {
 }
 
 
-def compare_direct_code(arch, raw, linked, fields):
-    allowed = {"x64": {4}, "arm64": {3, 4, 6, 7}}[arch]
-    if len(raw) != len(linked):
-        raise ValueError("Direct code size mismatch")
-    cursor = 0
-    for offset, kind in fields:
-        if (kind not in allowed or not cursor <= offset <= len(raw) - 4
-                or (arch == "arm64" and offset % 4)):
-            raise ValueError("Invalid direct code relocation")
-        if raw[cursor:offset] != linked[cursor:offset]:
-            raise ValueError("Direct code mismatch")
-        if arch == "arm64" and not pe_runtime.arm64_relocation_matches(raw, linked, offset, kind):
-            raise ValueError("Direct code relocation changed an ARM64 opcode or register")
-        cursor = offset + 4
-    if raw[cursor:] != linked[cursor:]:
-        raise ValueError("Direct code mismatch")
-
-
 def direct_digest(binary, arch, table, rows, path, body):
     name = pathlib.Path(path).name
     locate = pe_runtime.interval_locator(binary)
@@ -592,7 +574,7 @@ def direct_digest(binary, arch, table, rows, path, body):
         offset = locate(rva, size, code=executable)
         linked = binary[offset:offset + size]
         if executable:
-            compare_direct_code(arch, raw, linked, fields)
+            pe_runtime.compare_direct_code(arch, raw, linked, fields)
         elif manyan_zig_text.data_match(name, section, linked, raw, fields, arch) is None:
             raise ValueError("Direct data mismatch")
         records.append([index, section, rva, size, fields, hashlib.sha256(raw).hexdigest(),
@@ -629,18 +611,6 @@ CRT_TARGETS = {
 }
 
 
-def crt_symbol(body, symbol):
-    symbols, count = struct.unpack_from("<II", body, 8)
-    name, value, section, kind, storage, aux = struct.unpack_from("<8sIhHBB", body, symbols + symbol * 18)
-    if name[:4] == bytes(4):
-        offset = int.from_bytes(name[4:], "little")
-        if offset < 4:
-            raise ValueError("Invalid startup symbol name")
-        start = symbols + count * 18 + offset
-        name = body[start:body.index(b"\0", start)]
-    return name.rstrip(b"\0").decode("ascii"), value, section, kind, storage, aux
-
-
 def crt_relocations(body, arch):
     if hashlib.sha256(body).hexdigest() != CRT_SHA256[arch]:
         raise ValueError("Review the MinGW startup object")
@@ -654,7 +624,7 @@ def crt_relocations(body, arch):
             raise ValueError("Unexpected startup pointer relocation")
         reloc = struct.unpack_from("<I", body, 20 + (index - 1) * 40 + 24)[0]
         symbol = struct.unpack_from("<I", body, reloc + 4)[0]
-        label, value, number, kind, storage, aux = crt_symbol(body, symbol)
+        label, value, number, kind, storage, aux = pe_runtime.coff_symbol(body, symbol)
         if (value, number, kind, storage, aux) != (0, 0, 0, 2, 0):
             raise ValueError("Expected an undefined external startup symbol")
         if section != ".rdata$.refptr." + label:
@@ -696,64 +666,13 @@ def verify_crt_pointers(binary, arch, body, rows, link_map):
         raise ValueError("Missing startup pointer slot")
 
 
-def crt_code_addend(arch, kind, raw, linked, source, target):
-    if arch == "x64" and kind == 4:
-        addend = int.from_bytes(raw, "little", signed=True)
-        valid = int.from_bytes(linked, "little", signed=True) == target + addend - source - 4
-    else:
-        before = int.from_bytes(raw, "little")
-        after = int.from_bytes(linked, "little")
-        if kind == 3:
-            addend = before & 0x03ffffff
-            displacement = ((after & 0x01ffffff) - (after & 0x02000000)) * 4
-            valid = addend == 0 and target - source == displacement
-        elif kind == 4:
-            addend = before & 0x60ffffe0
-            high = ((after >> 5) & 0x3ffff) - ((after >> 5) & 0x40000)
-            pages = high * 4 + ((after >> 29) & 3)
-            valid = addend == 0 and (target >> 12) - (source >> 12) == pages
-        elif kind in (6, 7):
-            addend = (before >> 10) & 0xfff
-            # The pinned object uses scalar loads and stores for these fixups.
-            scale = 1 if kind == 6 else 1 << (before >> 30)
-            valid = (kind == 6 or before & 0x04000000 == 0) and (
-                (target & 0xfff) == (((after >> 10) & 0xfff) - addend) * scale)
-        else:
-            raise ValueError("Unexpected startup code relocation kind")
-    if not valid:
-        raise ValueError("Incorrect startup code relocation destination")
-    return addend
-
-
 def verify_crt_code(binary, arch, table, path, body, link_map):
     if hashlib.sha256(body).hexdigest() != CRT_SHA256[arch]:
         raise ValueError("Review the MinGW startup object")
     pattern = r"^([a-fA-F0-9]{8}) ([a-fA-F0-9]{8}) +[0-9]+ +" + re.escape(path) + r":\(\.text\)$"
     (address, length), = re.findall(pattern, table.decode(), re.M)
     rva, size = int(address, 16), int(length, 16)
-    (index, raw, fields), = pe_runtime.coff_sections(body, arch, initialized=False)[".text", size]
-    start = pe_runtime.interval_locator(binary)(rva, size, code=True)
-    linked = binary[start:start + size]
-    compare_direct_code(arch, raw, linked, fields)
-
-    reloc = struct.unpack_from("<I", body, 20 + (index - 1) * 40 + 24)[0]
-    fixups = sorted(struct.unpack_from("<IIH", body, reloc + i * 10) for i in range(len(fields)))
-    symbols = {symbol: crt_symbol(body, symbol) for _, symbol, _ in fixups}
-    names = sorted({entry[0] for entry in symbols.values()})
-    marker = re.compile(r"^\s*\S+\s+(?:" + "|".join(map(re.escape, names)) + r")(?:\s|$)")
-    labels = {}
-    for owner, label, _, _, _, target, _ in pe_runtime.map_rows(binary, arch, link_map, marker, None):
-        labels.setdefault(label, []).append((owner, target))
-
-    records = []
-    for offset, symbol, kind in fixups:
-        name, value, section, _, _, _ = symbols[symbol]
-        (owner, target), = [(owner, target) for owner, target in labels.get(name, ())
-                            if section == 0 or owner == "crt2.obj"]
-        if section == index and target != rva + value:
-            raise ValueError("Incorrect startup local code symbol address")
-        addend = crt_code_addend(arch, kind, raw[offset:offset + 4], linked[offset:offset + 4], rva + offset, target)
-        records.append([offset, kind, name, owner, target, addend])
+    records = pe_runtime.crt_code_fixups(binary, arch, rva, size, body, link_map)
     if pe_runtime.canonical_sha256(records) != CRT_CODE_FIXUPS[arch]:
         raise ValueError("Review the Windows Manyan startup code relocation inventory")
 
