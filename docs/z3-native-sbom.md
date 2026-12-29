@@ -526,6 +526,15 @@ DLLs or identify every header that contributed instructions to the build.
 
 ### Runtime data inputs
 
+The startup pointer check resolves 20 `crt2.obj` fields on each target.
+Eighteen `.rdata$.refptr.*` fields refer to the PE image base or external
+symbols. The `.CRT$XIAA` and `.CRT$XCAA` entries refer to the local
+`pre_c_init` and `pre_cpp_init` functions. Every field comes from a
+single zero-addend 64-bit COFF relocation. The audit compares map addresses
+with the pointer bytes in the PE file. It also checks the original section
+offset of each local callback. `crtPointerRelocations` in
+`observed-link.json` pins the slot, destination symbol, owner and RVA.
+
 The exact and combined replays also produce `runtime-data-sections.json`.
 Each entry identifies the selected archive member or direct `crt2.obj`,
 the input section, its RVA and size, and all matching linker map labels.

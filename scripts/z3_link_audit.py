@@ -24,7 +24,7 @@ import uuid
 
 from manyan_zig_text import archive_members as coff_members
 from pe_runtime import (
-    arm64_relocation_matches, canonical_sha256, coff_sections, crt_code_fixups,
+    arm64_relocation_matches, canonical_sha256, coff_sections, coff_symbol, crt_code_fixups,
     interval_locator, map_rows, runtime_ranges,
 )
 
@@ -577,6 +577,72 @@ def crt_code_evidence(binary, arch, sections, body, expected_object, link_map):
     sha256 = canonical_sha256(records)
     if sha256 != CRT_CODE_FIXUPS[arch]:
         raise RuntimeError("Review the Windows Z3 startup code relocation inventory")
+    return {"count": len(records), "sha256": sha256, "entries": records}
+
+
+CRT_POINTER_FIXUPS = {
+    "x64": "e1dc7862d3b092d2388d86a0edea31a330ec9712bb04b2bbdc1f60188b8d9c0b",
+    "arm64": "1f292a21b3eeedf0f0282d1c2e5989de51a8cec2cd526d59b3411fdfb5644ade",
+}
+CRT_INITIALIZERS = {".CRT$XIAA": "pre_c_init", ".CRT$XCAA": "pre_cpp_init"}
+
+
+def crt_pointer_evidence(binary, arch, code, data, body, link_map):
+    text, = [row for row in code if row["member"] == "crt2.obj" and row["section"] == ".text"]
+    (text_index, _, _), = coff_sections(body, arch, initialized=False)[".text", text["bytes"]]
+    sections = coff_sections(body, arch, initialized=True)
+    kind = {"x64": 1, "arm64": 14}[arch]
+    slots = []
+    labels = set()
+    for row in data:
+        name = row["section"]
+        if row["member"] != "crt2.obj" or not name.startswith((".rdata$.refptr.", ".CRT$")):
+            continue
+        (index, raw, fields), = sections[name, row["bytes"]]
+        if raw != bytes(8) or fields != [[0, kind]]:
+            raise RuntimeError("Unexpected startup pointer relocation or addend")
+        offset = struct.unpack_from("<I", body, 20 + (index - 1) * 40 + 24)[0]
+        symbol = struct.unpack_from("<I", body, offset + 4)[0]
+        target, value, section, symbol_kind, storage, auxiliary = coff_symbol(body, symbol)
+        reference = name.startswith(".rdata$.refptr.")
+        if reference:
+            if name != ".rdata$.refptr." + target or (value, section, symbol_kind, storage, auxiliary) != (0, 0, 0, 2, 0):
+                raise RuntimeError("Unexpected startup reference symbol")
+            labels.add(".refptr." + target)
+        elif (target != CRT_INITIALIZERS.get(name) or section != text_index or
+              storage != 3 or auxiliary or value >= text["bytes"]):
+            raise RuntimeError("Unexpected startup initializer symbol")
+        if target != "__ImageBase":
+            labels.add(target)
+        slots.append((name, row["rva"], target, None if reference else text["rva"] + value))
+
+    marker = re.compile(r"^\s*\S+\s+(?:" + "|".join(map(re.escape, sorted(labels))) + r")(?:\s|$)")
+    mapped = {}
+    for owner, label, _, _, _, rva, _ in map_rows(binary, arch, link_map, marker, None):
+        if label in mapped:
+            raise RuntimeError("Duplicate startup pointer map label")
+        mapped[label] = (owner, rva)
+    pe = struct.unpack_from("<I", binary, 60)[0]
+    base = struct.unpack_from("<Q", binary, pe + 48)[0]
+    image = [line.split() for line in link_map.splitlines() if line.split()[1:2] == ["__ImageBase"]]
+    if image != [["0000:00000000", "__ImageBase", f"{base:016x}", "<linker-defined>"]]:
+        raise RuntimeError("Unexpected startup image base label")
+    mapped["__ImageBase"] = ("<linker-defined>", 0)
+
+    locate = interval_locator(binary)
+    records = []
+    for name, slot, target, initializer in slots:
+        owner, target_rva = mapped[target]
+        if initializer is None and mapped[".refptr." + target] != ("crt2.obj", slot):
+            raise RuntimeError("Unexpected startup reference slot address")
+        if initializer is not None and (owner, target_rva) != ("crt2.obj", initializer):
+            raise RuntimeError("Unexpected startup initializer address")
+        if struct.unpack_from("<Q", binary, locate(slot, 8))[0] != base + target_rva:
+            raise RuntimeError("Incorrect startup pointer destination")
+        records.append([name, slot, target, owner, target_rva])
+    sha256 = canonical_sha256(records)
+    if sha256 != CRT_POINTER_FIXUPS[arch]:
+        raise RuntimeError("Review the Windows Z3 startup pointer inventory")
     return {"count": len(records), "sha256": sha256, "entries": records}
 
 
@@ -1750,10 +1816,11 @@ def replay_link(builder, arch, work, out, original, header_count, pins, commit, 
         "gdtoaTables": match_gdtoa_tables(binary, data, root, pins["sources"], mapped, arch),
     }
     write_json(out / "charconv-tables.json", match_charconv(binary, data, root))
+    crt_body = (build / crt["path"]).read_bytes()
     write_json(out / "observed-link.json", {
         **verify_runtime_matches(references, target["runtimeReferences"]),
-        "crtCodeRelocations": crt_code_evidence(binary, arch, sections, (build / crt["path"]).read_bytes(),
-                                                crt["sha256"], link_map),
+        "crtCodeRelocations": crt_code_evidence(binary, arch, sections, crt_body, crt["sha256"], link_map),
+        "crtPointerRelocations": crt_pointer_evidence(binary, arch, sections, data, crt_body, link_map),
         "runtimeDataSections": verify_runtime_data(data, target["runtimeDataSections"]),
         **verify_runtime_matches(additional_data, target["runtimeDataMatches"]),
         "lldMapSha256": digest(out / "link.lldmap"),
