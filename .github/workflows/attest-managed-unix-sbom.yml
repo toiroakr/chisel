@@ -5,7 +5,6 @@ on:
     paths:
       - ".github/workflows/attest-managed-unix-sbom.yml"
       - "scripts/managed-unix-sbom.mjs"
-      - "scripts/manyan-linux-runtime-evidence.json"
       - "scripts/z3-linux-runtime-evidence.json"
       - "scripts/spdx/**"
       - "scripts/test_managed_unix_sbom.mjs"
@@ -16,7 +15,6 @@ on:
       - "src/z3-download.ts"
       - "src/z3-assets.json"
       - "licenses/manyan.txt"
-      - "licenses/manyan-linux-runtime.txt"
       - "licenses/z3.txt"
       - "licenses/z3-linux-arm64-runtime.txt"
       - "licenses/z3-linux-x64-runtime.txt"
@@ -28,7 +26,6 @@ on:
     paths:
       - ".github/workflows/attest-managed-unix-sbom.yml"
       - "scripts/managed-unix-sbom.mjs"
-      - "scripts/manyan-linux-runtime-evidence.json"
       - "scripts/z3-linux-runtime-evidence.json"
       - "scripts/spdx/**"
       - "scripts/test_managed_unix_sbom.mjs"
@@ -39,7 +36,6 @@ on:
       - "src/z3-download.ts"
       - "src/z3-assets.json"
       - "licenses/manyan.txt"
-      - "licenses/manyan-linux-runtime.txt"
       - "licenses/z3.txt"
       - "licenses/z3-linux-arm64-runtime.txt"
       - "licenses/z3-linux-x64-runtime.txt"

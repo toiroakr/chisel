@@ -3,19 +3,11 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { cachedInstallation, ensureExecutableMode, ensureNotices, packagedNotices } from "./native-notices.ts";
+import { cachedInstallation, ensureExecutableMode } from "./native-notices.ts";
 import { wheelMember, type WheelMember } from "./wheel.ts";
 
-export const manyanVersion = "0.33.2";
-/** The Windows wheel of manyanVersion lacks a library its executable needs; this one holds them all. */
-export const manyanWindowsVersion = "0.38.2";
+export const manyanVersion = "0.38.2";
 const licenseHash = "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68";
-const linuxRuntime = {
-  source: "licenses/manyan-linux-runtime.txt",
-  cacheName: "manyan-linux-runtime-946ca6a9b3bf.txt",
-  size: 952157,
-  sha256: "946ca6a9b3bf5bcd802d53df059385667d57baa5a0251091fc19cabf1f951902",
-};
 interface Target {
   readonly version: string;
   readonly suffix: string;
@@ -27,10 +19,12 @@ interface Target {
   /** Where a wheel keeps each file; an upstream tar keeps them in one folder. */
   readonly members?: Readonly<Record<string, WheelMember>>;
 }
-const unix = (suffix: string, archiveHash: string, size: number, binaryHash: string): Target => ({
+const unix = (suffix: string, archiveHash: string, size: number, binaryHash: string, noticesHash: string): Target => ({
   version: manyanVersion, suffix,
   url: `https://github.com/soasme/manyan/releases/download/v${manyanVersion}/manyan-${manyanVersion}-${suffix}.tar.gz`,
-  archiveHash, size, files: { manyan: binaryHash, LICENSE: licenseHash }, executable: "manyan",
+  archiveHash, size, executable: "manyan",
+  // The author's notices cover everything built into the executable.
+  files: { manyan: binaryHash, LICENSE: licenseHash, "THIRD-PARTY-NOTICES": noticesHash },
 });
 // The official build needs Cygwin's library, which the wheel holds beside it together with
 // the licences of everything built in. Both wheels hold the same x64 files; Windows on ARM64
@@ -42,15 +36,15 @@ const windowsMembers: Readonly<Record<string, WheelMember>> = {
   "THIRD-PARTY-NOTICES": { member: "manyan-0.38.2.dist-info/licenses/THIRD-PARTY-NOTICES", size: 60241, hash: "9ec8d24c4e9fbe39d920474f1c77f682a7c8b18f0be8943861e4dcc78bdf8bb5" },
 };
 const windows = (arch: string, path: string, archiveHash: string, size: number): Target => ({
-  version: manyanWindowsVersion, suffix: `windows-${arch}`, url: `https://files.pythonhosted.org/packages/${path}`, archiveHash, size,
+  version: manyanVersion, suffix: `windows-${arch}`, url: `https://files.pythonhosted.org/packages/${path}`, archiveHash, size,
   files: Object.fromEntries(Object.entries(windowsMembers).map(([name, member]) => [name, member.hash])),
   executable: "manyan.exe", members: windowsMembers,
 });
 const targets: Readonly<Record<string, Target>> = {
-  "linux-arm64": unix("linux-arm64", "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec", 1546492, "5aaa6d32dd86c6916a26f0a9da71dd5a747cb8d8c372e97def925f1fcdfaf919"),
-  "linux-x64": unix("linux-x86_64", "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b", 1527965, "0310912a81fabd7b0dadae2e8b5ab1773b10a2cb00cd1f0cb5494cfc2bcc5362"),
-  "darwin-arm64": unix("macos-arm64", "c65f11a0cebd9aff3bc556c6f15623d21158442d345c88f8092f0bc7ced8da40", 855757, "732dbefcdc1b0d577aa6556d4cff7c1490f8548e71cf37f46c9791229b6bbe55"),
-  "darwin-x64": unix("macos-x86_64", "1c0fcdc1c55c22abab393fcd5637c7956673fb589c1d53e09f874dbcf5eb3de4", 896758, "7206cdf10f74883725505f8c9292c0504fdf997039be003b0b09175834017ab0"),
+  "linux-arm64": unix("linux-arm64", "35fb21a382ee3d0e3a56208ba68ef9e2125907725656a26e473b39f1eb0ab2d5", 5194184, "a4ea7232566bf8d7d4b05611d0390cedcc002798e3890bdd871ef222bfab92ea", "306dbc564c12fcf8df2f26d27667a92b49cb801711705d9ed3ac26336257eadd"),
+  "linux-x64": unix("linux-x86_64", "30e54ac42c44fd5e4d3de292137f65dba187cdc7968530dd16d70b3e7ca50a2a", 4779123, "d811968135194b9203b40b84a9a34b6a66ce3ce068913b7f1daa46b6bfc065ed", "1943e9f8e46fe74601e880eaee1db663c5920e3e64ae949dda6591fc7829770b"),
+  "darwin-arm64": unix("macos-arm64", "d17db37c1e14301d8b6a4db8ef46798b11818a6fa82ab488ac0fe4401b290b74", 4058469, "c336b3235786b4a75138e80ebea968465646cfba7159e572f1b03bd4422e2d51", "2d23f70d96b895465bdc01f162ccbac6097efdc495ded21c9a03e130c38371c7"),
+  "darwin-x64": unix("macos-x86_64", "808f08a8e6a2cb37d419b30b2d9cf7078a4d4b38ce953610694a8fa17d5d61f4", 3874621, "ce0e10e0521e210859514dc1f6efff0a1fd0736cd7c865c20bc817d05ec50f61", "2d23f70d96b895465bdc01f162ccbac6097efdc495ded21c9a03e130c38371c7"),
   "win32-x64": windows("x64", "0b/7b/a548628591633900a68acc31ae8ce83c78478567a570cb44ba589e1bd55e/manyan-0.38.2-py3-none-win_amd64.whl", "edbd5ebf753ce75246edee4ddb180cd5e8fba8cf4ed0273efc4079f5e0d357c9", 5183928),
   "win32-arm64": windows("arm64", "00/92/ae1905070498d4d4cf5daa20e32962877efdf59bee97bc791862044031b9/manyan-0.38.2-py3-none-win_arm64.whl", "63a25c0687e5aa0848aaffb6fd29182e9eb1bbd016ebf9928ff8e03db14b850a", 5183930),
 };
@@ -143,17 +137,11 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
   const root = resolve(options.cache ?? nativeCache(), target.version);
   const directory = join(root, target.suffix);
   const binary = join(directory, target.executable);
-  // Windows wheels hold their own notices, checked with the other files.
-  const pins = target.suffix.startsWith("linux-") ? [linuxRuntime] : undefined;
   if (await cachedInstallation("Manyan", directory, () => valid(target, directory))) {
-    if (pins) await ensureNotices("Manyan", directory, pins);
     await ensureExecutableMode(binary);
     return binary;
   }
   const files = await extract(target, await download(target, options.fetcher ?? fetch, options.timeout ?? 30000));
-  if (pins) {
-    for (const [name, content] of await packagedNotices("Manyan", pins)) files.set(name, content);
-  }
   await mkdir(root, { recursive: true, mode: 0o700 });
   const stage = await mkdtemp(join(root, ".stage-"));
   try {
@@ -165,7 +153,6 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
       if (!await valid(target, directory)) throw new Error(`Invalid Manyan cache at ${directory}; remove it and retry`, { cause: error });
     }
     if (!await valid(target, directory)) throw new Error("Manyan cache failed verification after extraction");
-    if (pins) await ensureNotices("Manyan", directory, pins);
     await ensureExecutableMode(binary);
     return binary;
   } finally { await rm(stage, { recursive: true, force: true }); }

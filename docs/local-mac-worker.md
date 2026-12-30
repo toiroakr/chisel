@@ -139,7 +139,7 @@ Check both clocks before running the suite.
 The structured summary includes the suite, exact refs and tree, numeric macOS
 and npm versions checked against their logs, the Node version, architecture,
 timestamps, exit codes, byte counts and hashes. Both suites require the
-reviewed Manyan 0.33.2 ARM64 digest. The runner checks the fixed managed
+reviewed Manyan 0.38.2 ARM64 digest. The runner checks the fixed managed
 cache path before native tests, compares file identity and bytes afterward,
 and repeats that comparison after the optional Z3 tests. The broker rejects
 older reports that lack the Manyan digest. The full suite uses only

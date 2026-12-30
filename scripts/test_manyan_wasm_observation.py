@@ -14,6 +14,24 @@ SPEC.loader.exec_module(MODULE)
 
 
 class ObservationTest(unittest.TestCase):
+    # Copied from WASM_LDFLAGS in the Makefile of Manyan 0.38.2.
+    EXPORTED = (
+        "_main,_malloc,_free,_manyan_explore_args,_manyan_initial,_manyan_next,"
+        "_manyan_eval,_manyan_check_ir_args,_manyan_error,_manyan_error_at,_manyan_ir_new,"
+        "_manyan_ir_free,_manyan_ir_error,_manyan_ir_module,_manyan_ir_extends,"
+        "_manyan_ir_add,_manyan_ir_constant,_manyan_ir_variable,_manyan_ir_param,"
+        "_manyan_ir_define,_manyan_ir_function_def,_manyan_ir_recursive,_manyan_ir_instance,"
+        "_manyan_ir_assume,_manyan_ir_theorem,_manyan_ir_bool,_manyan_ir_int,"
+        "_manyan_ir_numeral,_manyan_ir_string,_manyan_ir_name,_manyan_ir_call,"
+        "_manyan_ir_through,_manyan_ir_op,_manyan_ir_lambda,_manyan_ir_bounds,"
+        "_manyan_ir_bind,_manyan_ir_let,_manyan_ir_if,_manyan_ir_case,_manyan_ir_record,"
+        "_manyan_ir_record_set,_manyan_ir_field,_manyan_ir_path,_manyan_ir_except,"
+        "_manyan_ir_at,_manyan_ir_fairness,_manyan_ir_model_value,_manyan_ir_model,"
+        "_manyan_ir_assign,_manyan_ir_replace,_manyan_ir_locate,_manyan_ir_locate_part,"
+        "_manyan_ir_label,_manyan_ir_assume_prove,_manyan_ir_axiom,_manyan_ir_nested,"
+        "_manyan_ir_end,_manyan_ir_assign_in,_manyan_ir_replace_in"
+    )
+
     def assert_observation_image(self, text):
         # The pinned build container uses only the Python standard library.
         # Accept our two-space block layout and fail closed on a different
@@ -53,11 +71,11 @@ class ObservationTest(unittest.TestCase):
                 self.assert_observation_image(workflow.format(image="other/image"))
 
     def test_literal_published_identity_and_command(self):
-        self.assertEqual(MODULE.REVISION, "0f482cce8e8aba5f0dd517e79735b25f690c8a8f")
+        self.assertEqual(MODULE.REVISION, "dfffbf1244656137db61029758a6ca32bcaa7fd1")
         self.assertEqual(MODULE.IMAGE, "sha256:3803e37bf748ddee14d31cf712fcab09ca367fca83bbefeb78ce4c1f284e6f3f")
         self.assertEqual(MODULE.PRODUCT, {
-            "manyan.wasm": (2191262, "029d83f23d0f8b06c7fcf914e319e9cd5d8a34d410d2471850be2a9f2b6e72ae"),
-            "manyan.mjs": (72927, "8940d85542b80d987ee69c0decc8a8a53b541b663830a2c2bef94b675643999a"),
+            "manyan.wasm": (2537099, "15207f9710508b533dbcc307b610935751906eb7a27668a7ace5da051a67d49c"),
+            "manyan.mjs": (76443, "7667647de2f56588bc34aa5cebdb6a9f2a819f2ca074fcf3b4c5da9e17ae20af"),
         })
         baseline = MODULE.compiler_args("baseline", Path("/tmp/map"))
         traced = MODULE.compiler_args("link-map", Path("/tmp/map"))
@@ -67,22 +85,23 @@ class ObservationTest(unittest.TestCase):
             "-sMODULARIZE", "-sEXPORT_ES6", "-sENVIRONMENT=web,worker,node", "-sINVOKE_RUN=0",
             "-sEXIT_RUNTIME", "-sALLOW_MEMORY_GROWTH", "-sMAXIMUM_MEMORY=4GB",
             "-sSTACK_SIZE=64MB", "-sINITIAL_MEMORY=128MB", "-sFORCE_FILESYSTEM",
-            "-sEXPORTED_RUNTIME_METHODS=callMain,FS,HEAPU32,UTF8ToString,stringToNewUTF8",
-            "-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_manyan_explore_args,_manyan_initial,_manyan_next,_manyan_eval",
-            "manyan.c", "manyan-std.c", "-o", "javascript/manyan.mjs"])
-        self.assertEqual(traced, baseline[:-4] + ["-Wl,--trace", "-Wl,-Map=/tmp/map"] + baseline[-4:])
+            "-sEXPORTED_RUNTIME_METHODS=callMain,FS,HEAPU8,HEAPU32,UTF8ToString,stringToNewUTF8",
+            "-sEXPORTED_FUNCTIONS=" + self.EXPORTED,
+            "manyan-cli.c", "manyan.c", "manyan-std.c", "-o", "javascript/manyan.mjs"])
+        self.assertEqual(traced, baseline[:-5] + ["-Wl,--trace", "-Wl,-Map=/tmp/map"] + baseline[-5:])
         with self.assertRaises(ValueError):
             MODULE.compiler_args("unknown", Path("/tmp/map"))
 
     def test_reviewed_source_archive_and_sdk_inputs(self):
         self.assertEqual(MODULE.SDK_REVISION, "777e6e5db7b4990bcaeb1b9998ed642cc84e6629")
-        self.assertEqual(MODULE.TARBALL, (694335, "35a16f10d318d8acdc1461797bdd90c09ac593cd9b7800d1384ab4baadd931e9"))
+        self.assertEqual(MODULE.TARBALL, (828223, "00870d0cb8de4b88ffe95016f8404025f814a97c7f685a366db8c74afb63080b"))
         self.assertEqual(MODULE.SOURCE, {
             "LICENSE": (1063, "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68"),
-            "manyan-std.c": (89692, "49200fd2c0292aade58522123fa809c44e632af0553fb4ac89b688f10a5e14ff"),
-            "manyan-std.h": (364, "f8c6dad6ccb8c16ea46104a8eb6b65eb8c16ad7d53924bbfd2d936b372e66cc9"),
-            "manyan.c": (2122758, "55b055d02b54a6a5f244167abb05defc13044b8fe2d9095a1bda1bc79b6a357b"),
-            "manyan.h": (16324, "b1a980e6714224e0e03f8bde7cb66416ea7e9ed139d24c0259af60b1cdaa2596"),
+            "manyan-cli.c": (171370, "b667c81a97200bbec262bc529c6e066edbf4b94b5d268ea2f776e85b3c834496"),
+            "manyan-std.c": (120077, "95f4e9da89bdc172de9ba9f1a6590ab487ca84d288c4fb537c9afab980870722"),
+            "manyan-std.h": (886, "4b89ef930c580b49303b9d1b868c7df3d0e54e41139d8eae6703dc19c4f3446a"),
+            "manyan.c": (2577885, "f4454f60840206dc4b58d713f5a5d185f6c2c623f5017c5d6e19487cd2fc3f44"),
+            "manyan.h": (28916, "6e0f7d8d57940ac1e409a4d7e15c7bd0143ba31e5af90b8587f21d622471f22e"),
         })
         self.assertEqual(MODULE.SDK_FILES, {
             "LICENSE": (5093, "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"),
@@ -211,7 +230,7 @@ class ObservationTest(unittest.TestCase):
                     self.assertEqual(fetch.call_count, count)
 
     def test_same_count_substitution_changes_member_identity(self):
-        self.assertEqual(MODULE.MEMBER_DIGEST, "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7")
+        self.assertEqual(MODULE.MEMBER_DIGEST, "fd2b16f561c67ad312788c66917004b5a44bd69497cd771c4692c920093a9479")
         members = {"libc.a": {"trace": ["a.o"], "map": ["a.o"]}}
         expected = MODULE.fingerprint(b'{"libc.a":{"map":["a.o"],"trace":["a.o"]}}')[1]
         with patch.object(MODULE, "MEMBER_DIGEST", expected):
@@ -221,7 +240,7 @@ class ObservationTest(unittest.TestCase):
 
     def test_reviewed_member_counts(self):
         self.assertEqual(MODULE.MEMBER_COUNTS, {
-            "libc.a": (204, 193), "libclang_rt.builtins.a": (18, 18),
+            "libc.a": (214, 203), "libclang_rt.builtins.a": (18, 18),
             "libdlmalloc.a": (2, 2), "libemcc-legacysjlj.a": (5, 3),
             "libstubs.a": (2, 2),
         })

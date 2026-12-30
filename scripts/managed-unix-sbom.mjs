@@ -37,6 +37,13 @@ const noticePins = {
   },
 };
 
+const manyanThirdParty = {
+  "linux-x64": "1943e9f8e46fe74601e880eaee1db663c5920e3e64ae949dda6591fc7829770b",
+  "linux-arm64": "306dbc564c12fcf8df2f26d27667a92b49cb801711705d9ed3ac26336257eadd",
+  "darwin-x64": "2d23f70d96b895465bdc01f162ccbac6097efdc495ded21c9a03e130c38371c7",
+  "darwin-arm64": "2d23f70d96b895465bdc01f162ccbac6097efdc495ded21c9a03e130c38371c7",
+};
+
 function expectedNotices(solver, platform, arch) {
   if (!solvers.includes(solver) || !platforms.includes(platform) || !arches.includes(arch)) throw new Error("Unexpected solver or target");
   const pins = noticePins[solver];
@@ -48,25 +55,15 @@ function expectedNotices(solver, platform, arch) {
       packagedNoticeSha256: { ...pins.packagedNoticeSha256, "licenses/zig-libcxx.txt": runtimeHash },
     };
   }
-  if (platform !== "linux") return pins;
-  if (solver === "z3") {
-    const runtimeHash = arch === "x64"
-      ? "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731"
-      : "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158";
-    return {
-      ...pins,
-      cachedRuntimeNotices: { [`z3-linux-${arch}-runtime-${runtimeHash.slice(0, 12)}.txt`]: runtimeHash },
-      packagedNoticeSha256: { ...pins.packagedNoticeSha256, [`licenses/z3-linux-${arch}-runtime.txt`]: runtimeHash },
-    };
-  }
-  const runtimeHash = "946ca6a9b3bf5bcd802d53df059385667d57baa5a0251091fc19cabf1f951902";
+  // The author's archive carries the notices of everything built into Manyan.
+  if (solver === "manyan") return { ...pins, cachedRuntimeNotices: { "THIRD-PARTY-NOTICES": manyanThirdParty[`${platform}-${arch}`] } };
+  const runtimeHash = arch === "x64"
+    ? "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731"
+    : "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158";
   return {
     ...pins,
-    cachedRuntimeNotices: { "manyan-linux-runtime-946ca6a9b3bf.txt": runtimeHash },
-    packagedNoticeSha256: {
-      ...pins.packagedNoticeSha256,
-      "licenses/manyan-linux-runtime.txt": runtimeHash,
-    },
+    cachedRuntimeNotices: { [`z3-linux-${arch}-runtime-${runtimeHash.slice(0, 12)}.txt`]: runtimeHash },
+    packagedNoticeSha256: { ...pins.packagedNoticeSha256, [`licenses/z3-linux-${arch}-runtime.txt`]: runtimeHash },
   };
 }
 
@@ -323,8 +320,7 @@ function pointerBindings(buf, dyld, segments, symtab, dysymtab, commandEnd, libr
   const word = at => buf.readUInt32LE(at);
   const first = word(dysymtab + 24), indirect = word(dysymtab + 56), count = word(dysymtab + 60);
   const bind = word(dyld + 16), lazy = word(dyld + 32), end = lazy + word(dyld + 36);
-  if (libraries.length !== 1 || libraries[0] !== "/usr/lib/libSystem.B.dylib" ||
-      word(dyld + 24) || word(dyld + 28) || bind < commandEnd || lazy !== bind + word(dyld + 20) ||
+  if (word(dyld + 24) || word(dyld + 28) || bind < commandEnd || lazy !== bind + word(dyld + 20) ||
       end > word(symtab + 8) || indirect < word(symtab + 8) + word(symtab + 12) * 16 ||
       indirect + count * 4 > word(symtab + 16)) throw new Error("Unexpected Manyan binding tables");
 
@@ -340,10 +336,14 @@ function pointerBindings(buf, dyld, segments, symtab, dysymtab, commandEnd, libr
         !Number.isSafeInteger(address + size) || size > U64(buf, cmd + 32) ||
         offset !== U64(buf, cmd + 40) || size > U64(buf, cmd + 48) || offset < commandEnd ||
         offset + size > bind || start + size / 8 > count) throw new Error("Invalid Manyan pointer range");
-    const rows = [];
+    const rows = [], own = new Set();
     for (let i = 0; i < size / 8; i++) {
-      const id = word(indirect + (start + i) * 4) - first;
-      if (!symbols[id] || seen.has(id)) throw new Error("Invalid Manyan indirect symbol");
+      const entry = word(indirect + (start + i) * 4), id = entry - first;
+      // A slot marked local holds an address within the executable itself.
+      if (entry === 0x80000000 && type === 6) { rows.push(undefined); continue; }
+      // A function both called and passed as a value has a slot in each section.
+      if (!symbols[id] || own.has(id)) throw new Error("Invalid Manyan indirect symbol");
+      own.add(id);
       seen.add(id);
       rows.push(symbols[id].name);
     }
@@ -353,42 +353,100 @@ function pointerBindings(buf, dyld, segments, symtab, dysymtab, commandEnd, libr
   const pointers = section(3, "__DATA", "__la_symbol_ptr", 7);
   if (got.address + got.size > pointers.address || got.offset + got.size > pointers.offset ||
       got.start !== pointers.rows.length || pointers.start !== got.start + got.rows.length ||
-      pointers.start + pointers.rows.length !== count || seen.size !== symbols.length) {
+      pointers.start + pointers.rows.length !== count) {
     throw new Error("Inconsistent Manyan pointer coverage");
   }
 
-  // Reconstruct the two pinned encodings to avoid interpreting arbitrary dyld programs.
-  function check({ address, rows }, bytes, deferred) {
-    const expected = [];
-    for (const [i, name] of rows.entries()) {
-      if (deferred) {
-        expected.push(0x73);
-        let delta = i * 8;
-        while (delta >= 128) {
-          expected.push(128 + delta % 128);
-          delta = Math.floor(delta / 128);
-        }
-        expected.push(delta);
-      }
-      if (deferred || !i) expected.push(0x11);
-      expected.push(0x40);
-      for (const char of name) expected.push(char.charCodeAt(0));
-      expected.push(0);
-      if (!deferred && !i) expected.push(0x51, 0x72, 0);
-      expected.push(0x90);
-      if (expected.length > bytes.length) throw new Error("Truncated Manyan dyld binding stream");
-      if (deferred) expected.push(0);
+  // Read the bind opcodes a Manyan build uses and refuse every other one. Each
+  // bound address must hold one symbol, from the library its symbol table names.
+  function bindings(bytes, deferred) {
+    const result = new Map();
+    let at = 0, segment, offset, library, name, pointer, done = false;
+    function byte() {
+      if (at >= bytes.length) throw new Error("Truncated Manyan dyld binding stream");
+      return bytes[at++];
     }
-    if (!deferred) expected.push(0);
-    while (expected.length % 8) expected.push(0);
-    if (!bytes.equals(Buffer.from(expected))) throw new Error("Unexpected Manyan dyld binding stream");
-    const records = rows.map((name, i) => "0x" + (address + i * 8).toString(16) + " " + name + "\n");
-    return { count: rows.length, sha256: hash(records.join("")) };
+    function number() {
+      let value = 0, factor = 1, next;
+      do {
+        next = byte();
+        value += (next & 127) * factor;
+        factor *= 128;
+        if (!Number.isSafeInteger(value) || factor > 2 ** 56) throw new Error("Invalid Manyan dyld binding offset");
+      } while (next & 128);
+      return value;
+    }
+    while (at < bytes.length) {
+      const opcode = byte(), low = opcode & 15;
+      if (done && opcode) throw new Error("Unexpected data after Manyan dyld bindings");
+      switch (opcode & 0xf0) {
+        case 0x00:
+          if (low) throw new Error("Unexpected Manyan dyld opcode");
+          // A lazy entry stands alone: dyld starts reading at any of them.
+          if (deferred) segment = offset = library = name = undefined;
+          else done = true;
+          break;
+        case 0x10:
+          library = low ? libraries[low - 1] : undefined;
+          if (library === undefined) throw new Error("Unexpected Manyan dyld library");
+          break;
+        case 0x40: {
+          if (low) throw new Error("Unexpected Manyan dyld symbol flags");
+          name = cString(bytes, at, bytes.length - at);
+          at += name.length + 1;
+          break;
+        }
+        case 0x50:
+          if (low !== 1 || deferred) throw new Error("Unexpected Manyan dyld pointer type");
+          pointer = true;
+          break;
+        case 0x70:
+          segment = segments[low];
+          if (segment === undefined) throw new Error("Unexpected Manyan dyld segment");
+          offset = number();
+          break;
+        case 0x80:
+          if (offset === undefined) throw new Error("Missing Manyan dyld address");
+          offset += number();
+          break;
+        case 0x90: {
+          if (low || segment === undefined || library === undefined || name === undefined || !(pointer || deferred) ||
+              offset % 8 || offset + 8 > U64(buf, segment + 48)) throw new Error("Invalid Manyan dyld binding");
+          const address = U64(buf, segment + 24) + offset;
+          if (result.has(address) || symbols.find(symbol => symbol.name === name)?.library !== library) {
+            throw new Error("Inconsistent Manyan dyld binding");
+          }
+          result.set(address, name);
+          offset += 8;
+          break;
+        }
+        default: throw new Error("Unexpected Manyan dyld opcode");
+      }
+    }
+    return result;
   }
-  return {
-    nonLazy: check(got, buf.subarray(bind, lazy), false),
-    lazy: check(pointers, buf.subarray(lazy, end), true),
-  };
+  const digest = rows => ({ count: rows.length,
+    sha256: hash(rows.map(([address, name]) => "0x" + address.toString(16) + " " + name + "\n").join("")) });
+  // Take a pointer section's own slots out of the bindings, each naming the
+  // symbol the indirect table gives it. What remains is bound elsewhere.
+  function check({ address, rows }, bound) {
+    const slots = rows.map((name, i) => {
+      const slot = address + i * 8;
+      if (bound.get(slot) !== name) throw new Error("Manyan dyld binding differs from its pointer slot");
+      bound.delete(slot);
+      return [slot, name];
+    });
+    const imported = slots.filter(([, name]) => name !== undefined);
+    const local = slots.length - imported.length;
+    return { ...digest(imported), ...(local ? { local } : {}) };
+  }
+  const eager = bindings(buf.subarray(bind, lazy), false), deferred = bindings(buf.subarray(lazy, end), true);
+  const nonLazy = check(got, eager), later = check(pointers, deferred);
+  if (deferred.size) throw new Error("Unexpected Manyan lazy binding outside its pointer section");
+  for (const name of eager.values()) seen.add(symbols.findIndex(symbol => symbol.name === name));
+  if (seen.size !== symbols.length) throw new Error("Inconsistent Manyan pointer coverage");
+  const data = [...eager].sort(([a], [b]) => a - b);
+  return { nonLazy, lazy: later, ...(data.length ? { data: digest(data) } : {}) };
 }
 
 function machoImports(buf, arch) {
@@ -447,9 +505,8 @@ export function imports(binary, platform, arch) {
   if (!platforms.includes(platform) || !arches.includes(arch)) throw new Error("Unsupported Unix target");
   return platform === "linux" ? elfImports(binary, arch) : machoImports(binary, arch);
 }
-// Positive observations from exact upstream Manyan 0.33.2 Linux archives.
-// Upstream release.yml run 51010496171 jobs 157485389153/157485389195
-// use make LDFLAGS=-static; linker output explicitly identifies glibc.
+// Positive observations from exact upstream Manyan 0.38.2 Linux archives.
+// Their THIRD-PARTY-NOTICES names glibc and leaves libgcc to its runtime exception.
 // The compiler .comment identifies GCC, not an exact libc/libgcc package
 // version. No complete source/member or license inventory is implied.
 const runtimeSymbols = {
@@ -458,18 +515,16 @@ const runtimeSymbols = {
 };
 const linuxManyan = {
   x64: {
-    sha: "0310912a81fabd7b0dadae2e8b5ab1773b10a2cb00cd1f0cb5494cfc2bcc5362",
-    archiveSha: "52b306060818a04acf505bb1a74297f07b41c19c21767b0ad45bf1b6ca657c4b",
+    sha: "d811968135194b9203b40b84a9a34b6a66ce3ce068913b7f1daa46b6bfc065ed",
+    archiveSha: "30e54ac42c44fd5e4d3de292137f65dba187cdc7968530dd16d70b3e7ca50a2a",
     compiler: "GCC: (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
     sizes: [689, 796, 269, 4064, 521, 720, 347, 443],
-    job: 157485389153,
   },
   arm64: {
-    sha: "5aaa6d32dd86c6916a26f0a9da71dd5a747cb8d8c372e97def925f1fcdfaf919",
-    archiveSha: "180da58b68b91313061467be95211468c0d2c5f07ed056a4ddf304913288a5ec",
+    sha: "a4ea7232566bf8d7d4b05611d0390cedcc002798e3890bdd871ef222bfab92ea",
+    archiveSha: "35fb21a382ee3d0e3a56208ba68ef9e2125907725656a26e473b39f1eb0ab2d5",
     compiler: "GCC: (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
     sizes: [880, 1048, 340, 3416, 256, 756, 896, 220],
-    job: 157485389195,
   },
 };
 // Only count defined, nonzero functions whose address/size are inside an
@@ -625,22 +680,10 @@ function z3Evidence(binary, info) {
   return { staticRuntime };
 }
 
-export function archiveComparison(info, bytes) {
-  if (hash(bytes) !== "977549305c4accbb8ce161cdc4e68ff417615d0b14cea2d0d2e38f68ccb2307e") {
-    throw new Error("Review changed Linux Manyan archive comparison");
-  }
-  const evidence = JSON.parse(bytes)[info.arch === "x64" ? "amd64" : info.arch];
-  if (!evidence || evidence.executableSha256 !== info.binarySha256 ||
-      evidence.relink?.objectOnlySha256 !== info.binarySha256 || evidence.releaseSha256 !== info.archiveSha256) {
-    throw new Error("Linux Manyan archive comparison has different inputs");
-  }
-  return evidence;
-}
-
 function selectedStaticRuntime(binary, info) {
   if (info.solver !== "manyan" || info.platform !== "linux") return [];
   const pin = linuxManyan[info.arch];
-  if (info.version !== "0.33.2" || info.binarySha256 !== pin.sha || info.archiveSha256 !== pin.archiveSha ||
+  if (info.version !== "0.38.2" || info.binarySha256 !== pin.sha || info.archiveSha256 !== pin.archiveSha ||
       info.noticeSha256 !== "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68") {
     throw new Error("Review new Linux Manyan static-runtime evidence");
   }
@@ -651,7 +694,6 @@ function selectedStaticRuntime(binary, info) {
   }
   return Object.entries(runtimeSymbols).map(([name, symbols]) => ({
     name, compiler: observed.compiler, functions: observed.functions.filter(f => symbols.includes(f.name)),
-    upstreamBuildJob: `https://github.com/soasme/manyan/actions/runs/51010496171/job/${pin.job}`,
   }));
 }
 function pkg(id, name, comment, checksum, version, url) {
@@ -662,13 +704,10 @@ function pkg(id, name, comment, checksum, version, url) {
   return result;
 }
 export function observationComment(observation) {
-  const comparison = observation.ubuntuArchiveComparison
-    ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Separate counts cover direct branches and functions with thread-local storage references. Only symbol totals include aliases. The relink comparison records a matching object-only rebuild and a modified libc control. Historical package identity is unknown."
-    : "";
   const z3 = observation.z3ObjectComparison
     ? " Linux Z3 object comparison records matching relocated bytes. Historical build inputs are unknown."
     : "";
-  return scope + comparison + z3 + " Observation: " + JSON.stringify(observation);
+  return scope + z3 + " Observation: " + JSON.stringify(observation);
 }
 
 export function document(binary, info, commit, created) {
@@ -687,9 +726,6 @@ export function document(binary, info, commit, created) {
   }
   const { staticRuntime, unattributedFunctions } = solver === "z3" && platform === "linux"
     ? z3Evidence(binary, info) : { staticRuntime: selectedStaticRuntime(binary, info) };
-  const comparison = solver === "manyan" && staticRuntime.length
-    ? archiveComparison(info, readFileSync(new URL("./manyan-linux-runtime-evidence.json", import.meta.url)))
-    : undefined;
   let z3Comparison;
   if (solver === "z3" && platform === "linux") {
     const bytes = readFileSync(new URL("./z3-linux-runtime-evidence.json", import.meta.url));
@@ -715,7 +751,7 @@ export function document(binary, info, commit, created) {
     }
   }
   for (const [index, evidence] of staticRuntime.entries()) {
-    const basis = solver === "z3" ? "reviewed DWARF compilation-unit ranges" : "static upstream build log";
+    const basis = solver === "z3" ? "reviewed DWARF compilation-unit ranges" : "the static executable's symbol table";
     const runtime = pkg(`SPDXRef-static-runtime-${index}`, evidence.name,
       `Selected defined executable function evidence and ${basis}; not exhaustive or exact source/package/license attribution. ` + JSON.stringify(evidence));
     packages.push(runtime);
@@ -729,8 +765,7 @@ export function document(binary, info, commit, created) {
     files: [{ SPDXID: "SPDXRef-Executable", fileName: "./" + executable,
       checksums: [{ algorithm: "SHA1", checksumValue: hash(binary, "sha1") }, { algorithm: "SHA256", checksumValue: binarySha256 }],
       licenseConcluded: "NOASSERTION", licenseInfoInFiles: ["NOASSERTION"], copyrightText: "NOASSERTION", fileTypes: ["BINARY"] }],
-    comment: observationComment({ ...info, ...observed, staticRuntime, unattributedFunctions,
-      ubuntuArchiveComparison: comparison, z3ObjectComparison: z3Comparison }),
+    comment: observationComment({ ...info, ...observed, staticRuntime, unattributedFunctions, z3ObjectComparison: z3Comparison }),
   };
 }
 // Invoke only on the JSON output of a successful policy-constrained gh
@@ -792,10 +827,11 @@ async function main() {
   try {
     let path, info;
     if (solver === "manyan") {
-      if (manyanVersion !== "0.33.2") throw new Error("Review the new Manyan source/notice version first");
+      if (manyanVersion !== "0.38.2") throw new Error("Review the new Manyan source/notice version first");
       const target = nativeTarget(platform, arch);
       if (!target || target.members || target.executable !== "manyan") throw new Error("Expected pinned upstream Unix Manyan archive");
       path = await prepareNativeManyan({ target, cache, timeout: 120000 });
+      if (target.files["THIRD-PARTY-NOTICES"] !== manyanThirdParty[`${platform}-${arch}`]) throw new Error("Unexpected Manyan third-party notice pin");
       if (target.files.LICENSE !== noticePins.manyan.packagedNoticeSha256["licenses/manyan.txt"]) throw new Error("Unexpected Manyan notice pin");
       info = { version: manyanVersion, executable: target.executable, archiveUrl: assetURL(target),
         archiveSha256: target.archiveHash, archiveSize: target.size, binarySha256: target.files.manyan };
@@ -829,12 +865,14 @@ async function main() {
     if (platform === "darwin" && solver === "manyan") {
       const expected = {
         arm64: {
-          nonLazy: { count: 10, sha256: "2424c499237914c774bd16f6914c03cf272fec0e79b7a2ebfa2ce31b8a613273" },
-          lazy: { count: 149, sha256: "11d6a1458f7598e36842a3dbd42812435fecca3cdc5e1bfe264bfd44caa158d6" },
+          nonLazy: { count: 20, sha256: "e97a2ab77b9a76463334c848bab21d7d58f823cb6741a629f706769cefb5561d" },
+          lazy: { count: 322, sha256: "535324fa9854f943bbe383ee24421ba44ce6f59abf08e5f18c4e67cfb502a6ca" },
+          data: { count: 5, sha256: "1b17ebc8234f6e3d55c22ff05558d614a66952df751a649fb6fa582fdcbed0ec" },
         },
         x64: {
-          nonLazy: { count: 9, sha256: "8ecd023b7c3755ecb3611b7e22f6b77b434ea9e86d0e5c5ad130804d354034c7" },
-          lazy: { count: 151, sha256: "abfce05ef85f3aec3ef748cdb009cd385728d54cd88e7e35a43594b551ccccc0" },
+          nonLazy: { count: 19, sha256: "99ca6fd434a011dc6feaff0b362fc8c0f49d07e16dfde1774c0a05cd9efa133d", local: 19 },
+          lazy: { count: 323, sha256: "071ba324100e59c4598482a6aeba5dcefe38411a6623683cfcae88715cf89044" },
+          data: { count: 5, sha256: "75eddc3ffc3d2f1f6c826b6e8eb5067da8f9a9ad3f09b19d39743683396adace" },
         },
       };
       if (!isDeepStrictEqual(observed.pointerBindings, expected[arch])) throw new Error("Unexpected Manyan pointer bindings");

@@ -18,13 +18,15 @@ and for the upstream commits recorded in the audit. The `wasm-toolchain`
 query covers the Emscripten source revision used in the [Manyan WASM
 reproduction](manyan-wasm-attribution.md). The audit compares that pin
 with both WASM scripts and checks the reproduction's Manyan revision
-against `scripts/manyan-source.json`. The official Windows Manyan wheel is
-queried under its own version and the commit its PyPI attestation names. A WASM pin mismatch fails the scan and
+against the reviewed commit of the version in `src/manyan-download.ts`. That
+version is queried as the npm package, the PyPI package and the commit the
+PyPI attestation names. The libraries built into the Manyan executables are
+not queried. A WASM pin mismatch fails the scan and
 leaves a diagnostic alongside the other query results. A commit query cannot cover the full SDK
 image or identify every library linked into the published WASM.
 
-Both Linux runtime
-audits install the same [hash-pinned ELF reader](../scripts/elf-audit-requirements.txt).
+The Linux Z3 runtime
+audit installs a [hash-pinned ELF reader](../scripts/elf-audit-requirements.txt).
 The advisory report lists pyelftools under `audit-tool`. The reader
 inspects the binaries and is absent from the distributed package. Each reported advisory, invalid
 response, or unavailable service fails its corresponding job; review findings

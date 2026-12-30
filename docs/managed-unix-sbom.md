@@ -16,8 +16,7 @@ independent pin. A coordinated cache and package replacement fails the check.
 
 | Solver | Cached notice | Matching package file | Additional package file |
 | --- | --- | --- | --- |
-| Manyan (macOS) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | None |
-| Manyan (Linux) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | `licenses/manyan-linux-runtime.txt` |
+| Manyan | `LICENSE` and `THIRD-PARTY-NOTICES` from the upstream archive | `licenses/manyan.txt` for `LICENSE` | None |
 | Z3 (Linux ARM64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-arm64-runtime.txt` |
 | Z3 (Linux x64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-x64-runtime.txt` |
 | Z3 (macOS) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/zig-libcxx.txt` |
@@ -29,20 +28,17 @@ Both macOS targets verify the same file and record it in
 The local definitions below motivate this precaution. The name
 of the existing package file does not imply the macOS wheels used Zig.
 
-The Linux Manyan supplement records the reviewed glibc and GCC notices
-distributed with Chisel. It is separate from the upstream archive license.
-The downloader also saves it as `manyan-linux-runtime-946ca6a9b3bf.txt`
-beside the Linux executable. The suffix is the first 12 hex digits of the
-notice SHA-256 so different revisions can share the same executable.
-The document records the filename and full digest in `cachedRuntimeNotices`.
-These observations do not establish complete runtime coverage.
+The upstream Manyan archive carries `THIRD-PARTY-NOTICES` for the libraries
+built into its executable. The downloader keeps it beside the executable and
+the document records its digest in `cachedRuntimeNotices`, checked against a
+pin for each target. These observations do not establish complete runtime
+coverage.
 
-An existing verified cache can acquire the missing file offline on a
+An existing verified Z3 cache can acquire a missing supplement offline on a
 writable filesystem with hard links. If hard links are unavailable, copy
 the matching packaged file under that name before running Chisel.
 If validation fails, stop Chisel and replace only the damaged notice with
-the matching packaged copy. Keep the verified executable and upstream
-`LICENSE`.
+the matching packaged copy. Keep the verified executable.
 
 For Linux ARM64, the Z3 downloader also checks the cached supplement
 `z3-linux-arm64-runtime-78e2af021af1.txt`. Its digest appears in
@@ -125,8 +121,8 @@ flat lookup, unsupported import flags and duplicate names fail the check.
 
 | Executable | Architecture | libSystem | libc++ |
 | --- | --- | ---: | ---: |
-| Manyan 0.33.2 | arm64 | 159 | 0 |
-| Manyan 0.33.2 | x64 | 160 | 0 |
+| Manyan 0.38.2 | arm64 | 334 | 0 |
+| Manyan 0.38.2 | x64 | 334 | 0 |
 | Z3 5.5.0 | arm64 | 83 | 181 |
 | Z3 5.5.0 | x64 | 84 | 181 |
 
@@ -216,39 +212,45 @@ out other statically linked or inlined code.
 
 ### Manyan pointer bindings on macOS
 
-For Manyan 0.33.2, the audit maps every slot in `__got` and
-`__la_symbol_ptr` through the indirect symbol table. Together they must
-cover each undefined symbol exactly once. The audit reconstructs the
-expected bind and lazy-bind byte streams for these two binaries and
-compares them with `LC_DYLD_INFO_ONLY`, including padding.
+For Manyan 0.38.2, the audit maps every slot in `__got` and
+`__la_symbol_ptr` through the indirect symbol table. It reads the bind and
+lazy-bind opcodes of `LC_DYLD_INFO_ONLY` and refuses any it does not know.
+Every slot must be bound to the symbol the table gives it, from the library
+the symbol table names, and every undefined symbol must be bound somewhere.
+A `__got` slot marked local holds an address in the executable itself and
+must have no binding. Bindings outside the two sections are recorded apart.
 
-| Architecture | Non-lazy slots | Lazy slots |
-| --- | ---: | ---: |
-| arm64 | 10 | 149 |
-| x64 | 9 | 151 |
+| Architecture | Non-lazy slots | Local slots | Lazy slots | Other bindings |
+| --- | ---: | ---: | ---: | ---: |
+| arm64 | 20 | 0 | 322 | 5 |
+| x64 | 19 | 19 | 323 | 5 |
 
-To reproduce the pinned `pointerBindings` digests with Apple's tools,
-hash the address and symbol name of each slot in section order.
+The five other bindings are the allocator functions (`malloc`, `free`,
+`realloc`, `strdup` and `calloc`) that curl keeps in its data section.
+
+To reproduce the pinned `pointerBindings` digests with LLVM's
+`llvm-objdump`, hash the address and symbol name of each slot in address order.
 
 ```sh
-for mode in bind lazy-bind; do
-  dyld_info -fixups "$binary" |
-    awk -v mode="$mode" '$4 == mode { sub(/^libSystem\//, "", $5); print tolower($3), $5 }' |
-    shasum -a 256
+llvm-objdump --macho --lazy-bind "$binary" |
+  awk '$2 == "__la_symbol_ptr" { print tolower($3), $5 }' | sort | shasum -a 256
+for section in __got __data; do
+  llvm-objdump --macho --bind "$binary" |
+    awk -v section="$section" '$2 == section { print tolower($3), $7 }' | sort | shasum -a 256
 done
 ```
 
-These records describe declared references to libSystem. They do not
+These records describe declared references to libSystem and to the
+CoreFoundation, CoreServices, Security and SystemConfiguration frameworks. They do not
 show which lazy bindings are used at runtime or identify code linked
 statically into the executable.
 
 ## Linux Manyan
 
-For the exact reviewed Manyan 0.33.2 Linux x64 and ARM64 executables,
+For the exact reviewed Manyan 0.38.2 Linux x64 and ARM64 executables,
 the inventory additionally records two selected static-runtime components:
-glibc and GCC runtime. The upstream [x64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389153)
-and [ARM64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389195)
-build logs show `make LDFLAGS=-static` and glibc linker warnings.
+glibc and GCC runtime. The `THIRD-PARTY-NOTICES` in both archives names the
+statically linked glibc beside c-ares, OpenSSL, curl, libarchive and zlib.
 The pinned binaries have no ELF interpreter or dynamic segment and
 contain defined, nonzero-size functions in executable file-backed
 sections, including `__libc_start_main`, `__libc_malloc`, `__libc_free`,
@@ -261,20 +263,9 @@ remain `NOASSERTION` for license and copyright. This is not an exhaustive
 static inventory; runtime loading (for example through dlopen), exact
 source provenance and per-file notices remain outside this observation.
 
-The [runner image records](https://github.com/toiroakr/chisel/issues/543#issuecomment-8025939604)
-and [Ubuntu snapshot comparison](https://github.com/toiroakr/chisel/issues/543#issuecomment-8026101017)
-identify candidate inputs for the Linux build. The comparison reports 226
-candidate archive members on x64 and 647 on ARM64 using file names and
-matching defined function names, types and sizes. The candidates include
-members of `libm-2.39.a`, which the `libm.a` linker script references.
-Matching this metadata leaves the original link selection, source and patch
-mapping, and any attribution or relinking obligations unresolved. The SPDX
-keeps exact runtime package versions unset pending stronger evidence.
-
-The [byte comparison](manyan-linux-runtime-audit.md) goes beyond those
-metadata candidates. The signed observation includes separate counts for
-functions and read-only data objects, plus a digest covering their exact
-matches in the reviewed Ubuntu archives. The two sets of members can overlap.
+For Manyan 0.33.2, whose archives had no notices of their own, Chisel compared
+the executables with Ubuntu's archives. That [record](manyan-linux-runtime-audit.md)
+stays for the versions of Chisel that download it.
 
 Changesets updates the root `CHANGELOG.md` in the version PR. That path
 triggers this workflow even when the solver pins stay unchanged. Check

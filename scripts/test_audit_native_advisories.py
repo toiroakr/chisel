@@ -15,8 +15,7 @@ class Tests(unittest.TestCase):
     def test_actual_inputs_include_runtime_and_build_versions(self):
         entries = audit.identities(audit.ROOT)
         expected = [
-            ("runtime", "@soasme/manyan", {"package": {"ecosystem": "npm", "name": "@soasme/manyan"}, "version": "0.33.2"}),
-            ("runtime", "Manyan upstream", {"commit": "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"}),
+            ("runtime", "@soasme/manyan", {"package": {"ecosystem": "npm", "name": "@soasme/manyan"}, "version": "0.38.2"}),
             ("runtime", "manyan", {"package": {"ecosystem": "PyPI", "name": "manyan"}, "version": "0.38.2"}),
             ("runtime", "Manyan upstream", {"commit": "dfffbf1244656137db61029758a6ca32bcaa7fd1"}),
             ("wasm-toolchain", "Emscripten upstream", {"commit": "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"}),
@@ -36,7 +35,7 @@ class Tests(unittest.TestCase):
         workflow = (audit.ROOT / ".github/workflows/security-audit.yml").read_text()
         read = pathlib.Path.read_text
         sdk = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
-        manyan = "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"
+        manyan = "dfffbf1244656137db61029758a6ca32bcaa7fd1"
         expected = [item["query"] for item in audit.identities(audit.ROOT) if item["scope"] != "wasm-toolchain"]
         for script, pin in (("observe-manyan-wasm.py", manyan), ("observe-manyan-wasm.py", sdk),
                             ("verify-manyan-wasm-attribution.py", sdk)):
@@ -81,7 +80,7 @@ class Tests(unittest.TestCase):
                     path.write_text(original + code)
                     audit.check_pins(path, SDK_REVISION="expected")
 
-    def test_elf_reader_is_required_and_shared_by_both_linux_audits(self):
+    def test_elf_reader_is_required_by_the_linux_audit(self):
         name = "elf-audit-requirements.txt"
         parse = audit.pinned_requirements
         for replacement in ([], [("other", "0.32", {"0" * 64})]):
@@ -89,11 +88,10 @@ class Tests(unittest.TestCase):
                 return replacement if path.name == name else parse(path)
             with patch.object(audit, "pinned_requirements", changed), self.assertRaisesRegex(ValueError, name):
                 audit.identities(audit.ROOT)
-        for workflow in ("manyan-linux-runtime-audit.yml", "z3-linux-runtime.yml"):
-            text = (audit.ROOT / ".github/workflows" / workflow).read_text()
-            self.assertIn(f"      - scripts/{name}\n", text)
-            self.assertIn(f"--only-binary=:all: --no-deps --require-hashes -r scripts/{name}\n", text)
-            self.assertNotIn("pyelftools==", text)
+        text = (audit.ROOT / ".github/workflows/z3-linux-runtime.yml").read_text()
+        self.assertIn(f"      - scripts/{name}\n", text)
+        self.assertIn(f"--only-binary=:all: --no-deps --require-hashes -r scripts/{name}\n", text)
+        self.assertNotIn("pyelftools==", text)
 
     def test_requirement_syntax_rejects_malformed_or_unhashed_pins(self):
         valid = "--hash=sha256:" + "a" * 64
@@ -127,23 +125,22 @@ class Tests(unittest.TestCase):
                             ValueError, "reviewed Zig"):
                         audit.identities(audit.ROOT)
 
-    def test_malformed_manyan_version_fails_closed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            (root / "scripts").mkdir()
-            (root / "scripts/manyan-source.json").write_text(json.dumps({
-                "version": "not-a-version", "sourceCommit": "a" * 40}))
-            with self.assertRaisesRegex(ValueError, "invalid version"):
-                audit.identities(root)
-
-    def test_unreviewed_windows_manyan_stops_the_scan(self):
+    def test_unreviewed_manyan_stops_the_scan(self):
         read = pathlib.Path.read_text
-        for new, message in (('manyanWindowsVersion = "0.38.3"', "invalid commit"), ("manyanWindowsVersion = other", "one Windows")):
-            def changed(path, new=new):
+        for name, old, new, message in (
+            ("manyan-download.ts", 'manyanVersion = "0.38.2"', "manyanVersion = other", "one Manyan"),
+            ("manyan-download.ts", 'manyanVersion = "0.38.2"', 'manyanVersion = "0.38.3"', "versions differ"),
+            ("package.json", '"@soasme/manyan": "0.38.2"', '"@soasme/manyan": "0.38.3"', "versions differ"),
+        ):
+            def changed(path, name=name, old=old, new=new):
                 text = read(path)
-                return text.replace('manyanWindowsVersion = "0.38.2"', new) if path.name == "manyan-download.ts" else text
+                return text.replace(old, new) if path.name == name else text
             with self.subTest(new=new), patch.object(pathlib.Path, "read_text", changed), \
                     self.assertRaisesRegex(ValueError, message):
+                audit.identities(audit.ROOT)
+        with patch.dict(audit.SOURCE_COMMITS):
+            del audit.SOURCE_COMMITS["manyan", "0.38.2"]
+            with self.assertRaisesRegex(ValueError, "invalid commit"):
                 audit.identities(audit.ROOT)
 
     def test_cli_gate_and_report_on_all_outcomes(self):

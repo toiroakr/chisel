@@ -56,7 +56,7 @@ class WorkerTests(unittest.TestCase):
         self.merge = {"sha": "c"*40, "parents": [{"sha": "b"*40}, {"sha": "a"*40}]}
 
     def prepare_manyan(self, env, data=b"manyan"):
-        binary = pathlib.Path(env["CHISEL_MANYAN_CACHE"]) / "0.33.2/macos-arm64/manyan"
+        binary = pathlib.Path(env["CHISEL_MANYAN_CACHE"]) / "0.38.2/macos-arm64/manyan"
         binary.parent.mkdir(parents=True)
         binary.write_bytes(data)
         binary.chmod(0o755)
@@ -300,7 +300,7 @@ class WorkerTests(unittest.TestCase):
                             binary.parent.symlink_to(root / "external", target_is_directory=True)
                     if ((label == "native-manyan" and mode == "replace-manyan") or
                             (label == "managed-z3-smoke" and mode == "late-manyan")):
-                        binary = pathlib.Path(env["CHISEL_MANYAN_CACHE"]) / "0.33.2/macos-arm64/manyan"
+                        binary = pathlib.Path(env["CHISEL_MANYAN_CACHE"]) / "0.38.2/macos-arm64/manyan"
                         binary.rename(root / "original")
                         binary.write_bytes(b"manyan")
                         binary.chmod(0o755)
@@ -461,7 +461,7 @@ class WorkerTests(unittest.TestCase):
                     (root / (label+".log")).write_bytes(log)
                 report = {"ticket": ticket, "status": "passed", "architecture": "arm64",
                           "node": "v26.15.1", "node_arch": "arm64", "tree": "a"*40, "started": timestamp, "finished": timestamp,
-                          "manyan_sha256": "732dbefcdc1b0d577aa6556d4cff7c1490f8548e71cf37f46c9791229b6bbe55",
+                          "manyan_sha256": "c336b3235786b4a75138e80ebea968465646cfba7159e572f1b03bd4422e2d51",
                           "platform": "malicious instruction", "z3_sha256": worker.Z3_ARM64_SHA256,
                           "npm": "11.21.3", "macos": "26.6.2",
                           "steps": [{"step": label, "exit": 0, "timed_out": False, "output_limited": False,

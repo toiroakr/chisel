@@ -1,4 +1,4 @@
-"""Read-only, pinned Manyan 0.33.2 upstream WASM reproduction observation."""
+"""Read-only, pinned Manyan 0.38.2 upstream WASM reproduction observation."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 
-REVISION = "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"
+REVISION = "dfffbf1244656137db61029758a6ca32bcaa7fd1"
 SDK_REVISION = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
 LLVM_REVISION = "84ba7b37f02df5a5567e31a1bcfa0f607e578f12"
 LLVM_HEADER_DIGEST = "98244dcbf54fd71dbd53472073bdb99793c530f2870756c1fe0862080cd5d203"
@@ -19,16 +19,17 @@ UPSTREAM_ARCHIVE = (33022062, "80dc86d6a15382f234688fd491bd30692dc1c9f019c67563a
 SDK = Path("/emsdk/upstream/emscripten")
 IMAGE = "sha256:3803e37bf748ddee14d31cf712fcab09ca367fca83bbefeb78ce4c1f284e6f3f"
 SOURCE = {
-    "manyan.c": (2122758, "55b055d02b54a6a5f244167abb05defc13044b8fe2d9095a1bda1bc79b6a357b"),
-    "manyan-std.c": (89692, "49200fd2c0292aade58522123fa809c44e632af0553fb4ac89b688f10a5e14ff"),
-    "manyan.h": (16324, "b1a980e6714224e0e03f8bde7cb66416ea7e9ed139d24c0259af60b1cdaa2596"),
-    "manyan-std.h": (364, "f8c6dad6ccb8c16ea46104a8eb6b65eb8c16ad7d53924bbfd2d936b372e66cc9"),
+    "manyan.c": (2577885, "f4454f60840206dc4b58d713f5a5d185f6c2c623f5017c5d6e19487cd2fc3f44"),
+    "manyan-std.c": (120077, "95f4e9da89bdc172de9ba9f1a6590ab487ca84d288c4fb537c9afab980870722"),
+    "manyan-cli.c": (171370, "b667c81a97200bbec262bc529c6e066edbf4b94b5d268ea2f776e85b3c834496"),
+    "manyan.h": (28916, "6e0f7d8d57940ac1e409a4d7e15c7bd0143ba31e5af90b8587f21d622471f22e"),
+    "manyan-std.h": (886, "4b89ef930c580b49303b9d1b868c7df3d0e54e41139d8eae6703dc19c4f3446a"),
     "LICENSE": (1063, "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68"),
 }
-TARBALL = (694335, "35a16f10d318d8acdc1461797bdd90c09ac593cd9b7800d1384ab4baadd931e9")
+TARBALL = (828223, "00870d0cb8de4b88ffe95016f8404025f814a97c7f685a366db8c74afb63080b")
 PRODUCT = {
-    "manyan.wasm": (2191262, "029d83f23d0f8b06c7fcf914e319e9cd5d8a34d410d2471850be2a9f2b6e72ae"),
-    "manyan.mjs": (72927, "8940d85542b80d987ee69c0decc8a8a53b541b663830a2c2bef94b675643999a"),
+    "manyan.wasm": (2537099, "15207f9710508b533dbcc307b610935751906eb7a27668a7ace5da051a67d49c"),
+    "manyan.mjs": (76443, "7667647de2f56588bc34aa5cebdb6a9f2a819f2ca074fcf3b4c5da9e17ae20af"),
 }
 REQUIRED_SDK_PATHS = frozenset({
     "emscripten-version.txt", "emscripten-revision.txt", "LICENSE",
@@ -46,14 +47,29 @@ SDK_FILES = {
     "system/lib/libcxxabi/LICENSE.TXT": (16706, "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c"),
     "system/lib/libunwind/LICENSE.TXT": (16706, "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d"),
 }
+EXPORTS = """
+_main _malloc _free _manyan_explore_args _manyan_initial _manyan_next _manyan_eval
+_manyan_check_ir_args _manyan_error _manyan_error_at _manyan_ir_new _manyan_ir_free
+_manyan_ir_error _manyan_ir_module _manyan_ir_extends _manyan_ir_add _manyan_ir_constant
+_manyan_ir_variable _manyan_ir_param _manyan_ir_define _manyan_ir_function_def
+_manyan_ir_recursive _manyan_ir_instance _manyan_ir_assume _manyan_ir_theorem
+_manyan_ir_bool _manyan_ir_int _manyan_ir_numeral _manyan_ir_string _manyan_ir_name
+_manyan_ir_call _manyan_ir_through _manyan_ir_op _manyan_ir_lambda _manyan_ir_bounds
+_manyan_ir_bind _manyan_ir_let _manyan_ir_if _manyan_ir_case _manyan_ir_record
+_manyan_ir_record_set _manyan_ir_field _manyan_ir_path _manyan_ir_except _manyan_ir_at
+_manyan_ir_fairness _manyan_ir_model_value _manyan_ir_model _manyan_ir_assign
+_manyan_ir_replace _manyan_ir_locate _manyan_ir_locate_part _manyan_ir_label
+_manyan_ir_assume_prove _manyan_ir_axiom _manyan_ir_nested _manyan_ir_end
+_manyan_ir_assign_in _manyan_ir_replace_in
+""".split()
 FLAGS = [
     "-O3", "-std=c11", "-sSUPPORT_LONGJMP=wasm", "-fwasm-exceptions",
     "-sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=0,--flexible-inline-max-function-size=0",
     "-sMODULARIZE", "-sEXPORT_ES6", "-sENVIRONMENT=web,worker,node", "-sINVOKE_RUN=0",
     "-sEXIT_RUNTIME", "-sALLOW_MEMORY_GROWTH", "-sMAXIMUM_MEMORY=4GB",
     "-sSTACK_SIZE=64MB", "-sINITIAL_MEMORY=128MB", "-sFORCE_FILESYSTEM",
-    "-sEXPORTED_RUNTIME_METHODS=callMain,FS,HEAPU32,UTF8ToString,stringToNewUTF8",
-    "-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_manyan_explore_args,_manyan_initial,_manyan_next,_manyan_eval",
+    "-sEXPORTED_RUNTIME_METHODS=callMain,FS,HEAPU8,HEAPU32,UTF8ToString,stringToNewUTF8",
+    "-sEXPORTED_FUNCTIONS=" + ",".join(EXPORTS),
 ]
 
 
@@ -134,9 +150,9 @@ def sdk_notices(root):
 # Distinct members in the trace and pre-Binaryen map from the first
 # byte-identical hosted observation. Also pin names from run 51521168090
 # to reject a substitution that leaves both counts unchanged.
-MEMBER_DIGEST = "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7"
+MEMBER_DIGEST = "fd2b16f561c67ad312788c66917004b5a44bd69497cd771c4692c920093a9479"
 MEMBER_COUNTS = {
-    "libc.a": (204, 193),
+    "libc.a": (214, 203),
     "libclang_rt.builtins.a": (18, 18),
     "libdlmalloc.a": (2, 2),
     "libemcc-legacysjlj.a": (5, 3),
@@ -185,7 +201,7 @@ def compiler_args(variant, map_path):
         args.extend(["-Wl,--trace", f"-Wl,-Map={map_path}"])
     elif variant != "baseline":
         raise ValueError("Unknown observation variant")
-    return [*args, "manyan.c", "manyan-std.c", "-o", "javascript/manyan.mjs"]
+    return [*args, "manyan-cli.c", "manyan.c", "manyan-std.c", "-o", "javascript/manyan.mjs"]
 
 
 def verify_llvm_headers(work, rows):
@@ -251,7 +267,7 @@ def observe(variant, evidence):
                 download_source(work / name, expected)
             report["sourceFiles"] = SOURCE
             package = work / "manyan.tgz"
-            download("https://registry.npmjs.org/@soasme/manyan/-/manyan-0.33.2.tgz", package, TARBALL)
+            download("https://registry.npmjs.org/@soasme/manyan/-/manyan-0.38.2.tgz", package, TARBALL)
             report["publishedPackageFiles"] = verify_tarball(package)
             report["publishedTarball"] = TARBALL
             (work / "javascript").mkdir()

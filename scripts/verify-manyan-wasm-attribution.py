@@ -22,28 +22,29 @@ UPSTREAM_ARCHIVE = (33022062, "80dc86d6a15382f234688fd491bd30692dc1c9f019c67563a
 ARCHIVE_REL = "cache/sysroot/lib/wasm32-emscripten/"
 TRACE_PREFIX = "/emsdk/upstream/emscripten/" + ARCHIVE_REL
 ARCHIVES = {
-    "libc.a": (3307918, "dc443bd88ba3e24cb290c8f97a0d80da78e239a10ca8dcab33e2013d200f277a", 1075, 204, 193),
+    "libc.a": (3307918, "dc443bd88ba3e24cb290c8f97a0d80da78e239a10ca8dcab33e2013d200f277a", 1075, 214, 203),
     "libclang_rt.builtins.a": (491094, "9ca589adbceae7b632ed142d8b9961fe40d9310bbc6a712896cf285eed39ac24", 156, 18, 18),
     "libdlmalloc.a": (74780, "157a208ad0806c3c16be0e0da18d9eb69b665a750ea5afee660c9ca43b042b90", 2, 2, 2),
     "libemcc-legacysjlj.a": (10164, "f8a72c42a45bf94920aed12441cd6e9c53b9c8d8a97bbeb287bac91407578487", 7, 5, 3),
     "libstubs.a": (20964, "8d69e289dc147e4029403f4b313726e4dac71ceca7d8a00707685014ecaff4f0", 2, 2, 2),
 }
-ATTRIBUTION_DIGEST = "9369802f6e7c3d0f6deffeaa2e3c03e8cb8941e0a9f49367aa696fe6070459b1"
-MEMBER_DIGEST = "25e0035ebb631a56ad9adc5c9430c78ae113d99ad4c4fb0c2853eb600ba75ff7"
+ATTRIBUTION_DIGEST = "4c8614f37cab98b763b7f9a6e59d167a86a9f564698b0e9a7c945afcbe272333"
+MEMBER_DIGEST = "fd2b16f561c67ad312788c66917004b5a44bd69497cd771c4692c920093a9479"
 INVENTORIES = {
-    "manyan-wasm-runtime-members.json": (136741, "3bc2269d7993bf2aa4c19d4d6c53aaa550c7fce02b17c9c8d10ff885ced624f2"),
-    "manyan-wasm-observed-headers.json": (29218, "13ae4f61c9960584649caa0c0609457a826ab51e17a35af773311ce0c1e8e301"),
+    "manyan-wasm-runtime-members.json": (143162, "57c1e82d77fd9265a82994854c4efb0329992d226ca9d31828939cfdbb2b50eb"),
+    "manyan-wasm-observed-headers.json": (30002, "a64d3f4472b3f4ee1bbfb069d8d7910074c1c0cedecd555af74511d6b34f3677"),
     "manyan-wasm-observed-js.json": (3546, "d0bfd5457143f8bc511add4360ec06694c9b0653b35622a8a3589e7c853cba99"),
 }
 NOTICE_PATH = Path(__file__).resolve().parents[1] / "licenses/emscripten-7.0.0-manyan-wasm.txt"
-NOTICE_PIN = (151454, "166bc9646ff20bd20c957aa507eb4a06f4bae4e8cd8c936ae279dcc8d55b1788")
+NOTICE_PIN = (151533, "4e1e8fdeb479d109ecafe7eb141a4bc731643043be8c2d3107d1aeff978b5431")
 DWARFDUMP = (10292728, "6a93c8928a7bcb1d476d8023344fc4c67e82a48859294dd7429cb4b031317934")
 CLANG = (168032464, "38002116f3c136454b3489b38594872d876ecb66eacc4e07b84039785f2887d6")
-WASM = (2191262, "029d83f23d0f8b06c7fcf914e319e9cd5d8a34d410d2471850be2a9f2b6e72ae")
-GLUE = (72927, "8940d85542b80d987ee69c0decc8a8a53b541b663830a2c2bef94b675643999a")
+WASM = (2537099, "15207f9710508b533dbcc307b610935751906eb7a27668a7ace5da051a67d49c")
+GLUE = (76443, "7667647de2f56588bc34aa5cebdb6a9f2a819f2ca074fcf3b4c5da9e17ae20af")
 SOURCE_TUS = {
-    "manyan.c": (2122758, "55b055d02b54a6a5f244167abb05defc13044b8fe2d9095a1bda1bc79b6a357b"),
-    "manyan-std.c": (89692, "49200fd2c0292aade58522123fa809c44e632af0553fb4ac89b688f10a5e14ff"),
+    "manyan-cli.c": (171370, "b667c81a97200bbec262bc529c6e066edbf4b94b5d268ea2f776e85b3c834496"),
+    "manyan.c": (2577885, "f4454f60840206dc4b58d713f5a5d185f6c2c623f5017c5d6e19487cd2fc3f44"),
+    "manyan-std.c": (120077, "95f4e9da89bdc172de9ba9f1a6590ab487ca84d288c4fb537c9afab980870722"),
 }
 SDK_FILES = {
     "emscripten-version.txt": (8, "f3a69123359a362e32dd3057564ecc2e77dfb5272e4d0b444d855395f56e919d"),
@@ -119,7 +120,7 @@ def checked_headers(rows):
                         or any(not isinstance(value, str) or not value for value in values)
                         or len(set(values)) != len(values)):
                     raise ValueError("Invalid reviewed header string array")
-        if not set(row.get("directDependencyUnits", ())) <= {"manyan.c", "manyan-std.c"}:
+        if not set(row.get("directDependencyUnits", ())) <= SOURCE_TUS.keys():
             raise ValueError("Unknown reviewed header dependency unit")
         paths.add(row["path"])
     return rows
@@ -308,7 +309,7 @@ def parse_dwarf(data):
 def verify_members(rows, trace, link_map):
     selected = {(r["archive"], r["member"]) for r in rows}
     mapped = {(r["archive"], r["member"]) for r in rows if r["mapObserved"] is True}
-    if len(rows) != 231 or len(selected) != 231 or len(mapped) != 218:
+    if len(rows) != 241 or len(selected) != 241 or len(mapped) != 228:
         raise ValueError("Unexpected or duplicate reviewed member records")
     if traced_members(trace) != selected or traced_members(link_map) != mapped:
         raise ValueError("Actual archive selection differs from reviewed observation")

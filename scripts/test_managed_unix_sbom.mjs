@@ -6,22 +6,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { archiveComparison, document, elfFunctionRanges, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate, verifyZ3Ranges, z3ObjectComparison } from "./managed-unix-sbom.mjs";
+import { document, elfFunctionRanges, elfRuntimeSymbols, imports, observationComment, observeNotices, readObservation, regenerateValidatedDocument, verifyPredicate, verifyZ3Ranges, z3ObjectComparison } from "./managed-unix-sbom.mjs";
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const manyanNotices = {
   cachedNotice: "LICENSE",
   noticeSha256: "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68",
   packagedNoticeSha256: { "licenses/manyan.txt": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68" },
 };
-const linuxManyanNotices = {
-  ...manyanNotices,
-  cachedRuntimeNotices: {
-    "manyan-linux-runtime-946ca6a9b3bf.txt": "946ca6a9b3bf5bcd802d53df059385667d57baa5a0251091fc19cabf1f951902",
-  },
-  packagedNoticeSha256: {
-    ...manyanNotices.packagedNoticeSha256,
-    "licenses/manyan-linux-runtime.txt": "946ca6a9b3bf5bcd802d53df059385667d57baa5a0251091fc19cabf1f951902",
-  },
+const manyanFor = sha256 => ({ ...manyanNotices, cachedRuntimeNotices: { "THIRD-PARTY-NOTICES": sha256 } });
+const manyanPins = {
+  "linux-x64": manyanFor("1943e9f8e46fe74601e880eaee1db663c5920e3e64ae949dda6591fc7829770b"),
+  "linux-arm64": manyanFor("306dbc564c12fcf8df2f26d27667a92b49cb801711705d9ed3ac26336257eadd"),
+  "darwin-x64": manyanFor("2d23f70d96b895465bdc01f162ccbac6097efdc495ded21c9a03e130c38371c7"),
+  "darwin-arm64": manyanFor("2d23f70d96b895465bdc01f162ccbac6097efdc495ded21c9a03e130c38371c7"),
 };
 const z3Notices = {
   cachedNotice: "Z3-SOURCE-NOTICES.txt",
@@ -73,9 +70,7 @@ test("Linux Z3 supplements include the startup code notices for each architectur
 });
 
 test("each Unix solver checks real packaged and cached notice bytes against independent pins", async () => {
-  for (const [solver, platform, expected, source, arch = "x64", extra = "manyan-linux-runtime.txt"] of [
-    ["manyan", "darwin", manyanNotices, "manyan.txt"],
-    ["manyan", "linux", linuxManyanNotices, "manyan.txt"],
+  for (const [solver, platform, expected, source, arch, extra] of [
     ["z3", "linux", linuxX64Z3Notices, "z3-windows-source.txt", "x64", "z3-linux-x64-runtime.txt"],
     ["z3", "linux", linuxArmZ3Notices, "z3-windows-source.txt", "arm64", "z3-linux-arm64-runtime.txt"],
     ["z3", "darwin", macZ3Notices, "z3-windows-source.txt", "x64", "zig-libcxx.txt"],
@@ -117,6 +112,20 @@ test("each Unix solver checks real packaged and cached notice bytes against inde
       await assert.rejects(observeNotices(solver, platform, arch, dir, base), /cached or packaged notice/);
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
+});
+
+test("the Manyan archive's own notices are checked in the cache, for each target's executable", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "notice-fixture-"));
+  try {
+    await writeFile(join(dir, "LICENSE"), await readFile(new URL("../licenses/manyan.txt", import.meta.url)));
+    for (const target of Object.keys(manyanPins)) {
+      const [platform, arch] = target.split("-");
+      await rm(join(dir, "THIRD-PARTY-NOTICES"), { force: true });
+      await assert.rejects(observeNotices("manyan", platform, arch, dir), { code: "ENOENT" });
+      await writeFile(join(dir, "THIRD-PARTY-NOTICES"), "other notices");
+      await assert.rejects(observeNotices("manyan", platform, arch, dir), /cached or packaged notice/);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 function macho(arch, names, ordinal = 1) {
@@ -266,11 +275,29 @@ test("Mach-O rejects disagreement between pointer slots, indirect symbols and dy
   }
 });
 
+test("Mach-O records what a build binds outside its pointer sections and its own local slots", () => {
+  const original = manyanMachO();
+  const end = 32 + original.readUInt32LE(20), data = end + 16, dyld = data - 16 - 104 - 48, got = dyld - 304;
+  // Bind _data in __la_symbol_ptr's segment instead of __got, whose slot is the executable's own.
+  const binary = Buffer.from(original);
+  binary[data + 9] = 0x73;
+  binary.writeBigUInt64LE(16n, got + 152 + 48);
+  binary[data + 10] = 8;
+  binary.writeUInt32LE(0x80000000, data + 68);
+  const row = `0x${(0x100000000 + end + 16).toString(16)} _data\n`;
+  const bindings = imports(binary, "darwin", "arm64").pointerBindings;
+  assert.deepEqual(bindings.nonLazy, { count: 0, sha256: sha(""), local: 1 });
+  assert.deepEqual(bindings.data, { count: 1, sha256: sha(row) });
+  const lost = Buffer.from(binary);
+  lost.writeUInt32LE(original.readUInt32LE(data + 68), data + 68);
+  assert.throws(() => imports(lost, "darwin", "arm64"), /pointer slot/);
+});
+
 test("SPDX links exact executable, archive identity and external OS dependencies without license claims", () => {
   const binary = manyanMachO();
-  const info = { solver: "manyan", platform: "darwin", arch: "arm64", version: "0.33.2", executable: "manyan",
+  const info = { solver: "manyan", platform: "darwin", arch: "arm64", version: "0.38.2", executable: "manyan",
     archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
-    binarySha256: sha(binary), binarySize: binary.length, ...manyanNotices };
+    binarySha256: sha(binary), binarySize: binary.length, ...manyanPins["darwin-arm64"] };
   const result = document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z");
   assert.equal(result.spdxVersion, "SPDX-2.3");
   const observation = JSON.parse(result.comment.split(" Observation: ")[1]);
@@ -285,7 +312,7 @@ test("SPDX links exact executable, archive identity and external OS dependencies
     "c".repeat(40), "2026-12-24T00:00:00Z"), /Missing Manyan pointer/);
   const changed = { ...result, comment: result.comment.replace("___divti3", "___modti3") };
   assert.throws(() => regenerateValidatedDocument(binary, info, "c".repeat(40), changed), /differs/);
-  assert.throws(() => document(binary, { ...info, ...linuxManyanNotices }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
+  assert.throws(() => document(binary, { ...info, ...manyanPins["linux-arm64"] }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
   assert.equal(result.files.length, 1);
   assert.equal(result.files[0].licenseConcluded, "NOASSERTION");
   assert.deepEqual(result.files[0].licenseInfoInFiles, ["NOASSERTION"]);
@@ -613,10 +640,10 @@ test("static evidence requires defined nonempty functions inside file-backed exe
     assert.throws(() => elfRuntimeSymbols(emptyDynamic, arch, names), /Expected static ELF/);
     // An otherwise self-consistent unreviewed new binary cannot acquire the
     // historical upstream static-source identification based on names alone.
-    const info = { solver: "manyan", platform: "linux", arch, version: "0.33.2", executable: "manyan",
+    const info = { solver: "manyan", platform: "linux", arch, version: "0.38.2", executable: "manyan",
       archiveUrl: "https://example.invalid/upstream.tar.gz", archiveSha256: "a".repeat(64), archiveSize: 1000,
-      binarySha256: sha(binary), binarySize: binary.length, ...linuxManyanNotices };
-    assert.throws(() => document(binary, { ...info, ...manyanNotices }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
+      binarySha256: sha(binary), binarySize: binary.length, ...manyanPins[`linux-${arch}`] };
+    assert.throws(() => document(binary, { ...info, cachedRuntimeNotices: undefined }, "c".repeat(40), "2026-12-24T00:00:00Z"), /cached or packaged notice/);
     assert.throws(() => document(binary, info, "c".repeat(40), "2026-12-24T00:00:00Z"), /Review new Linux Manyan/);
   }
 });
@@ -658,55 +685,6 @@ test("Linux Z3 comparisons bind the CLI, wheel, notice and every relocated range
   assert.doesNotMatch(observationComment({}), /Linux Z3 object comparison/);
 });
 
-test("Linux Manyan archive comparisons are bound to both exact inputs and the full report", async () => {
-  const bytes = await readFile(new URL("./manyan-linux-runtime-evidence.json", import.meta.url));
-  const pins = JSON.parse(bytes);
-  for (const [arch, key, count, objects, members] of [["x64", "amd64", 84, 117, 40], ["arm64", "arm64", 236, 128, 47]]) {
-    const expected = pins[key];
-    const info = { arch, binarySha256: expected.executableSha256, archiveSha256: expected.releaseSha256 };
-    const evidence = archiveComparison(info, bytes);
-    assert.deepEqual(evidence, expected);
-    assert.equal(Object.values(evidence.matchingFunctions).reduce((a, b) => a + b), count);
-    assert.equal(Object.values(evidence.matchingReadOnlyObjects).reduce((a, b) => a + b), objects);
-    assert.equal(evidence.matchingDataMembers, members);
-    const { relink } = evidence;
-    assert.equal(relink.objectOnlySha256, info.binarySha256);
-    assert.deepEqual([relink.selectedMembers, relink.textRanges, relink.dataRanges],
-      arch === "x64" ? [786, 792, 47] : [687, 649, 46]);
-    assert.deepEqual(Object.keys(relink.objects).sort(), ["manyan-std.c.o", "manyan.c.o"]);
-    assert.notEqual(relink.runtimeProbe.modifiedExecutableSha256, info.binarySha256);
-    for (const digest of [relink.reportSha256, ...Object.values(relink.objects),
-      relink.runtimeProbe.modifiedArchiveSha256, relink.runtimeProbe.modifiedExecutableSha256]) {
-      assert.match(digest, /^[a-f0-9]{64}$/);
-      assert.throws(() => archiveComparison(info, bytes.toString().replace(digest, "0".repeat(64))), /archive comparison/);
-    }
-    const { recordsSha256, ...counts } = evidence.branchComparison;
-    assert.deepEqual(counts, arch === "x64"
-      ? { symbolMatches: 152, functionStarts: 136, branchSites: 572 }
-      : { symbolMatches: 355, functionStarts: 253, branchSites: 497 });
-    assert.match(recordsSha256, /^[a-f0-9]{64}$/);
-    const { recordsSha256: tlsHash, ...tlsCounts } = evidence.tlsComparison;
-    assert.deepEqual(tlsCounts, arch === "x64"
-      ? { symbolMatches: 43, functionStarts: 32, relocationSites: 182 }
-      : { symbolMatches: 225, functionStarts: 118, relocationSites: 426 });
-    assert.match(tlsHash, /^[a-f0-9]{64}$/);
-    assert.throws(() => archiveComparison(info, bytes.toString().replace(tlsHash, "0".repeat(64))), /archive comparison/);
-    const changedBranches = bytes.toString().replace(recordsSha256, "0".repeat(64));
-    assert.throws(() => archiveComparison(info, changedBranches), /archive comparison/);
-    const comment = observationComment({ ubuntuArchiveComparison: evidence });
-    const [scope, record] = comment.split(" Observation: ");
-    assert.match(scope, /functions and read-only data objects/);
-    assert.deepEqual(JSON.parse(record).ubuntuArchiveComparison, evidence);
-    assert.doesNotMatch(observationComment({}), /Ubuntu archive comparison/);
-    assert.match(evidence.reportSha256, /^[a-f0-9]{64}$/);
-    for (const field of ["archiveSha256", "binarySha256"]) {
-      assert.throws(() => archiveComparison({ ...info, [field]: "0".repeat(64) }, bytes), /archive comparison/);
-    }
-    const changed = bytes.toString().replace(expected.reportSha256, "0".repeat(64));
-    assert.throws(() => archiveComparison(info, changed), /archive comparison/);
-  }
-});
-
 test("signer reads only bounded regular observation JSON without following symlinks", async t => {
   if (process.platform === "win32") return t.skip("Unix signer uses O_NOFOLLOW");
   const dir = await mkdtemp(join(tmpdir(), "observation-fixture-"));
@@ -735,7 +713,7 @@ test("schema validation cannot run in the OIDC signing job", async () => {
   const workflow = await readFile(new URL("../.github/workflows/attest-managed-unix-sbom.yml", import.meta.url), "utf8");
   const [events, jobs] = workflow.split("\njobs:\n");
   const [pr, push] = events.split("\n  push:\n");
-  for (const name of ["scripts/manyan-linux-runtime-evidence.json", "scripts/z3-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/manyan-linux-runtime.txt", "licenses/z3.txt", "licenses/zig-libcxx.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
+  for (const name of ["scripts/z3-linux-runtime-evidence.json", "licenses/manyan.txt", "licenses/z3.txt", "licenses/zig-libcxx.txt", "licenses/z3-windows-source.txt", "licenses/z3-linux-arm64-runtime.txt", "licenses/z3-linux-x64-runtime.txt"]) {
     for (const event of [pr, push]) assert.ok(event.split("\n").includes(`      - "${name}"`));
   }
   const [, observeAndSign] = jobs.split("\n  observe:\n");
