@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.9.37
+
+### Patch Changes
+
+- d30e528: On Windows x64 and ARM64, Chisel downloads the official Manyan 0.38.2 from PyPI in place of an executable of its own build, and keeps the library it needs and its third-party notices beside it. Neither Python nor Cygwin has to be installed. Windows on ARM64 runs the x64 executable in emulation.
+- c7b5144: `--backend smt` downloads and verifies the official Z3 on Windows x64 and ARM64 on first use, as it does on Linux and macOS. The Visual C++ runtime libraries it needs are taken from the same official wheel and kept beside it, so neither Python nor the Visual C++ redistributable has to be installed.
+
 ## 0.9.36
 
 ### Patch Changes
