@@ -121,10 +121,13 @@ flat lookup, unsupported import flags and duplicate names fail the check.
 
 | Executable | Architecture | libSystem | libc++ |
 | --- | --- | ---: | ---: |
-| Manyan 0.38.2 | arm64 | 334 | 0 |
-| Manyan 0.38.2 | x64 | 334 | 0 |
+| Manyan 0.38.2 | arm64 | 316 | 0 |
+| Manyan 0.38.2 | x64 | 316 | 0 |
 | Z3 5.5.0 | arm64 | 83 | 181 |
 | Z3 5.5.0 | x64 | 84 | 181 |
+
+Each Manyan executable also references 11 symbols of CoreFoundation, six of
+Security and one of SystemConfiguration, 334 in total.
 
 ### Local C++ symbols in the macOS Z3 wheels
 
