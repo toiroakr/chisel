@@ -71,7 +71,6 @@ Each pinned Zig toolchain has two separate OSV queries, one for the
 `ziglang` Python distribution and one for the reviewed upstream Zig commit.
 The audit requires the Linux x64 wheel digest in that version's requirement
 and a source mapping. A toolchain upgrade needs a new review of both.
-For Z3 see [the Zig 0.15.2 source inventory](z3-native-sbom.md).
 
 Zig 0.17.1 builds the Windows test fixture, and built the Windows Manyan of
 earlier releases. Its [0.17.1 tag](https://codeberg.org/ziglang/zig/src/tag/0.17.1)
@@ -121,8 +120,8 @@ from the package's release commit.
 The dependency audit and a PR's unsigned inventory cannot establish that
 a particular release has a signed SBOM. Check the exact subject and workflow.
 A signed inventory can still have gaps in static code or header attribution.
-Windows Z3 remains a candidate pending the distribution audit, verified
-publication and production manifest update.
+Windows Z3 is the official build from the author's PyPI wheel. Check it
+against the digests in [`src/z3-assets.json`](../src/z3-assets.json).
 
 Before going offline, prepare a verified cache for the destination platform.
 Keep the matching notices, signed evidence, reviewed pins and trusted root

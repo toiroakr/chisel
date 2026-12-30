@@ -22,12 +22,8 @@ class Tests(unittest.TestCase):
             ("runtime", "z3-solver", {"package": {"ecosystem": "PyPI", "name": "z3-solver"}, "version": "5.5.0.0"}),
             ("runtime", "Z3 upstream", {"commit": "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c"}),
             ("build-tool", "ziglang", {"package": {"ecosystem": "PyPI", "name": "ziglang"}, "version": "0.17.1"}),
-            ("build-tool", "ziglang", {"package": {"ecosystem": "PyPI", "name": "ziglang"}, "version": "0.15.2"}),
             ("compiler-and-runtime", "Zig upstream", {"commit": "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe"}),
-            ("compiler-and-runtime", "Zig upstream", {"commit": "e4cbd752c8c05f131051f8c873cff7823177d7d3"}),
             ("audit-tool", "pyelftools", {"package": {"ecosystem": "PyPI", "name": "pyelftools"}, "version": "0.32"}),
-            ("build-tool", "cmake", {"package": {"ecosystem": "PyPI", "name": "cmake"}, "version": "4.5.1"}),
-            ("build-tool", "ninja", {"package": {"ecosystem": "PyPI", "name": "ninja"}, "version": "1.13.2"}),
         ]
         self.assertCountEqual(entries, [{"scope": scope, "name": name, "query": query} for scope, name, query in expected])
 
@@ -111,7 +107,7 @@ class Tests(unittest.TestCase):
 
     def test_missing_zig_source_or_canonical_wheel_stops_scan(self):
         parse = audit.pinned_requirements
-        for version in ("0.15.2", "0.17.1"):
+        for version in ("0.17.1",):
             for problem in ("source", "wheel"):
                 def altered(path):
                     for name, pin, hashes in parse(path):

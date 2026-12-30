@@ -144,9 +144,15 @@ supplement under that exact name beside the executable. Its SHA-256 is
 `78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158`.
 Other targets do not use this supplement.
 
-## Windows Z3 source build (not yet distributed)
+## Windows Z3 source build (never distributed)
 
-The reproducibility experiment builds the Z3 5.5.0 CLI from the pinned
+Chisel downloads the official Z3 on Windows. An earlier plan was to
+distribute its own build, and these notices were collected for it. The build
+was never published and its workflows were removed. The
+[audit record](https://github.com/toiroakr/chisel/blob/main/docs/z3-native-sbom.md)
+links to the last commit that had them.
+
+The build took the Z3 5.5.0 CLI from the pinned
 source archive using Zig 0.15.2 targeting Windows GNU x64 and ARM64,
 with static C++ runtime and no separate Z3 or C++ runtime DLLs. In
 addition to the [Z3 MIT notice](z3.txt), preserve the exact upstream source license and
@@ -191,8 +197,7 @@ The cache also contains Wine-derived LGPL-tagged interface headers used by
 six GUID/property-key compilation units. The exact candidates were checked
 against the complete nonzero constant data in separately compiled 0.15.2
 objects: none occurred in either executable, and the objects have no code.
-The candidate workflow repeats this exclusion check before comparing the
-two independent builds. Cache membership alone does not establish that any
+Cache membership alone does not establish that any
 particular archive member is retained in the executable.
 
 Zig's compiler runtime and MinGW-w64 sources are available at the pinned
@@ -200,16 +205,3 @@ Zig's compiler runtime and MinGW-w64 sources are available at the pinned
 The CMake and Ninja tools are build-time tools, not shipped runtime
 components. These files preserve the identified upstream top-level and
 per-file notices.
-
-The Windows Z3 workflow verifies candidates only. A main push changing
-the workflow, notice manifest, shipped notices, this file or the notice
-byte policy triggers two independent builds. Both Windows architectures
-must run the matching binaries before the workflow signs and verifies
-their SPDX inventories. A manual dispatch fails if the release is absent.
-
-Publication remains blocked pending the redistribution audit. The workflow
-has no release writer. Signed candidate inventories do not establish build
-provenance or authorize downloads. A future release must include all
-notices and build provenance, use an immutable tag, and pass independent
-download, checksum and attestation verification before a separate reviewed
-change can add the exact assets to the production manifest.

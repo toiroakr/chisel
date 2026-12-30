@@ -7,11 +7,11 @@ const lock = version => ({version, packages: {"": {version, dependencies: {a: "1
 const pair = () => ({before: {pkg: pkg("1"), lock: lock("1")}, after: {pkg: pkg("2"), lock: lock("2")}});
 test("only reviewed non-runtime changes omit the native matrix", () => {
   assert.equal(classifyNative(["README.md", ".changeset/a.md", "licenses/zig-z3.txt"]).native, false);
-  for (const path of [".github/workflows/release.yml", ".github/workflows/publish-z3-windows.yml", ".github/workflows/actions.lock", "scripts/publish-ci.sh",
-    "scripts/publish-z3-windows.py", "scripts/package-release-state.py",
-    "scripts/test_release_workflow.py", "scripts/test_publish_z3_windows.py", "docs/souther-comparison.html"])
+  for (const path of [".github/workflows/release.yml", ".github/workflows/actions.lock", "scripts/publish-ci.sh",
+    "scripts/package-release-state.py",
+    "scripts/test_release_workflow.py", "docs/souther-comparison.html"])
     assert.equal(classifyNative([path]).native, true, path);
-  for (const path of ["src/z3-download.ts", "src/manyan-download.ts", "src/rule.ts", "test/native-z3.test.ts", "test/support/x.ts", "scripts/zig-requirements.txt", "scripts/manyan_wasm_data.py", "scripts/verify-z3-windows-guid-exclusion.py", "tsconfig.json", ".github/workflows/check.yml", ".github/scripts/native-plan.mjs", "docs/new.ts", "unknown"]) {
+  for (const path of ["src/z3-download.ts", "src/manyan-download.ts", "src/rule.ts", "test/native-z3.test.ts", "test/support/x.ts", "scripts/zig-requirements.txt", "scripts/manyan_wasm_data.py", "tsconfig.json", ".github/workflows/check.yml", ".github/scripts/native-plan.mjs", "docs/new.ts", "unknown"]) {
     assert.equal(classifyNative(["README.md", path]).native, true, path);
   }
   assert.equal(classifyNative([]).native, true);
