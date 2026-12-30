@@ -1,5 +1,12 @@
 # Windows Z3 candidate SBOM
 
+> This is a record of an earlier plan. Chisel built its own Windows Z3 as a
+> candidate and never published it. It now downloads the official build. The
+> workflows, scripts and inventories described here were removed, and the
+> links to them, like the commands below, are for
+> [the last commit that had them](https://github.com/toiroakr/chisel/tree/677bc4b3a0d073692e3a4de09733c4630afa42e2).
+> The record stays because it explains the notices kept under `licenses/`.
+
 The per-executable SPDX 2.3 documents describe the exact pinned Zig 0.15.2
 Windows x64/ARM64 candidate bytes, pinned upstream Z3 source archive,
 231 audited Zig/runtime source inputs, 14 notice digests, pinned build tools, and observed PE system DLL imports. Neither
@@ -784,7 +791,7 @@ has an individual BSD notice from David Schultz. In that archive, read the
 Packing each as a little-endian binary64 value reproduces the full
 `exp2dt` table from Zig 0.15.2 and the corresponding 4,096 bytes in
 [both candidates](https://github.com/toiroakr/chisel/actions/runs/51927924749).
-The [pinned ranges](../scripts/z3-link-audit-pins.json) have SHA-256
+The [pinned ranges](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/scripts/z3-link-audit-pins.json) have SHA-256
 `19876a7d5a51022bcc6f12a056ef2195f77efc54ac642443aabbf39e38165551`.
 The same check covers the other four arrays. In both musl archives,
 `__rem_pio2_large.c` provides the four signed 32-bit integers in
@@ -823,7 +830,7 @@ offsets in `observed-link.json` under `x64HalfSites`.
 To reproduce the comparison, use Zig 0.15.2 `ar t` and `ar p` on the
 compiler runtime archive from the x64 driver log. Check the extracted
 object against `X64_COMPILER_OBJECT_SHA256` in
-[`z3_link_audit.py`](../scripts/z3_link_audit.py). Inspect the section
+[`z3_link_audit.py`](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/scripts/z3_link_audit.py). Inspect the section
 headers, symbols and relocations with `llvm-objdump -h -t -dr`.
 
 In `.text$round`, the AMD64 REL32 relocations at offsets `0x63` and
@@ -879,8 +886,8 @@ The package records the mapped paths separately from the runtime candidates.
 The 66 zero-size test placeholders contribute no source digests. The notice
 inventory uses wheel-relative paths. The generator cross-checks overlapping
 hashes after adding the `lib/` prefix. It also checks canonical SHA-256
-fingerprints of the [replay inventory](../scripts/z3-link-audit-pins.json)
-and [header index](audit/windows-z3-observed-header-comments.json) using
+fingerprints of the [replay inventory](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/scripts/z3-link-audit-pins.json)
+and [header index](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/docs/audit/windows-z3-observed-header-comments.json) using
 sorted JSON keys, compact separators and ASCII escaping. The selected-member
 and header fingerprints in each architecture record still refer to the
 original observations. The aggregate has no fabricated archive checksum or
@@ -1074,7 +1081,7 @@ experiment, use the April commit for both WIDL and the input tree.
    From its build directory take `crt/_mingw.h`. The substitutions for
    `DEFAULT_MSVCRT_VERSION` and `DEFAULT_WIN32_WINNT` are `0xE00` and `0xa00`.
 3. In an empty directory place that file and the other 20 files listed
-   in the [input manifest](audit/windows-z3-widl-inputs.sha256), keeping
+   in the [input manifest](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/docs/audit/windows-z3-widl-inputs.sha256), keeping
    paths relative to `mingw-w64-headers`. Take those 20 files from source.
    Keep the existing generated header outside this directory.
 4. Set `CHISEL` to the repository root and `WIDL` to the built executable.
@@ -1227,7 +1234,7 @@ each file once.
 | 4 | No matching attribution block in `gd_arith.h`, `gd_qnan.h`, `libc/mingw/include/config.h` or `libcxx/src/iostream_init.h` |
 
 For the 21 MinGW headers, compare each `RUNTIME_HEADERS` path in
-[the verifier](../scripts/verify-z3-windows-notices.py) without its leading
+[the verifier](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/scripts/verify-z3-windows-notices.py) without its leading
 `lib/` to the size and digest in each architecture's
 `runtime-only-inputs.json`. Read the first block comment from the pinned
 file, even when an include guard precedes it. Strip spaces and tabs at
@@ -1281,7 +1288,7 @@ preserves both LGPL-2.1-or-later notices and the shared disclaimer for
 the other five additional inputs.
 
 Repeat steps 1–3 of the MSXML reproduction above. Add the [seven extra
-inputs](audit/windows-z3-wincodec-extra-inputs.sha256) from the same source
+inputs](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/docs/audit/windows-z3-wincodec-extra-inputs.sha256) from the same source
 revision. Set `CHISEL` to the repository root and `WIDL` to the built
 executable. Run these commands from the directory containing the 28 inputs.
 
@@ -1299,7 +1306,7 @@ Deleting any one of the 28 files prevented regeneration.
 For a control, remove the `IWICWineDecoder` declaration including its
 attribute list in a scratch copy of the IDL. Regenerate the header and
 compile `windowscodecs.c` with the same Zig flags as
-[`verify-z3-windows-guid-exclusion.py`](../scripts/verify-z3-windows-guid-exclusion.py)
+[`verify-z3-windows-guid-exclusion.py`](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/scripts/verify-z3-windows-guid-exclusion.py)
 plus `-I` pointing at the generated header directory. Compare the sets from
 `coff_constants` before and after. On x64 and ARM64 the count dropped from
 187 to 186. Only `IID_IWICWineDecoder` disappeared
@@ -1392,7 +1399,7 @@ survived in the original build or settle the applicable license terms.
 
 ### Reviewable header-comment evidence
 
-The checked-in [observed header comments](audit/windows-z3-observed-header-comments.json)
+The checked-in [observed header comments](https://github.com/toiroakr/chisel/blob/677bc4b3a0d073692e3a4de09733c4630afa42e2/docs/audit/windows-z3-observed-header-comments.json)
 preserve the complete keyword-matched comments and exact paths for both
 architectures (177 x64, 45 ARM64 blocks), independently downloaded from
 read-only audit run 51459527855. Both lists must match the previously pinned

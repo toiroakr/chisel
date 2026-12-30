@@ -20,12 +20,10 @@ SOURCE_COMMITS = {
     ("manyan", "0.38.2"): "dfffbf1244656137db61029758a6ca32bcaa7fd1",
     ("z3", "5.5.0"): "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c",
     ("zig", "0.17.1"): "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe",
-    ("zig", "0.15.2"): "e4cbd752c8c05f131051f8c873cff7823177d7d3",
 }
 WASM_SDK_COMMIT = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
 LINUX_X64_WHEELS = {
     "0.17.1": "ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54",
-    "0.15.2": "806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130",
 }
 
 
@@ -126,10 +124,8 @@ def identities(root):
         raise ValueError("Inconsistent Z3 wheel versions")
     package("runtime", "PyPI", "z3-solver", wheels.pop())
     commit("runtime", "Z3 upstream", SOURCE_COMMITS[("z3", z3["version"])])
-    check_pins(root / "scripts/build-z3-windows.py", VERSION=z3["version"])
     for requirements, scope, required in (
         ("zig-requirements.txt", "build-tool", {"ziglang"}),
-        ("z3-windows-build-requirements.txt", "build-tool", {"ziglang", "cmake", "ninja"}),
         ("elf-audit-requirements.txt", "audit-tool", {"pyelftools"}),
     ):
         seen = set()
