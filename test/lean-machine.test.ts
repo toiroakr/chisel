@@ -2,10 +2,15 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { orderMachine } from "../examples/order-machine.js";
+
+beforeAll(() => {
+  vi.stubEnv("CHISEL_Z3", undefined);
+  return () => { vi.unstubAllEnvs(); };
+});
 
 const lean = process.env.CHISEL_LEAN ?? "lean";
 const hasLean = spawnSync(lean, ["--version"]).status === 0;

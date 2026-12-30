@@ -6,6 +6,7 @@ import pathlib
 import re
 import sys
 import urllib.request
+from urllib.parse import urlsplit
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OSV = "https://api.osv.dev/v1/query"
@@ -16,11 +17,15 @@ PYPI_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # Source tags resolved to commits independently of the advisory service.
 # Do not guess an upstream source commit for a new compiler/package release.
 SOURCE_COMMITS = {
+    ("manyan", "0.38.2"): "dfffbf1244656137db61029758a6ca32bcaa7fd1",
+    ("z3", "5.5.0"): "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c",
     ("zig", "0.17.1"): "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe",
+    ("zig", "0.15.2"): "e4cbd752c8c05f131051f8c873cff7823177d7d3",
 }
 WASM_SDK_COMMIT = "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"
 LINUX_X64_WHEELS = {
     "0.17.1": "ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54",
+    "0.15.2": "806316453d1ede7174ed3fefb8e5348154629089c3bb5fe812dfd0e172fac130",
 }
 
 
@@ -87,9 +92,16 @@ def identities(root):
             raise ValueError(f"Missing or invalid commit: {name}")
         add(scope, name, {"commit": digest})
 
-    manyan = json.loads((root / "src/manyan-windows.json").read_text())
+    manyan = json.loads((root / "scripts/manyan-source.json").read_text())
     package("runtime", "npm", "@soasme/manyan", manyan["version"])
     commit("runtime", "Manyan upstream", manyan["sourceCommit"])
+    # Windows runs the author's newer wheel, pinned by the downloader.
+    windows = re.findall(r'^export const manyanWindowsVersion = "([^"]*)";$',
+                         (root / "src/manyan-download.ts").read_text(), re.M)
+    if len(windows) != 1:
+        raise ValueError("Expected one Windows Manyan version")
+    package("runtime", "PyPI", "manyan", windows[0])
+    commit("runtime", "Manyan upstream", SOURCE_COMMITS.get(("manyan", windows[0])))
     try:
         check_pins(root / "scripts/observe-manyan-wasm.py",
                    REVISION=manyan["sourceCommit"], SDK_REVISION=WASM_SDK_COMMIT)
@@ -97,8 +109,26 @@ def identities(root):
         commit("wasm-toolchain", "Emscripten upstream", WASM_SDK_COMMIT)
     except (ValueError, SyntaxError, OSError) as exc:
         results.append({"scope": "wasm-toolchain", "name": "Emscripten upstream", "query": {}, "error": str(exc)})
+    z3 = json.loads((root / "src/z3-assets.json").read_text())
+    # Read the distribution version from the exact pinned wheel URLs,
+    # not a guessed equivalence between Z3's source and Python versions.
+    wheels = set()
+    for target in z3["targets"].values():
+        url = urlsplit(target["url"])
+        if url.scheme != "https" or url.netloc != "files.pythonhosted.org":
+            raise ValueError("Unexpected Z3 wheel source")
+        match = re.fullmatch(r"z3_solver-([0-9]+(?:\.[0-9]+)+)-[^/]+\.whl", url.path.rsplit("/", 1)[-1])
+        if not match:
+            raise ValueError("Unexpected Z3 wheel filename")
+        wheels.add(match[1])
+    if len(wheels) != 1:
+        raise ValueError("Inconsistent Z3 wheel versions")
+    package("runtime", "PyPI", "z3-solver", wheels.pop())
+    commit("runtime", "Z3 upstream", SOURCE_COMMITS[("z3", z3["version"])])
+    check_pins(root / "scripts/build-z3-windows.py", VERSION=z3["version"])
     for requirements, scope, required in (
         ("zig-requirements.txt", "build-tool", {"ziglang"}),
+        ("z3-windows-build-requirements.txt", "build-tool", {"ziglang", "cmake", "ninja"}),
         ("elf-audit-requirements.txt", "audit-tool", {"pyelftools"}),
     ):
         seen = set()
@@ -106,8 +136,6 @@ def identities(root):
             if name in seen:
                 raise ValueError(f"Duplicate build tool pin: {name}")
             seen.add(name)
-            if requirements == "zig-requirements.txt" and name == "ziglang" and version != manyan["zigVersion"]:
-                raise ValueError("Manyan compiler pin differs from scanned requirements")
             package(scope, "PyPI", name, version)
             if name == "ziglang":
                 source = SOURCE_COMMITS.get(("zig", version))

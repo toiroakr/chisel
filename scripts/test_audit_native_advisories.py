@@ -17,10 +17,18 @@ class Tests(unittest.TestCase):
         expected = [
             ("runtime", "@soasme/manyan", {"package": {"ecosystem": "npm", "name": "@soasme/manyan"}, "version": "0.33.2"}),
             ("runtime", "Manyan upstream", {"commit": "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"}),
+            ("runtime", "manyan", {"package": {"ecosystem": "PyPI", "name": "manyan"}, "version": "0.38.2"}),
+            ("runtime", "Manyan upstream", {"commit": "dfffbf1244656137db61029758a6ca32bcaa7fd1"}),
             ("wasm-toolchain", "Emscripten upstream", {"commit": "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"}),
+            ("runtime", "z3-solver", {"package": {"ecosystem": "PyPI", "name": "z3-solver"}, "version": "5.5.0.0"}),
+            ("runtime", "Z3 upstream", {"commit": "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c"}),
             ("build-tool", "ziglang", {"package": {"ecosystem": "PyPI", "name": "ziglang"}, "version": "0.17.1"}),
+            ("build-tool", "ziglang", {"package": {"ecosystem": "PyPI", "name": "ziglang"}, "version": "0.15.2"}),
             ("compiler-and-runtime", "Zig upstream", {"commit": "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe"}),
+            ("compiler-and-runtime", "Zig upstream", {"commit": "e4cbd752c8c05f131051f8c873cff7823177d7d3"}),
             ("audit-tool", "pyelftools", {"package": {"ecosystem": "PyPI", "name": "pyelftools"}, "version": "0.32"}),
+            ("build-tool", "cmake", {"package": {"ecosystem": "PyPI", "name": "cmake"}, "version": "4.5.1"}),
+            ("build-tool", "ninja", {"package": {"ecosystem": "PyPI", "name": "ninja"}, "version": "1.13.2"}),
         ]
         self.assertCountEqual(entries, [{"scope": scope, "name": name, "query": query} for scope, name, query in expected])
 
@@ -73,7 +81,7 @@ class Tests(unittest.TestCase):
                     path.write_text(original + code)
                     audit.check_pins(path, SDK_REVISION="expected")
 
-    def test_elf_reader_is_required_by_the_linux_audit(self):
+    def test_elf_reader_is_required_and_shared_by_both_linux_audits(self):
         name = "elf-audit-requirements.txt"
         parse = audit.pinned_requirements
         for replacement in ([], [("other", "0.32", {"0" * 64})]):
@@ -81,10 +89,11 @@ class Tests(unittest.TestCase):
                 return replacement if path.name == name else parse(path)
             with patch.object(audit, "pinned_requirements", changed), self.assertRaisesRegex(ValueError, name):
                 audit.identities(audit.ROOT)
-        text = (audit.ROOT / ".github/workflows/manyan-linux-runtime-audit.yml").read_text()
-        self.assertIn(f"      - scripts/{name}\n", text)
-        self.assertIn(f"--only-binary=:all: --no-deps --require-hashes -r scripts/{name}\n", text)
-        self.assertNotIn("pyelftools==", text)
+        for workflow in ("manyan-linux-runtime-audit.yml", "z3-linux-runtime.yml"):
+            text = (audit.ROOT / ".github/workflows" / workflow).read_text()
+            self.assertIn(f"      - scripts/{name}\n", text)
+            self.assertIn(f"--only-binary=:all: --no-deps --require-hashes -r scripts/{name}\n", text)
+            self.assertNotIn("pyelftools==", text)
 
     def test_requirement_syntax_rejects_malformed_or_unhashed_pins(self):
         valid = "--hash=sha256:" + "a" * 64
@@ -104,7 +113,7 @@ class Tests(unittest.TestCase):
 
     def test_missing_zig_source_or_canonical_wheel_stops_scan(self):
         parse = audit.pinned_requirements
-        for version in ("0.17.1",):
+        for version in ("0.15.2", "0.17.1"):
             for problem in ("source", "wheel"):
                 def altered(path):
                     for name, pin, hashes in parse(path):
@@ -121,11 +130,21 @@ class Tests(unittest.TestCase):
     def test_malformed_manyan_version_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            (root / "src").mkdir()
-            (root / "src/manyan-windows.json").write_text(json.dumps({
+            (root / "scripts").mkdir()
+            (root / "scripts/manyan-source.json").write_text(json.dumps({
                 "version": "not-a-version", "sourceCommit": "a" * 40}))
             with self.assertRaisesRegex(ValueError, "invalid version"):
                 audit.identities(root)
+
+    def test_unreviewed_windows_manyan_stops_the_scan(self):
+        read = pathlib.Path.read_text
+        for new, message in (('manyanWindowsVersion = "0.38.3"', "invalid commit"), ("manyanWindowsVersion = other", "one Windows")):
+            def changed(path, new=new):
+                text = read(path)
+                return text.replace('manyanWindowsVersion = "0.38.2"', new) if path.name == "manyan-download.ts" else text
+            with self.subTest(new=new), patch.object(pathlib.Path, "read_text", changed), \
+                    self.assertRaisesRegex(ValueError, message):
+                audit.identities(audit.ROOT)
 
     def test_cli_gate_and_report_on_all_outcomes(self):
         clean = [{"scope": "runtime", "name": "example", "query": {}, "advisories": []}]

@@ -13,8 +13,9 @@ on:
       - scripts/test_manyan_lse.py
       - scripts/manyan_unwind.py
       - scripts/test_manyan_unwind.py
-      - scripts/build-manyan-windows.py
-      - src/manyan-windows.json
+      - scripts/manyan_source.py
+      - scripts/manyan-source.json
+      - scripts/test_manyan_source.py
       - scripts/manyan_relink.py
       - scripts/manyan_static_data.py
       - scripts/test_manyan_relink.py

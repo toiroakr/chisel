@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+
+beforeAll(() => {
+  vi.stubEnv("CHISEL_Z3", undefined);
+  return () => { vi.unstubAllEnvs(); };
+});
 
 const noLean = { lean: "/nonexistent/lean" };
 
@@ -49,12 +54,6 @@ describe("induction without tla-ts", () => {
     const machine = c.machine("emits again", { state: c.boolean(), command: c.boolean(), initial: [false],
       update: (state, command) => ({ state, commands: [command] }) });
     expect(await v.proveMachine(v.specifyMachine(machine), noLean)).toMatchObject({ status: "proved", engine: "manyan" });
-  });
-
-  it("refuses a removed or unknown backend instead of choosing another engine", async () => {
-    const spec = v.specifyMachine(c.machine("backend", { state: c.boolean(), command: c.boolean(), initial: [false],
-      update: state => ({ state }) }));
-    await expect(v.proveMachine(spec, { ...noLean, backend: "smt" } as never)).rejects.toThrow('proveMachine has no backend "smt". Use "auto", "tla" or "lean"');
   });
 
   it("does not report a proof when the open domain requires unavailable Lean", async () => {

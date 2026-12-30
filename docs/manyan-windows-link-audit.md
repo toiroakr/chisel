@@ -1,5 +1,11 @@
 # Windows Manyan selected archive evidence
 
+> This is a record about the executables in the `manyan-v0.33.2-zig.2` release,
+> which earlier versions of Chisel download. Chisel now takes the author's
+> official build on Windows and no longer builds its own. The scripts and
+> pins named here are at [the last commit that held them](https://github.com/toiroakr/chisel/blob/c7b514462c0414d47abfc3452768d9f121af8f4b/scripts/build-manyan-windows.py);
+> check that commit out to run a command below.
+
 The existing Windows Manyan tag is immutable. Do not mutate or replace any of
 its assets. This opt-in **audit-only** command records stronger evidence for
 issue #543; it does not change the manifest, build flags, normal release
@@ -308,15 +314,9 @@ not attribute any environment strings or establish redistribution terms.
 
 Both build replicas must reproduce the same ranges as the released
 executables. The audit groups selected MinGW, direct CRT, Zig c and
-compiler runtime text labels by address. It counts an interval only when a
-PE exception record starts at exactly that address, and hashes its
-file-backed bytes. Aliases share one interval.
-
-The [x64 records](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64)
-give the exclusive end directly. For these [ARM64 images](https://learn.microsoft.com/en-us/cpp/build/arm64-exception-handling),
-the length in instructions comes from a packed record (flag 1) or the
-version 0 extended header (flag 0). The audit rejects other formats,
-overlaps and ranges outside file-backed executable text.
+compiler runtime text labels by address. It uses the
+[same unwind rules as the Z3 audit](z3-native-sbom.md#runtime-byte-ranges-with-unwind-metadata)
+to hash only file-backed intervals whose first byte has a matching label.
 
 | Target | Exception records | Distinct runtime text addresses | MinGW matches | Direct CRT matches | Matched bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -661,8 +661,8 @@ aggregate starts with `crtexewin.c` and includes 427 C inputs on x64 or
 
 For `amstrmid`, `dxguid`, `strmiids`, `uuid`, `wia-uuid` and
 `wmcodecdspuuid`, the audit requires a single COFF object per stem. Only
-the pinned 72-byte, discardable and relocation-free CodeView section is
-accepted beside the constants.
+the Manyan observation accepts the pinned 72-byte, discardable and
+relocation-free CodeView section. The Z3 check still rejects that section.
 The audit checks the logical section sizes and collects nonzero
 16-byte GUIDs and 20-byte property keys from read-only data.
 
@@ -675,16 +675,28 @@ length and hash the concatenation with SHA-256. The six objects yield
 4,755 distinct 16-byte values and 1,299 distinct 20-byte values. A match
 at any byte offset in the exact executable fails the audit.
 
-The audit also searches for
+The Windows Z3 check uses the same encoding to verify each recompiled
+Zig 0.15.2 input against its own digest before combining the sets. For the six
+shared units, both architectures yield 6,015 distinct Z3 values. Compared with the Manyan
+Zig 0.17.1 inputs, `uuid.c` has 32 fewer values and `dxguid.c` has seven
+fewer. The other four sets match. A changed property number can preserve
+both the total count and the format identifier, so neither check alone
+identifies the reviewed inputs.
+
+The [extended Z3 check](z3-native-sbom.md#comparing-the-runtime-archive-objects)
+adds six units specific to that audit. The comparison here uses the original six.
+
+The Windows Z3 candidate check and this Manyan audit also search for
 the nonzero 16-byte format identifier at the start of each 20-byte
 property key. A different or missing four-byte property number used
 to prevent a match when the identifier was absent from the standalone
 GUIDs. The full key check still includes keys with a zero identifier.
 
-The six units gave the same 507 distinct format identifiers on both
-targets. Of these, 484 were absent from the standalone GUID set. Sort the distinct
+The six units in the Zig 0.15.2 Z3 and 0.17.1 Manyan builds gave the
+same 507 distinct format identifiers on both targets. Of these, 484
+were absent from the respective standalone GUID sets. Sort the distinct
 identifiers by their raw bytes and concatenate them without separators.
-The verifier requires SHA-256
+The shared verifier requires SHA-256
 `ddd21a7ba4f0ad0e8164ebfbff266bd9289b00febc5c25afd1f2e8ffca31239a`
 and rejects a match even at an unaligned offset.
 

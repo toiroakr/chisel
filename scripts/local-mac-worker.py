@@ -22,13 +22,15 @@ import time
 REPO = "toiroakr/chisel"
 REPO_ID = 1375054096
 SHA = r"[0-9a-f]{40}"
-SUITES = {"native-manyan-macos-arm64"}
+SUITES = {"native-manyan-macos-arm64", "native-manyan-z3-macos-arm64"}
 PRINCIPAL = "chisel-mac-approver"
 NAMESPACE = "chisel-mac-ticket-v2"
 MAX_TTL = 7200
 MAX_INPUT = 16384
 # Independent of the checkout inside the guest. Review with the signed suite.
 MANYAN_ARM64_SHA256 = "732dbefcdc1b0d577aa6556d4cff7c1490f8548e71cf37f46c9791229b6bbe55"
+Z3_ARM64_SHA256 = "f14c495a26147f522d49e0ee82f875163b36599d39ebbaa8e6559f669f0e56b0"
+Z3_ARM64_VERSION_LOG = b"Z3 version 5.5.0 - 64 bit - build hashcode a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c\n"
 
 
 def digest(data):
@@ -216,6 +218,13 @@ def inspect_result(ticket, directory, expected_tree):
         raise ValueError("Missing or unexpected managed Manyan hash")
     labels = ["node", "node-arch", "npm", "macos", "git-init", "git-no-hooks", "git-fetch", "git-head",
               "git-parents", "git-checkout", "git-tree", "npm-ci", "prepare-manyan", "native-manyan"]
+    if ticket["suite"] == "native-manyan-z3-macos-arm64":
+        labels += ["prepare-z3", "z3-version", "native-z3", "managed-z3-smoke"]
+        if (not isinstance(report.get("z3_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", report["z3_sha256"])):
+            raise ValueError("Missing managed Z3 hash")
+        if report["z3_sha256"] != Z3_ARM64_SHA256:
+            raise ValueError("Unexpected managed Z3 hash")
     steps = report.get("steps")
     if not isinstance(steps, list) or len(steps) != len(labels):
         raise ValueError("Unexpected advisory step set")
@@ -262,6 +271,8 @@ def inspect_result(ticket, directory, expected_tree):
         log = bounded_read(directory / (label + ".log"), 8*1024*1024)
         if len(log) != step["log_bytes"] or digest(log) != step["log_sha256"]:
             raise ValueError("Advisory log hash mismatch")
+        if label == "z3-version" and log != Z3_ARM64_VERSION_LOG:
+            raise ValueError("Unexpected Z3 version output")
         if label in known_logs and log.strip() != known_logs[label]:
             raise ValueError("Advisory metadata log differs from exact ticket")
         evidence.append({"step": label, "bytes": len(log), "sha256": digest(log), "exit": 0,
@@ -275,6 +286,8 @@ def inspect_result(ticket, directory, expected_tree):
                "macos": macos, "node": report["node"], "npm": npm,
                "manyan_sha256": MANYAN_ARM64_SHA256,
                "started": report["started"], "finished": report["finished"]}
+    if ticket["suite"] == "native-manyan-z3-macos-arm64":
+        summary["z3_sha256"] = Z3_ARM64_SHA256
     return summary
 
 

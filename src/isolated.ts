@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import type { NativeRequest } from "./native-manyan.js";
+import type { Z3Request } from "./smt-machine.js";
 
 export interface IsolatedResult {
   readonly exitCode: number;
@@ -77,7 +78,7 @@ export async function runIsolated(argv: readonly string[], timeoutMs = 30000, pr
       if (bytes > 1024 * 1024) void finish({ exitCode: 1, logs: [], error: "Execution output exceeded 1 MiB" });
       else output.push({ stream, message: data.toString().trimEnd() });
     });
-    worker.on("message", (message: IsolatedResult | NativeRequest | { readonly kind: "progress" | "early"; readonly message: string }) => {
+    worker.on("message", (message: IsolatedResult | NativeRequest | Z3Request | { readonly kind: "progress" | "early"; readonly message: string }) => {
       if (done) return;
       if ("kind" in message && message.kind === "manyan-native") {
         const pending = (async () => {
@@ -87,6 +88,20 @@ export async function runIsolated(argv: readonly string[], timeoutMs = 30000, pr
             if (!done) worker.postMessage({ kind: "manyan-native-result", id: message.id, result });
           } catch (error) {
             if (!done) worker.postMessage({ kind: "manyan-native-result", id: message.id, error: error instanceof Error ? error.message : String(error) });
+          }
+        })();
+        nativeRuns.add(pending);
+        void pending.then(() => nativeRuns.delete(pending), () => nativeRuns.delete(pending));
+        return;
+      }
+      if ("kind" in message && message.kind === "z3-native") {
+        const pending = (async () => {
+          try {
+            const { executeZ3 } = await import("./smt-machine.js");
+            const result = await executeZ3(message, nativeAbort.signal);
+            if (!done) worker.postMessage({ kind: "z3-native-result", id: message.id, result });
+          } catch (error) {
+            if (!done) worker.postMessage({ kind: "z3-native-result", id: message.id, error: error instanceof Error ? error.message : String(error) });
           }
         })();
         nativeRuns.add(pending);

@@ -8,14 +8,17 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { assetURL, manyanVersion, nativeTarget, prepareNativeManyan } from "../src/manyan-download.ts";
+import { prepareZ3, z3Target, z3Version } from "../src/z3-download.ts";
 
 const hash = (bytes, algorithm = "sha256") => createHash(algorithm).update(bytes).digest("hex");
 const platforms = ["linux", "darwin"];
 const arches = ["x64", "arm64"];
-const solvers = ["manyan"];
+const solvers = ["manyan", "z3"];
 const scope = "Observed exact managed executable, verified upstream archive identity, cached and packaged notices, declared dynamic loader imports, and selected evidence of runtime code in reviewed Linux executables. No original upstream build provenance, full static-link inventory, header attribution or redistribution clearance is asserted. Libraries named by dynamic load commands are external; their bytes are not included.";
 
-// Keep independent audit pins.
+// Keep independent audit pins. The Unix Z3 cache uses the consolidated
+// source notice, which includes the upstream license. Its separate MIT copy
+// accompanies Chisel in the package, not in the upstream wheel extraction.
 const noticePins = {
   manyan: {
     cachedNotice: "LICENSE",
@@ -24,12 +27,38 @@ const noticePins = {
       "licenses/manyan.txt": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68",
     },
   },
+  z3: {
+    cachedNotice: "Z3-SOURCE-NOTICES.txt",
+    source: "licenses/z3-windows-source.txt",
+    packagedNoticeSha256: {
+      "licenses/z3-windows-source.txt": "2c90791d4397261e25658fb2ad0bc7c98b292606e55f2cc816f431f38b224d3b",
+      "licenses/z3.txt": "59b1d689083906ea906f5e02b4a9cca54988760ee1c8836442d096ae0fdde567",
+    },
+  },
 };
 
 function expectedNotices(solver, platform, arch) {
   if (!solvers.includes(solver) || !platforms.includes(platform) || !arches.includes(arch)) throw new Error("Unexpected solver or target");
   const pins = noticePins[solver];
+  if (platform === "darwin" && solver === "z3") {
+    const runtimeHash = "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b";
+    return {
+      ...pins,
+      cachedRuntimeNotices: { "z3-macos-libcxx-539dd7aed86e.txt": runtimeHash },
+      packagedNoticeSha256: { ...pins.packagedNoticeSha256, "licenses/zig-libcxx.txt": runtimeHash },
+    };
+  }
   if (platform !== "linux") return pins;
+  if (solver === "z3") {
+    const runtimeHash = arch === "x64"
+      ? "f3030847f290356a5d485d67f6ae693fb2b839a26939e676d5a9c9e838001731"
+      : "78e2af021af17b003d88dbf00ccb3ef6956989b2c9f55b92cfd0caa78dfdc158";
+    return {
+      ...pins,
+      cachedRuntimeNotices: { [`z3-linux-${arch}-runtime-${runtimeHash.slice(0, 12)}.txt`]: runtimeHash },
+      packagedNoticeSha256: { ...pins.packagedNoticeSha256, [`licenses/z3-linux-${arch}-runtime.txt`]: runtimeHash },
+    };
+  }
   const runtimeHash = "946ca6a9b3bf5bcd802d53df059385667d57baa5a0251091fc19cabf1f951902";
   return {
     ...pins,
@@ -142,7 +171,52 @@ function elfImports(buf, arch) {
   return { format: "ELF64", libraries: sortedUnique(needed.map(i => cString(buf, base + i, stringSize - i))), loaders: interpreters };
 }
 
-function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd) {
+function functionIntervals(buf, segment, starts, commandEnd, fixups, symtab, addresses) {
+  if (!segment || !starts) throw new Error("Missing Mach-O text or function starts");
+  const section = segment + 72;
+  const name = at => cString(buf, at, 16);
+  const base = U64(buf, segment + 24), size = U64(buf, segment + 48);
+  const text = buf.readUInt32LE(section + 48), end = text + U64(buf, section + 40);
+  if (name(segment + 8) !== "__TEXT" || name(section) !== "__text" || name(section + 16) !== "__TEXT" ||
+      buf.readUInt32LE(segment + 60) !== 5 || buf.readUInt32LE(section + 64) !== 0x80000400 ||
+      U64(buf, segment + 40) !== 0 || size !== U64(buf, segment + 32) || size > fixups[0] ||
+      text < commandEnd || end <= text || end > size || !Number.isSafeInteger(base + end) ||
+      U64(buf, section + 32) !== base + text) throw new Error("Unexpected Mach-O executable section");
+  const [offset, length] = starts;
+  bounded(buf, offset, length);
+  if (offset < fixups[0] + fixups[1] || offset + length > symtab) throw new Error("Invalid Mach-O function starts range");
+  const data = buf.subarray(offset, offset + length);
+  const digest = createHash("sha256");
+  let count = 0, matched = 0, intervalBytes = 0, previous = 0, at = 0;
+  function record(next) {
+    const address = (base + previous).toString(16).padStart(16, "0");
+    if (addresses.has(address)) {
+      matched++;
+      intervalBytes += next - previous;
+      digest.update(`${address} ${next - previous} ${hash(buf.subarray(previous, next))}\n`);
+    }
+  }
+  while (at < length && data[at] !== 0) {
+    let delta = 0, factor = 1, byte;
+    do {
+      if (at >= length || factor > end) throw new Error("Invalid Mach-O function start delta");
+      byte = data[at++];
+      delta += (byte & 127) * factor;
+      factor *= 128;
+    } while (byte & 128);
+    const next = previous + delta;
+    if (!byte || next < text || next >= end) throw new Error("Invalid Mach-O function start");
+    if (count) record(next);
+    previous = next;
+    count++;
+  }
+  if (!count || at === length || data.subarray(at).some(b => b !== 0)) throw new Error("Invalid Mach-O function starts terminator");
+  record(end);
+  if (matched !== addresses.size) throw new Error("Local std symbol is not a Mach-O function start");
+  return { count, intervalBytes, sha256: digest.digest("hex") };
+}
+
+function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd, fixups, segment, starts) {
   const flags = buf.readUInt32LE(24);
   if (!symtab || !dysymtab || (flags & 0x180) !== 0x80 || libraries.length > 253) {
     throw new Error("Expected two-level Mach-O symbol tables");
@@ -155,11 +229,20 @@ function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd) {
   if (start < commandEnd || strings < start + count * 16 || !length || first + length !== count) {
     throw new Error("Invalid Mach-O symbol ranges");
   }
-  const symbols = [], seen = new Set();
-  function symbolName(at) {
+  const external = buf.readUInt32LE(dysymtab + 16), defined = buf.readUInt32LE(dysymtab + 20);
+  if (fixups && external + defined !== first) throw new Error("Invalid Mach-O defined symbol range");
+  if (fixups && (buf.readUInt32LE(dysymtab + 8) !== 0 || buf.readUInt32LE(dysymtab + 12) !== external)) {
+    throw new Error("Invalid Mach-O local symbol range");
+  }
+  const records = [], addresses = new Set();
+  const symbols = [], weakDefinitions = new Set(), seen = new Set();
+  function readName(at) {
     const index = buf.readUInt32LE(at);
     if (!index || index >= size) throw new Error("Invalid Mach-O import name offset");
-    const name = cString(buf, strings + index, size - index);
+    return cString(buf, strings + index, size - index);
+  }
+  function symbolName(at) {
+    const name = readName(at);
     if (seen.has(name)) throw new Error("Duplicate Mach-O import");
     seen.add(name);
     return name;
@@ -168,6 +251,18 @@ function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd) {
     const at = start + i * 16, type = buf[at + 4];
     if (i < first) {
       if ((type & 0xef) === 1) throw new Error("Mach-O undefined symbol outside declared range");
+      if (fixups && i < external && (type === 0xe || type === 0x1e) && buf[at + 5] === 1) {
+        const name = readName(at);
+        if (/^__ZNK?St3__1/.test(name)) {
+          const address = buf.readBigUInt64LE(at + 8).toString(16).padStart(16, "0");
+          addresses.add(address);
+          records.push(name + " " + address + "\n");
+        }
+      }
+      if (fixups && i >= external && type === 0xf && buf.readUInt16LE(at + 6) === 0x80) {
+        if (!buf[at + 5]) throw new Error("Missing Mach-O weak definition section");
+        weakDefinitions.add(symbolName(at));
+      }
       continue;
     }
     const ordinal = buf[at + 7];
@@ -177,7 +272,51 @@ function machoSymbols(buf, libraries, symtab, dysymtab, commandEnd) {
     }
     symbols.push({ library: libraries[ordinal - 1], name: symbolName(at) });
   }
-  return { undefinedSymbols: symbols };
+  if (!fixups) return { undefinedSymbols: symbols };
+  const [offset, lengthFixups] = fixups;
+  bounded(buf, offset, lengthFixups);
+  if (offset < commandEnd || lengthFixups < 28 || offset + lengthFixups > start) {
+    throw new Error("Invalid Mach-O chained fixups range");
+  }
+  const data = buf.subarray(offset, offset + lengthFixups);
+  const localStdSymbols = {
+    ...(addresses.size ? { functionStarts: functionIntervals(buf, segment, starts, commandEnd, fixups, start, addresses) } : {}),
+    count: records.length,
+    distinctAddresses: addresses.size,
+    taggedNe190102: records.filter(row => row.includes("B8ne190102")).length,
+    sha256: hash(records.sort().join("")),
+  };
+  return { undefinedSymbols: symbols, chainedImports: chainedImports(data, libraries, symbols, weakDefinitions), localStdSymbols };
+}
+
+function chainedImports(data, libraries, symbols, weakDefinitions) {
+  const starts = data.readUInt32LE(4), table = data.readUInt32LE(8), names = data.readUInt32LE(12);
+  const count = data.readUInt32LE(16);
+  if (data.readUInt32LE(0) !== 0 || data.readUInt32LE(20) !== 1 || data.readUInt32LE(24) !== 0 ||
+      starts < 28 || starts >= table || table + 4 * count > names || names >= data.length ||
+      count !== symbols.length + weakDefinitions.size) {
+    throw new Error("Unsupported Mach-O chained imports");
+  }
+  const external = new Map(symbols.map(({ name, library }) => [name, library]));
+  const result = [];
+  for (let i = 0; i < count; i++) {
+    const entry = data.readUInt32LE(table + 4 * i);
+    const ordinal = entry & 0xff, at = names + (entry >>> 9);
+    const name = cString(data, at, data.length - at);
+    const library = external.get(name);
+    if (entry & 0x100) throw new Error("Unsupported weak-import flag");
+    if (ordinal === 0xfd) {
+      if (!external.delete(name) && !weakDefinitions.delete(name)) throw new Error("Unknown Mach-O weak lookup");
+      result.push({ name, weakLookup: library ? "undefined" : "weak-definition" });
+    } else {
+      if (!library || ordinal > 240 || libraries[ordinal - 1] !== library) {
+        throw new Error("Inconsistent Mach-O chained library");
+      }
+      external.delete(name);
+      result.push({ name, library });
+    }
+  }
+  return result;
 }
 
 function pointerBindings(buf, dyld, segments, symtab, dysymtab, commandEnd, libraries, symbols) {
@@ -262,7 +401,7 @@ function machoImports(buf, arch) {
   const libraries = [], loaders = [];
   const dylib = new Set([0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023]);
   const segments = [];
-  let symtab, dysymtab, dyld;
+  let symtab, dysymtab, fixups, segment, starts, dyld;
   let at = 32;
   for (let i = 0; i < count; i++) {
     if (at + 8 > 32 + size) throw new Error("Truncated Mach-O load command");
@@ -271,6 +410,10 @@ function machoImports(buf, arch) {
     if (command === 0x19) {
       if (length < 72 || length !== 72 + 80 * buf.readUInt32LE(at + 64)) throw new Error("Invalid Mach-O LC_SEGMENT_64");
       segments.push(at);
+      if (!segment && length > 72) segment = at;
+    } else if (command === 0x26) {
+      if (starts || length !== 16) throw new Error("Invalid Mach-O LC_FUNCTION_STARTS");
+      starts = [buf.readUInt32LE(at + 8), buf.readUInt32LE(at + 12)];
     } else if (command === 2) {
       if (symtab || length !== 24) throw new Error("Invalid Mach-O LC_SYMTAB");
       symtab = at;
@@ -280,6 +423,9 @@ function machoImports(buf, arch) {
     } else if (command === 0x80000022 || command === 0x22) {
       if (dyld || command !== 0x80000022 || length !== 48) throw new Error("Invalid Mach-O LC_DYLD_INFO_ONLY");
       dyld = at;
+    } else if (command === 0x80000034) {
+      if (fixups || length !== 16) throw new Error("Invalid Mach-O LC_DYLD_CHAINED_FIXUPS");
+      fixups = [buf.readUInt32LE(at + 8), buf.readUInt32LE(at + 12)];
     } else if (dylib.has(command) || command === 0xe) {
       const minimum = command === 0xe ? 12 : 24;
       if (length < minimum) throw new Error("Truncated Mach-O library command");
@@ -290,7 +436,8 @@ function machoImports(buf, arch) {
     at += length;
   }
   if (at !== 32 + size || loaders.length > 1) throw new Error("Invalid Mach-O command table");
-  const symbols = machoSymbols(buf, libraries, symtab, dysymtab, at);
+  if (dyld && fixups) throw new Error("Conflicting Mach-O binding formats");
+  const symbols = machoSymbols(buf, libraries, symtab, dysymtab, at, fixups, segment, starts);
   if (dyld) {
     symbols.pointerBindings = pointerBindings(buf, dyld, segments, symtab, dysymtab, at, libraries, symbols.undefinedSymbols);
   }
@@ -337,7 +484,12 @@ export function elfRuntimeSymbols(buf, arch, names) {
   }
   const { comments, functions } = definedFunctions(buf, names);
   if (comments.length !== 1) throw new Error("Unexpected ELF compiler comment");
-  return { compiler: comments[0], functions };
+  return { compiler: comments[0], functions: functions.map(({ name, size }) => ({ name, size })) };
+}
+
+export function elfFunctionRanges(buf, arch, names) {
+  imports(buf, "linux", arch);
+  return definedFunctions(buf, names).functions;
 }
 
 function definedFunctions(buf, names) {
@@ -400,10 +552,77 @@ function definedFunctions(buf, names) {
         offset - load.offset !== address - load.address || address - load.address > load.size - size) {
       throw new Error("Unexpected ELF load segment for " + name);
     }
-    found.set(name, { name, size });
+    found.set(name, { name, address, offset, size, sha256: hash(buf.subarray(offset, offset + size)) });
   }
   if (names.some(n => !found.has(n))) throw new Error("Missing defined ELF runtime functions");
   return { comments: compilers, functions: names.map(name => found.get(name)) };
+}
+
+const linuxZ3 = {
+  x64: {
+    binary: "da6ff4e0768c4deb4fff02b9feb77d7f0a300fcef85dccb96dff896330e874fa",
+    archive: "fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060",
+    ranges: "5ad58950c06f9c743bb998f27f64aac9b00e7b6da4e85d103b775899a3de83f8",
+  },
+  arm64: {
+    binary: "61a9fdcb995c7d0a8f63d9afed24bf60415362458c24a6ba19b9d4678aadb59a",
+    archive: "c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4",
+    ranges: "bd7a87b6141912aea48579fa0d5709858a907901208b53741c9e4f7430781c1f",
+  },
+};
+const glibcSources = {
+  _start: "sysdeps/aarch64/start.S",
+  _dl_relocate_static_pie: "csu/static-reloc.c",
+  __pthread_atfork: "sysdeps/pthread/pthread_atfork.c",
+};
+const libgccSources = {
+  init_have_lse_atomics: "libgcc/config/aarch64/lse-init.c",
+  __aarch64_ldadd4_rel: "libgcc/config/aarch64/lse.S",
+  __aarch64_swp1_acq_rel: "libgcc/config/aarch64/lse.S",
+  __aarch64_ldadd4_acq_rel: "libgcc/config/aarch64/lse.S",
+};
+
+export function z3ObjectComparison(info, bytes) {
+  if (hash(bytes) !== "42ea6cf035bfc7baeadef4c6cfc9277abf923762ad755cd5081cf098b56d308f") {
+    throw new Error("Review changed Linux Z3 object comparison");
+  }
+  const report = JSON.parse(bytes)[info.arch];
+  if (!report || report.binarySha256 !== info.binarySha256 || report.wheelSha256 !== info.archiveSha256 ||
+      report.noticeSha256 !== info.packagedNoticeSha256[`licenses/z3-linux-${info.arch}-runtime.txt`]) {
+    throw new Error("Linux Z3 object comparison has different inputs");
+  }
+  return report;
+}
+
+export function verifyZ3Ranges(binary, functions, comparison) {
+  for (const { offset, size, sha256 } of comparison.ranges) {
+    bounded(binary, offset, size);
+    if (hash(binary.subarray(offset, offset + size)) !== sha256) throw new Error("Unexpected Z3 comparison bytes");
+  }
+  const named = comparison.ranges.filter(r => r.function);
+  if (named.length !== functions.length || !functions.every(f => named.some(r =>
+    r.function === f.name && r.address === f.address && r.offset === f.offset && r.size === f.size && r.sha256 === f.sha256))) {
+    throw new Error("Linux Z3 comparison differs from ELF functions");
+  }
+  return comparison;
+}
+
+function z3Evidence(binary, info) {
+  const pin = linuxZ3[info.arch];
+  if (info.version !== "5.5.0" || info.binarySha256 !== pin.binary || info.archiveSha256 !== pin.archive) {
+    throw new Error("Review new Linux Z3 runtime evidence");
+  }
+  const helpers = info.arch === "arm64"
+    ? Object.keys(libgccSources) : ["__libc_csu_init", "__libc_csu_fini", "__cxa_call_terminate"];
+  const names = [...Object.keys(glibcSources), ...helpers];
+  const functions = elfFunctionRanges(binary, info.arch, names);
+  if (hash(JSON.stringify(functions)) !== pin.ranges) throw new Error("Unexpected Linux Z3 runtime ranges");
+  if (info.arch === "x64") return { staticRuntime: [], unattributedFunctions: functions };
+  // Only the pinned ARM64 executable has the reviewed DWARF compilation-unit ranges.
+  const staticRuntime = Object.entries({ glibc: glibcSources, libgcc: libgccSources }).map(([name, sources]) => ({
+    name, functions: functions.filter(f => Object.hasOwn(sources, f.name)).map(f => ({ ...f, source: sources[f.name] })),
+  }));
+  return { staticRuntime };
 }
 
 export function archiveComparison(info, bytes) {
@@ -446,7 +665,10 @@ export function observationComment(observation) {
   const comparison = observation.ubuntuArchiveComparison
     ? " Ubuntu archive comparison records matching bytes of functions and read-only data objects. Separate counts cover direct branches and functions with thread-local storage references. Only symbol totals include aliases. The relink comparison records a matching object-only rebuild and a modified libc control. Historical package identity is unknown."
     : "";
-  return scope + comparison + " Observation: " + JSON.stringify(observation);
+  const z3 = observation.z3ObjectComparison
+    ? " Linux Z3 object comparison records matching relocated bytes. Historical build inputs are unknown."
+    : "";
+  return scope + comparison + z3 + " Observation: " + JSON.stringify(observation);
 }
 
 export function document(binary, info, commit, created) {
@@ -457,13 +679,23 @@ export function document(binary, info, commit, created) {
       executable !== solver || !archiveUrl.startsWith("https://")) throw new Error("Invalid or mismatched upstream observation");
   checkNotices(solver, platform, arch, info);
   const observed = imports(binary, platform, arch);
+  if (platform === "darwin" && solver === "z3" && !observed.chainedImports) {
+    throw new Error("Missing Z3 chained import evidence");
+  }
   if (platform === "darwin" && solver === "manyan" && !observed.pointerBindings) {
     throw new Error("Missing Manyan pointer binding evidence");
   }
-  const staticRuntime = selectedStaticRuntime(binary, info);
-  const comparison = staticRuntime.length
+  const { staticRuntime, unattributedFunctions } = solver === "z3" && platform === "linux"
+    ? z3Evidence(binary, info) : { staticRuntime: selectedStaticRuntime(binary, info) };
+  const comparison = solver === "manyan" && staticRuntime.length
     ? archiveComparison(info, readFileSync(new URL("./manyan-linux-runtime-evidence.json", import.meta.url)))
     : undefined;
+  let z3Comparison;
+  if (solver === "z3" && platform === "linux") {
+    const bytes = readFileSync(new URL("./z3-linux-runtime-evidence.json", import.meta.url));
+    const functions = unattributedFunctions ?? staticRuntime.flatMap(group => group.functions);
+    z3Comparison = verifyZ3Ranges(binary, functions, z3ObjectComparison(info, bytes));
+  }
   const root = pkg("SPDXRef-Solver", executable, scope, binarySha256, version);
   root.filesAnalyzed = true;
   root.packageVerificationCode = { packageVerificationCodeValue: hash(hash(binary, "sha1"), "sha1") };
@@ -483,8 +715,9 @@ export function document(binary, info, commit, created) {
     }
   }
   for (const [index, evidence] of staticRuntime.entries()) {
+    const basis = solver === "z3" ? "reviewed DWARF compilation-unit ranges" : "static upstream build log";
     const runtime = pkg(`SPDXRef-static-runtime-${index}`, evidence.name,
-      `Selected defined executable function evidence and static upstream build log; not exhaustive or exact source/package/license attribution. ` + JSON.stringify(evidence));
+      `Selected defined executable function evidence and ${basis}; not exhaustive or exact source/package/license attribution. ` + JSON.stringify(evidence));
     packages.push(runtime);
     relationships.push({ spdxElementId: root.SPDXID, relationshipType: "STATIC_LINK", relatedSpdxElement: runtime.SPDXID });
   }
@@ -496,8 +729,8 @@ export function document(binary, info, commit, created) {
     files: [{ SPDXID: "SPDXRef-Executable", fileName: "./" + executable,
       checksums: [{ algorithm: "SHA1", checksumValue: hash(binary, "sha1") }, { algorithm: "SHA256", checksumValue: binarySha256 }],
       licenseConcluded: "NOASSERTION", licenseInfoInFiles: ["NOASSERTION"], copyrightText: "NOASSERTION", fileTypes: ["BINARY"] }],
-    comment: observationComment({ ...info, ...observed, staticRuntime,
-      ubuntuArchiveComparison: comparison }),
+    comment: observationComment({ ...info, ...observed, staticRuntime, unattributedFunctions,
+      ubuntuArchiveComparison: comparison, z3ObjectComparison: z3Comparison }),
   };
 }
 // Invoke only on the JSON output of a successful policy-constrained gh
@@ -554,22 +787,45 @@ export async function readObservation(path) {
 async function main() {
   const [solver, platform, arch, commit, out, expectedPath, extra] = process.argv.slice(2);
   if (extra !== undefined || !solvers.includes(solver) || !platforms.includes(platform) || !arches.includes(arch) ||
-      !/^[a-f0-9]{40}$/.test(commit ?? "") || !out) throw new Error("Usage: managed-unix-sbom.mjs manyan linux|darwin x64|arm64 commit output-directory [validated-observation]");
+      !/^[a-f0-9]{40}$/.test(commit ?? "") || !out) throw new Error("Usage: managed-unix-sbom.mjs manyan|z3 linux|darwin x64|arm64 commit output-directory [validated-observation]");
   const cache = await mkdtemp(join(tmpdir(), "managed-unix-sbom-"));
   try {
-    if (manyanVersion !== "0.33.2") throw new Error("Review the new Manyan source/notice version first");
-    const target = nativeTarget(platform, arch);
-    if (!target || target.format !== "tar.gz" || target.executable !== "manyan") throw new Error("Expected pinned upstream Unix Manyan archive");
-    const path = await prepareNativeManyan({ target, cache, timeout: 120000 });
-    if (target.files.LICENSE !== noticePins.manyan.packagedNoticeSha256["licenses/manyan.txt"]) throw new Error("Unexpected Manyan notice pin");
-    const info = { version: manyanVersion, executable: target.executable, archiveUrl: assetURL(target),
-      archiveSha256: target.archiveHash, archiveSize: target.size, binarySha256: target.files.manyan };
+    let path, info;
+    if (solver === "manyan") {
+      if (manyanVersion !== "0.33.2") throw new Error("Review the new Manyan source/notice version first");
+      const target = nativeTarget(platform, arch);
+      if (!target || target.members || target.executable !== "manyan") throw new Error("Expected pinned upstream Unix Manyan archive");
+      path = await prepareNativeManyan({ target, cache, timeout: 120000 });
+      if (target.files.LICENSE !== noticePins.manyan.packagedNoticeSha256["licenses/manyan.txt"]) throw new Error("Unexpected Manyan notice pin");
+      info = { version: manyanVersion, executable: target.executable, archiveUrl: assetURL(target),
+        archiveSha256: target.archiveHash, archiveSize: target.size, binarySha256: target.files.manyan };
+    } else {
+      if (z3Version !== "5.5.0") throw new Error("Review the new Z3 source/notice version first");
+      const target = z3Target(platform, arch);
+      if (!target || !target.member || target.executable !== "z3") throw new Error("Expected pinned upstream Unix Z3 wheel");
+      path = await prepareZ3({ target, key: `${platform}-${arch}`, cache, signal: AbortSignal.timeout(120000) });
+      info = { version: z3Version, executable: target.executable, archiveUrl: target.url,
+        archiveSha256: target.archiveHash, archiveSize: target.archiveSize, binarySha256: target.binaryHash, binarySize: target.binarySize };
+    }
     if (!path) throw new Error("Managed executable missing");
     const binary = await readFile(path);
-    const metadata = { solver, platform, arch, ...info, binarySize: binary.length,
+    const metadata = { solver, platform, arch, ...info, binarySize: info.binarySize ?? binary.length,
       ...await observeNotices(solver, platform, arch, dirname(path)) };
     const created = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
     const observed = imports(binary, platform, arch);
+    if (platform === "darwin" && solver === "z3") {
+      const expected = {
+        arm64: { count: 5992, distinctAddresses: 5628, taggedNe190102: 1662,
+          functionStarts: { count: 61120, intervalBytes: 1437792,
+            sha256: "272abce5c4f6d656a41f38428a8d48ac45c416ed473e4c8cdfaed27d61cfdd76" },
+          sha256: "2241ab4a8c1fc5d92882ad71b672da8cb9ca4f772cfc9da4248522101c2604ec" },
+        x64: { count: 5988, distinctAddresses: 5745, taggedNe190102: 1662,
+          functionStarts: { count: 61890, intervalBytes: 1544240,
+            sha256: "ba43280ae4f2aa0968e0589e21ca63af742112db742ec7f6f8d652c0a29a4b1f" },
+          sha256: "0f0b0216f6be15b23d806a2e1d7497979596a56505d2dd8ca093b04a709fb644" },
+      };
+      if (!isDeepStrictEqual(observed.localStdSymbols, expected[arch])) throw new Error("Unexpected Z3 local std symbols");
+    }
     if (platform === "darwin" && solver === "manyan") {
       const expected = {
         arm64: {

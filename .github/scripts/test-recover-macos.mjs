@@ -8,7 +8,7 @@ function fixture() {
     head_repository: repository, head_sha: "a".repeat(40), head_branch: "main", event: "push",
     run_attempt: 1, status: "completed", conclusion: "failure" };
   const job = { run_id: run.id, head_sha: run.head_sha, status: "completed", run_attempt: 1 };
-  const arm = { ...job, name: "Native Manyan (macos-26)", id: 456,
+  const arm = { ...job, name: "Native Manyan and Z3 (macos-26)", id: 456,
     labels: ["macos-26"], conclusion: "cancelled", steps: [], runner_id: 0, runner_name: "",
     created_at: "2026-12-24T09:01:02Z", completed_at: "2026-12-24T09:16:06Z" };
   const check = { ...job, id: 455, name: "check", conclusion: "failure" };
@@ -45,7 +45,7 @@ test("retry the isolated job, including the historical label, on current main or
     const f = fixture();
     if (pr) {
       Object.assign(f.run, { event: "pull_request", head_branch: "feature/x" });
-      Object.assign(f.arm, { labels: ["macos-15"], name: "Native Manyan (macos-15)" });
+      Object.assign(f.arm, { labels: ["macos-15"], name: "Native Manyan and Z3 (macos-15)" });
     }
     await f.execute();
     assert.deepEqual(f.posts, ["actions/jobs/456/rerun"]);
@@ -86,7 +86,7 @@ test("ignore cancelled workflow, other failures, assigned jobs and ambiguous or 
 function pairedFixture() {
   const f = fixture();
   f.intel = { ...f.arm, id: 457, labels: ["macos-15-intel"],
-    name: "Native Manyan (macos-15-intel)" };
+    name: "Native Manyan and Z3 (macos-15-intel)" };
   f.result.jobs.push(f.intel);
   f.result.total_count++;
   return f;

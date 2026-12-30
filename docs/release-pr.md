@@ -12,8 +12,7 @@ The version script checks main again after generating metadata. The workflow
 also checks after a PR update. If main advanced during the write, inspect the
 reported PR before merging. A failed release run is not a publication receipt.
 
-When versioning is deferred, follow the newest main Release through the
-Manyan gate and check that pending notes reach the version PR. If the new
+When versioning is deferred, follow the newest main Release and check that pending notes reach the version PR. If the new
 run fails or is cancelled, diagnose it on current main. Restore that run
 or land a reviewed correction on main and check its successor. Replaying
 a superseded run cannot take over versioning.

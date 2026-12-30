@@ -1,56 +1,80 @@
-import hashlib
 import struct
 import unittest
 
 import pe_runtime
 
 
-class UnwindTests(unittest.TestCase):
-    def unwind_image(self, arch, records):
-        data = bytearray(1536)
-        data[:2] = b"MZ"
-        struct.pack_into("<I", data, 60, 64)
-        machine = 0x8664 if arch == "x64" else 0xaa64
-        struct.pack_into("<4sHH12xH", data, 64, b"PE\0\0", machine, 2, 240)
-        struct.pack_into("<H22xQ", data, 88, 0x20b, 0x140000000)
-        struct.pack_into("<I", data, 196, 16)
-        struct.pack_into("<II", data, 224, 8192, len(records) * 4)
-        struct.pack_into("<8sIIII12xI", data, 328, b".text", 768, 4096, 512, 512, 0x60000020)
-        struct.pack_into("<8sIIII12xI", data, 368, b".pdata", 512, 8192, 512, 1024, 0x40000040)
-        struct.pack_into("<" + "I"*len(records), data, 1024, *records)
-        struct.pack_into("<I", data, 1280, 5)
-        return data
+class ArchiveTests(unittest.TestCase):
+    def test_members_need_a_complete_archive_with_known_object_names(self):
+        def entry(name, data):
+            header = name.ljust(16) + bytes(32) + str(len(data)).encode().ljust(10) + b"`\n"
+            return header + data + b"\n" * (len(data) % 2)
 
-    def test_unwind_intervals_match_exact_starts_and_hash_aliases_once(self):
-        image = self.unwind_image("x64", [4096, 4112, 8448, 4112, 4116, 8448])
-        rows = [["crt2.obj", name, 1, ".text", n, 4096+n, 512+n]
-                for name, n in [("a", 0), ("b", 0), ("inside", 4), ("other", 20)]]
-        summary, ranges = pe_runtime.runtime_ranges(image, "x64", rows)
-        self.assertEqual(ranges, [[4096, 4112, 512, hashlib.sha256(bytes(16)).hexdigest(),
-                                   [["crt2.obj", "a"], ["crt2.obj", "b"]]]])
-        self.assertEqual((summary["textStarts"], summary["matchedStarts"], summary["bytes"]), (3, 1, 16))
-        self.assertEqual(summary["sha256"], pe_runtime.canonical_sha256(ranges))
-        image[527] = 1
-        self.assertNotEqual(summary, pe_runtime.runtime_ranges(image, "x64", rows)[0])
+        names = b"/cache/a.obj\0/cache/b.obj\0"
+        head = b"!<arch>\n" + entry(b"/", b"") * 2 + entry(b"//", names)
+        a, b = entry(b"/0", b"odd"), entry(b"/13", b"even")
+        self.assertEqual(list(pe_runtime.archive_members(head + a + b)), [("a.obj", b"odd"), ("b.obj", b"even")])
+        self.assertEqual([name for name, _ in pe_runtime.archive_members(head + a + b, full_paths=True)],
+                         ["/cache/a.obj", "/cache/b.obj"])
+        for bad in (b"", (head + a + b)[:-3], head + a, head + a + b + entry(b"/5", b""),
+                    (head + a + b).replace(b"b.obj", b"b.lib"), (head + a + b).replace(b"odd\n", b"odd!"),
+                    b"!<arch>\n" + entry(b"//", names) + a + b):
+            with self.subTest(bad=bad[-20:]), self.assertRaises(ValueError):
+                list(pe_runtime.archive_members(bad))
 
-    def test_arm64_lengths_use_words_in_both_encodings(self):
-        image = self.unwind_image("arm64", [4096, 13, 4108, 8448])
-        self.assertEqual(pe_runtime.unwind_ends(image, "arm64"), {4096: 4108, 4108: 4128})
 
-    def test_reject_bad_unwind_tables_and_non_file_backed_text(self):
-        for arch, records in [
-            ("arm64", [4096, 3]), ("arm64", [4096, 2]), ("arm64", [4096, 1]),
-            ("arm64", [4097, 5]), ("arm64", [4096, 8704]), ("arm64", [4096, 0]),
-            ("x64", [4096, 4100]), ("x64", [4096, 4096, 8448]), ("x64", [4096, 4609, 8448]),
-            ("x64", [4096, 4112, 8448, 4111, 4113, 8448]), ("x64", [8192, 8200, 8448]),
-        ]:
-            with self.subTest(records=records), self.assertRaises(RuntimeError):
-                pe_runtime.unwind_ends(self.unwind_image(arch, records), arch)
-        for offset, value in [(196, 3), (224, 8700), (228, 0), (364, 0), (1280, 1 << 18)]:
-            image = self.unwind_image("arm64", [4096, 8448])
-            struct.pack_into("<I", image, offset, value)
-            with self.subTest(offset=offset), self.assertRaises(RuntimeError):
-                pe_runtime.unwind_ends(image, "arm64")
+class CodeTests(unittest.TestCase):
+    def test_direct_code_limits_exclusions_to_disjoint_target_relocations(self):
+        raw = b"abcd....efgh"
+        linked = b"abcd1234efgh"
+        pe_runtime.compare_direct_code("x64", raw, linked, [[4, 4]])
+        for arch, fields in (("x64", [[4, 7]]), ("arm64", [[4, 14]]), ("arm64", [[3, 4]]),
+                             ("x64", [[4, 4], [7, 4]]), ("x64", [[4, 4], [9, 4]]), ("x64", [])):
+            with self.assertRaises(ValueError):
+                pe_runtime.compare_direct_code(arch, raw, linked, fields)
+        for bad in (b"X" + linked[1:], linked[:-1] + b"X", linked[:-1]):
+            with self.assertRaises(ValueError):
+                pe_runtime.compare_direct_code("x64", raw, bad, [[4, 4]])
+
+    def test_arm64_direct_code_compares_every_bit_outside_its_relocation_field(self):
+        examples = {
+            3: (0x03ffffff, (0x14000000, 0x94000000)),
+            4: (0x60ffffe0, (0x90000005, 0x9000001e)),
+            6: (0x003ffc00, (0x910000a6, 0x110000a6, 0x310000a6)),
+            7: (0x003ffc00, (0xf94000a6, 0x394000a6, 0x3d8000a6, 0x3dc000a6)),
+        }
+        for kind, (immediate, instructions) in examples.items():
+            fields = [[0, kind]]
+            for word in instructions:
+                raw = struct.pack("<I", word)
+                for bit in range(32):
+                    linked = struct.pack("<I", word ^ (1 << bit))
+                    with self.subTest(kind=kind, word=hex(word), bit=bit):
+                        if (1 << bit) & immediate:
+                            pe_runtime.compare_direct_code("arm64", raw, linked, fields)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "opcode or register"):
+                                pe_runtime.compare_direct_code("arm64", raw, linked, fields)
+            with self.assertRaisesRegex(ValueError, "opcode or register"):
+                pe_runtime.compare_direct_code("arm64", b"\0" * 4, b"\0" * 4, fields)
+
+    def test_startup_code_requires_every_relocated_immediate_to_match_its_target(self):
+        for arch, kind, raw, linked, source, target, addend, mask in (
+            ("x64", 4, 0xfffffffc, 0xffffffd8, 0x1020, 0x1000, -4, 0xffffffff),
+            ("arm64", 3, 0x94000000, 0x97ffffff, 0x1004, 0x1000, 0, 0x03ffffff),
+            ("arm64", 4, 0x90000000, 0xd0ffffe0, 0x3000, 0x1010, 0, 0x60ffffe0),
+            ("arm64", 6, 0x91000800, 0x91006800, 0x1000, 0x2018, 2, 0x003ffc00),
+            ("arm64", 7, 0xf9400000, 0xf9401000, 0x1000, 0x2020, 0, 0x003ffc00),
+        ):
+            with self.subTest(arch=arch, kind=kind):
+                raw = raw.to_bytes(4, "little")
+                self.assertEqual(pe_runtime.crt_code_addend(arch, kind, raw, linked.to_bytes(4, "little"), source, target),
+                                 addend)
+                for bit in range(32):
+                    if mask & (1 << bit):
+                        changed = (linked ^ (1 << bit)).to_bytes(4, "little")
+                        with self.assertRaisesRegex(ValueError, "relocation destination"):
+                            pe_runtime.crt_code_addend(arch, kind, raw, changed, source, target)
 
 
 if __name__ == "__main__":

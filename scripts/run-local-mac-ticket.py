@@ -44,6 +44,7 @@ def sandbox_env(home, toolchain):
         "GIT_SSH_COMMAND": "/usr/bin/false", "NPM_CONFIG_USERCONFIG": "/dev/null",
         "NPM_CONFIG_GLOBALCONFIG": "/dev/null", "NPM_CONFIG_CACHE": str(home / "npm-cache"),
         "CHISEL_MANYAN_CACHE": str(home / "manyan-cache"),
+        "CHISEL_Z3_CACHE": str(home / "z3-cache"),
     }
 
 
@@ -95,7 +96,9 @@ def run_step(command, cwd, env, logs, entries, label, timeout=1200):
                     "log_bytes": written, "log_sha256": hash_log.hexdigest()})
     if status != 0 or timed_out or output_limited:
         raise RuntimeError(f"Step failed: {label}")
-    if label in {"node", "node-arch", "npm", "macos", "git-head", "git-parents", "git-tree"}:
+    if label == "z3-version" and hash_log.hexdigest() != queue.digest(queue.Z3_ARM64_VERSION_LOG):
+        raise RuntimeError("Unexpected Z3 version output")
+    if label in {"node", "node-arch", "npm", "macos", "git-head", "git-parents", "git-tree", "prepare-z3"}:
         if written > 4096:
             raise RuntimeError(f"Unexpected large metadata output: {label}")
         return path.read_text(errors="replace").strip()
@@ -205,6 +208,31 @@ def execute(ticket, toolchain, results):
             vitest = [node, "node_modules/vitest/vitest.mjs", "run"]
             step(vitest + ["test/native-manyan.test.ts"], "native-manyan")
             require_managed_binary(manyan, manyan.parent, manyan_identity)
+            if ticket["suite"] == "native-manyan-z3-macos-arm64":
+                binary = home / "z3-cache/5.5.0/darwin-arm64/z3"
+                prepared = step([node, "--import", "tsx", "scripts/prepare-z3.ts"], "prepare-z3")
+                if prepared != str(binary) or binary.resolve(strict=True) != binary or not os.access(binary, os.X_OK):
+                    raise ValueError("Unexpected managed Z3 path or mode")
+                observed = observe_managed_binary(binary)
+                if observed[0] != queue.Z3_ARM64_SHA256:
+                    raise ValueError("Unexpected managed Z3 hash")
+                report["z3_sha256"] = observed[0]
+
+                def binary_step(cmd, label):
+                    require_managed_binary(binary, binary.parent, observed)
+                    step(cmd, label)
+                    require_managed_binary(binary, binary.parent, observed)
+
+                binary_step([str(binary), "-version"], "z3-version")
+                env["CHISEL_TEST_Z3"] = str(binary)
+                binary_step(vitest + ["test/native-z3.test.ts", "test/prove-smt.test.ts"], "native-z3")
+                del env["CHISEL_TEST_Z3"]
+                empty_path = home / "no-local-z3"
+                empty_path.mkdir()
+                env["PATH"] = str(empty_path)
+                binary_step([node, "--import", "tsx", "src/cli.ts", "prove-machine",
+                      "examples/open-machine.spec.ts", "--backend", "smt"], "managed-z3-smoke")
+                require_managed_binary(manyan, manyan.parent, manyan_identity)
         # Include cleanup time in the final validity check.
         revalidate(ticket)
         report["status"] = "passed"

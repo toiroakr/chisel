@@ -1,9 +1,9 @@
 # Observed upstream Unix solver SBOMs
 
-The managed Unix Manyan builds are downloaded from upstream, not built or
+The managed Unix solvers are downloaded from upstream, not built or
 redistributed by Chisel. The dedicated workflow observes each of the
-Linux/macOS x64/ARM64 Manyan executable bytes through the existing
-checksum-verifying downloader. It records the upstream archive identity,
+Linux/macOS x64/ARM64 Manyan and Z3 executable bytes through the existing
+checksum-verifying downloaders. It records the upstream archive identity,
 executable SHA-256, notice digests, and the dynamic library and loader
 names from the ELF64 or Mach-O64 executable. These libraries are external;
 the workflow does not package or establish their installed versions.
@@ -18,6 +18,16 @@ independent pin. A coordinated cache and package replacement fails the check.
 | --- | --- | --- | --- |
 | Manyan (macOS) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | None |
 | Manyan (Linux) | `LICENSE` from the upstream archive | `licenses/manyan.txt` | `licenses/manyan-linux-runtime.txt` |
+| Z3 (Linux ARM64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-arm64-runtime.txt` |
+| Z3 (Linux x64) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/z3-linux-x64-runtime.txt` |
+| Z3 (macOS) | `Z3-SOURCE-NOTICES.txt` | `licenses/z3-windows-source.txt` | `licenses/z3.txt` and `licenses/zig-libcxx.txt` |
+
+The macOS Z3 cache also retains the full libc++ license from
+`licenses/zig-libcxx.txt` as `z3-macos-libcxx-539dd7aed86e.txt`.
+Both macOS targets verify the same file and record it in
+`cachedRuntimeNotices`. See the [cache migration instructions](../licenses/README.md#macos-z3-libc-notice).
+The local definitions below motivate this precaution. The name
+of the existing package file does not imply the macOS wheels used Zig.
 
 The Linux Manyan supplement records the reviewed glibc and GCC notices
 distributed with Chisel. It is separate from the upstream archive license.
@@ -34,9 +44,74 @@ If validation fails, stop Chisel and replace only the damaged notice with
 the matching packaged copy. Keep the verified executable and upstream
 `LICENSE`.
 
-These checks use the files in the signed workflow's source checkout.
-Verify an actual npm tarball separately against its
-[package SBOM](package-sbom.md).
+For Linux ARM64, the Z3 downloader also checks the cached supplement
+`z3-linux-arm64-runtime-78e2af021af1.txt`. Its digest appears in
+`cachedRuntimeNotices`. The [source comparison](z3-linux-arm64-notices.md)
+explains the selection and limitations. The same offline migration and
+manual recovery procedure applies to this file.
+
+On Linux x64 the downloader checks `z3-linux-x64-runtime-f3030847f290.txt`
+using the same procedure. See the [x64 comparison](z3-linux-x64-notices.md)
+for the source headers and relocation checks.
+
+The consolidated Z3 notice includes the upstream license and source
+attributions. The separate MIT copy stays in the package. These checks use
+the files in the signed workflow's source checkout. Verify an actual npm
+tarball separately against its [package SBOM](package-sbom.md).
+
+## Runtime functions in the Linux Z3 wheels
+
+The Z3 5.5.0 executables import shared libraries and also contain runtime
+functions. The workflow checks both wheel and executable hashes. For each
+selected function it matches the symbol address, file offset, size and
+SHA-256 against a reviewed range inventory. Each definition must occupy
+file-backed executable section bytes with the same mapping in one executable
+load segment. A dynamic import alone provides no such evidence.
+
+On ARM64, the debug information in the executable identifies seven matching
+compilation units. The two additional `STATIC_LINK` packages record the
+following observations.
+
+| Source relative to glibc or GCC | Function | Virtual address | Bytes |
+| --- | --- | ---: | ---: |
+| glibc `sysdeps/aarch64/start.S` | `_start` | 0x4a4340 | 60 |
+| glibc `csu/static-reloc.c` | `_dl_relocate_static_pie` | 0x4a4380 | 4 |
+| glibc `sysdeps/pthread/pthread_atfork.c` | `__pthread_atfork` | 0x1575190 | 12 |
+| GCC `libgcc/config/aarch64/lse-init.c` | `init_have_lse_atomics` | 0x4a4310 | 36 |
+| GCC `libgcc/config/aarch64/lse.S` | `__aarch64_ldadd4_rel` | 0x1575100 | 48 |
+| GCC `libgcc/config/aarch64/lse.S` | `__aarch64_swp1_acq_rel` | 0x1575130 | 44 |
+| GCC `libgcc/config/aarch64/lse.S` | `__aarch64_ldadd4_acq_rel` | 0x1575160 | 48 |
+
+To reproduce the source mapping, inspect the extracted CLI with
+`readelf --debug-dump=info --debug-dump=Ranges --wide` and
+`readelf --symbols --wide`. Resolve each unit's name against its compilation
+directory. Match the start and length of each function to the unit's low
+and high PC, using the range list for `lse-init.c`. The workflow pins this
+manual mapping to the exact executable and recalculates the function
+ranges from its symbol table. It does not parse DWARF during signing.
+
+On x64, six defined functions totaling 225 bytes remain under
+`unattributedFunctions` in the document observation. The executable lacks
+equivalent compilation-unit evidence. A separate [comparison](z3-linux-x64-notices.md)
+reproduced all 225 bytes using AlmaLinux objects.
+
+The `z3ObjectComparison` field records the object hashes, relocations and
+matched ranges from [run 51762894303](https://github.com/toiroakr/chisel/actions/runs/51762894303).
+It includes the functions above and additional startup and finalization sections.
+
+| Comparison inputs | Ranges | Bytes | Relocations |
+| --- | ---: | ---: | ---: |
+| [AlmaLinux x64](z3-linux-x64-notices.md) | 11 | 431 | 21 |
+| [Arm GNU Toolchain](z3-linux-arm64-notices.md) | 13 | 480 | 36 |
+
+The read-only Linux workflow compares a fresh replay with the
+[reviewed records](../scripts/z3-linux-runtime-evidence.json). Observation
+and signing read the pinned records from their own checkout. Both verify
+the wheel, executable and packaged runtime notice digests, hash each byte
+range and check the named functions against ELF symbols. The object
+comparison adds no static dependency relationships. Neither architecture
+establishes the full list of linked sources, historical package versions,
+source revisions or license exceptions.
 
 ## macOS external runtime symbols
 
@@ -44,17 +119,98 @@ The observation's `undefinedSymbols` lists each external undefined
 symbol and its requested library in Mach-O symbol table order. The
 reader bounds the undefined range in `LC_DYSYMTAB` against `LC_SYMTAB`
 and resolves each two-level library ordinal in load command order.
-Missing or duplicate tables,
+Sorting the library names before resolving ordinals would swap the
+two libraries in the Z3 executables. Missing or duplicate tables,
 flat lookup, unsupported import flags and duplicate names fail the check.
 
-| Executable | Architecture | libSystem |
-| --- | --- | ---: |
-| Manyan 0.33.2 | arm64 | 159 |
-| Manyan 0.33.2 | x64 | 160 |
+| Executable | Architecture | libSystem | libc++ |
+| --- | --- | ---: | ---: |
+| Manyan 0.33.2 | arm64 | 159 | 0 |
+| Manyan 0.33.2 | x64 | 160 | 0 |
+| Z3 5.5.0 | arm64 | 83 | 181 |
+| Z3 5.5.0 | x64 | 84 | 181 |
+
+### Local C++ symbols in the macOS Z3 wheels
+
+The signed observation includes a separate `localStdSymbols` summary.
+In both pinned executables the first section is `__TEXT,__text` (check
+with `otool -l`). In that section the reader selects local `N_SECT`
+definitions, including private externs, whose names start with
+`__ZNSt3__1` or `__ZNKSt3__1`. These are selected mangled names in
+the libc++ ABI namespace. Multiple names can share an address.
+
+| Architecture | Names | Distinct addresses | Names containing `B8ne190102` |
+| --- | ---: | ---: | ---: |
+| arm64 | 5,992 | 5,628 | 1,662 |
+| x64 | 5,988 | 5,745 | 1,662 |
+
+To reproduce the digest on macOS, use the exact managed executable.
+Sort the records as ASCII, keeping all aliases and the final newline.
+
+```sh
+nm -np "$binary" | awk '$2 == "t" && $3 ~ /^__ZNK?St3__1/ {print $3, $1}' |
+  LC_ALL=C sort | shasum -a 256
+```
+
+Each record contains the symbol name, one space and its 16-digit
+lowercase hexadecimal address. Both workflow stages check the digest
+and counts against the independent observations. This evidence covers
+local definitions alongside the external imports. It cannot identify
+the exact header revision, assign function sizes or establish which
+license exceptions apply. The tag count is a literal substring search.
+
+For each distinct address, `localStdSymbols.functionStarts` also
+checks that the address is a function start in the file-backed executable
+first section. The reader decodes the unsigned deltas in
+`LC_FUNCTION_STARTS` from the base of `__TEXT`. It hashes each selected
+interval up to the next start in the full table or the end of `__text`.
+Aliases contribute once. Intervals can include padding and are not
+exact function sizes or a total for all libc++ code.
+
+| Architecture | All function starts | Bytes in selected intervals |
+| --- | ---: | ---: |
+| arm64 | 61,120 | 1,437,792 |
+| x64 | 61,890 | 1,544,240 |
+
+To reproduce the interval digest, take function addresses from
+`dyld_info -function_starts "$binary"` and the section address, file
+offset and size from `otool -l "$binary"`. Intersect the starts with
+the addresses from `nm` above. For each match in ascending address
+order, read the interval at the section file offset plus the start
+address minus the section address. Hash the concatenated ASCII records
+with SHA-256. Each record has the 16-digit lowercase hexadecimal address,
+decimal byte length and lowercase SHA-256 of the interval, separated by
+single spaces and terminated by LF.
+
+### Z3 chained imports
+
+The Z3 observations also record the import table in
+`LC_DYLD_CHAINED_FIXUPS` order as `chainedImports`. For these wheels,
+each named entry corresponds to one undefined symbol or one weak
+external definition in the executable. A positive library ordinal must
+agree with the undefined symbol's requested library. The special ordinal
+`-3` requests weak lookup. Its `weakLookup` field distinguishes an
+undefined reference from a weak definition in the executable.
+
+| Architecture | Direct libSystem | Direct libc++ | Weak lookup, undefined | Weak lookup, defined | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| arm64 | 83 | 175 | 6 | 0 | 264 |
+| x64 | 84 | 175 | 6 | 34 | 299 |
+
+The six undefined references use libc++ ordinals in the symbol table.
+The extra 34 x64 entries have weak definitions in the executable and
+do not add external dependencies. To reproduce the comparison, inspect
+`dyld_info -imports "$binary"` and match the names marked
+`<weak-def-coalesce>` against `nm -nm "$binary"`. The check covers the
+uncompressed import table in format 1 for these exact wheels. It does
+not walk the fixup chains, identify the provider selected at runtime
+or establish source licensing.
 
 On macOS, compare `nm -nm "$binary"` entries marked `(undefined)` with
 the observation and use `otool -L "$binary"` for library paths. Both
-Manyan builds request `___divti3` and `___modti3` from libSystem. These entries describe external references. They do not
+Manyan builds request `___divti3` and `___modti3` from libSystem. Both
+Z3 builds request `___udivti3`, `___umodti3` and `__Unwind_Resume` from
+libSystem. These entries describe external references. They do not
 identify the loaded implementation, prove runtime execution, or rule
 out other statically linked or inlined code.
 
@@ -122,8 +278,8 @@ matches in the reviewed Ubuntu archives. The two sets of members can overlap.
 
 Changesets updates the root `CHANGELOG.md` in the version PR. That path
 triggers this workflow even when the solver pins stay unchanged. Check
-all four read-only observations on the PR. After merging, verify the
-four signed predicates against the exact release commit alongside the
+all eight read-only observations on the PR. After merging, verify the
+eight signed predicates against the exact release commit alongside the
 separate npm Release workflow. The two workflows run independently.
 This trigger does not backfill attestations for older release commits.
 
@@ -144,7 +300,7 @@ A future upstream solver version needs a reviewed notice/source update.
 This is an observed inventory, not the original upstream build's SLSA
 provenance, an inventory of every statically linked or inlined component,
 or legal clearance. Source-specific attribution and binary redistribution
-review remain tracked by #543. Windows Manyan has separate audited
+review remain tracked by #543. Windows Manyan/Z3 have separate audited
 build, native test, immutable publication and attestation gates.
 
 ## Consumer verification
@@ -152,7 +308,8 @@ build, native test, immutable publication and attestation gates.
 Use the exact local managed executable corresponding to the installed
 Chisel version and architecture, not the upstream archive, a downloaded
 installer, or a different solver found on PATH. Compare the binary SHA-256
-with that version's reviewed `src/manyan-download.ts` pin. The downloader also validates the upstream archive
+with that version's reviewed `src/manyan-download.ts` or
+`src/z3-assets.json` pin. The downloader also validates the upstream archive
 digest; the signed observed SBOM specifically identifies the extracted
 executable bytes.
 
@@ -180,7 +337,8 @@ the original solver build.
 For offline use, prepare and verify the exact managed cache and retain its
 notice files before disconnecting, as well as the signed bundle and trusted
 root if cryptographic verification is required. Missing or invalid bytes
-may need a connected download. Follow GitHub CLI's
+may need a connected download. A manually selected Z3 executable is
+outside the managed-download pin checks. Follow GitHub CLI's
 [offline bundle download](https://cli.github.com/manual/gh_attestation_download),
 [trusted root](https://cli.github.com/manual/gh_attestation_trusted-root) and
 [verification](https://cli.github.com/manual/gh_attestation_verify) instructions;

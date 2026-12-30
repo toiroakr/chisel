@@ -12,17 +12,7 @@ concurrency:
 permissions: {}
 
 jobs:
-  manyan:
-    uses: ./.github/workflows/publish-manyan-windows.yml
-    permissions:
-      contents: read
-      id-token: write # OIDC identity for native build provenance
-      attestations: write # reusable workflow generates provenance
-    secrets:
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
-
   release:
-    needs: manyan
     name: Release
     runs-on: ubuntu-latest
     # The two bounded verification helpers can take 2 * (12 * 50s + 11 * 10s).
@@ -37,7 +27,7 @@ jobs:
     permissions:
       contents: write # changesets/action pushes the version bump / creates the release
       pull-requests: write # changesets/action opens/updates the release PR
-      attestations: read # verify matching native build provenance
+      attestations: read # verify the immutable package release
       id-token: write # NPM_CONFIG_PROVENANCE=true (npm provenance attestation via OIDC)
     steps:
       - name: Generate GitHub App token
@@ -143,7 +133,6 @@ jobs:
           CURRENT_TAG: ${{ steps.package-release.outputs.tag }}
           NPM_CONFIG_PROVENANCE: "true"
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ATTESTATION_TOKEN: ${{ github.token }}
       - name: Check for a concurrent merge during the release PR update
         id: reconcile
         if: ${{ !cancelled() && (steps.changesets.outcome == 'failure' || steps.changesets.outputs.pr-number != '') }}

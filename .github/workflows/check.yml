@@ -68,17 +68,23 @@ jobs:
       # finite proofs are also tested with a deliberately missing Lean.
       - name: Install Lean for induction regression tests
         run: bash scripts/setup-lean-ci.sh
+      - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
+      - run: python3 -m unittest discover -s scripts -p test_z3_native_sbom.py
+      - run: python3 -m unittest discover -s scripts -p test_z3_link_audit.py
       - run: python3 -m unittest discover -s scripts -p test_pe_runtime.py
-      - run: python3 -m unittest discover -s scripts -p test_windows_guid_exclusion.py
-      - run: python3 -m unittest discover -s scripts -p test_publish_manyan_windows.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_link_audit.py
+      - run: python3 -m unittest discover -s scripts -p test_manyan_source.py
+      - run: python3 -m unittest discover -s scripts -p test_release_workflow.py
       - name: Require system OpenSSH for real ticket signature tests
         run: test -x /usr/bin/ssh-keygen
       - run: python3 -m unittest discover -s scripts -p test_local_mac_worker.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_native_sbom.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_header_audit.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_stdarg_observation.py
       - run: python3 -m unittest discover -s scripts -p "test_manyan_wasm_*.py"
+      - name: Verify pinned Windows Z3 notices and release safeguards
+        if: matrix.node == '26.13.1'
+        run: |
+          python -m venv "$RUNNER_TEMP/z3-audit"
+          "$RUNNER_TEMP/z3-audit/bin/python" -m pip install --require-hashes -r scripts/z3-windows-build-requirements.txt
+          "$RUNNER_TEMP/z3-audit/bin/python" scripts/verify-z3-windows-notices.py
+          python3 -m unittest discover -s scripts -p test_publish_z3_windows.py
       - name: Check Mermaid SVG geometry in installed Chrome
         if: matrix.node == '24.15.0'
         run: |
@@ -90,116 +96,10 @@ jobs:
       - run: node --test scripts/test-check-mise-node.mjs
       - run: npm run check
 
-  manyan-windows-build:
+  native-windows:
     needs: native-plan
     if: needs.native-plan.outputs.native == 'true'
-    name: Reproduce Windows Manyan (${{ matrix.replica }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        replica: [a, b]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Reproduce both pinned Windows binaries (release host)
-        run: |
-          python -m venv "$RUNNER_TEMP/manyan-zig"
-          "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
-          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan --audit-dir "$RUNNER_TEMP/manyan-link-audit" --replica "${{ matrix.replica }}" --header-audit-dir "$RUNNER_TEMP/manyan-header-audit"
-          python3 scripts/manyan_header_audit.py --evidence-dir "$RUNNER_TEMP/manyan-header-audit" --notice-file licenses/zig-0.17.1-manyan-headers.txt --expected-commit "$GITHUB_SHA" --supplement "$RUNNER_TEMP/manyan-header-notices.txt"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: manyan-header-failure-${{ matrix.replica }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/manyan-header-audit
-          if-no-files-found: warn
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: manyan-link-audit-${{ matrix.replica }}
-          path: ${{ runner.temp }}/manyan-link-audit
-          if-no-files-found: error
-          overwrite: true # Actions artifacts only, not GitHub release assets
-          retention-days: 7
-      # Preserve audit diagnostics without treating failed evidence as verified.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: manyan-link-audit-failure-${{ matrix.replica }}
-          path: ${{ runner.temp }}/manyan-link-audit
-          if-no-files-found: warn
-          overwrite: true # Actions artifacts only
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.replica == 'a'
-        with:
-          name: manyan-windows-verified
-          path: dist-manyan/*.exe
-          overwrite: true # replace only the temporary CI output on full reruns
-          if-no-files-found: error
-          retention-days: 7
-
-  manyan-sbom:
-    name: Verify Windows Manyan SBOMs from both builds
-    needs: [native-plan, manyan-windows-build]
-    if: needs.native-plan.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manyan-windows-verified
-          path: dist-manyan
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manyan-link-audit-a
-          path: link-evidence-a
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manyan-link-audit-b
-          path: link-evidence-b
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: "mise.toml"
-          package-manager-cache: false
-      - name: Generate unsigned SPDX for the exact x64 and ARM64 executables
-        run: |
-          set -euo pipefail
-          python3 scripts/manyan-native-sbom.py create --candidate dist-manyan --audit-a link-evidence-a --audit-b link-evidence-b --commit "$GITHUB_SHA" --out native-sbom
-          python3 - <<'PYTHON'
-          import hashlib, json, pathlib
-          manifest = json.loads(pathlib.Path("src/manyan-windows.json").read_text())
-          for target in manifest["targets"].values():
-              name = target["name"]
-              data = (pathlib.Path("dist-manyan") / name).read_bytes()
-              doc = json.loads((pathlib.Path("native-sbom") / (name + ".spdx.json")).read_text())
-              file, = doc["files"]
-              pins = [c["checksumValue"] for c in file["checksums"] if c["algorithm"] == "SHA256"]
-              if file["fileName"] != "./" + name or pins != [hashlib.sha256(data).hexdigest()]:
-                  raise ValueError(f"SPDX subject mismatch for {name}")
-              print(f"Verified {name} SHA256 {pins[0]} against the unsigned SPDX")
-          PYTHON
-
-      - name: Validate both actual SPDX documents and independent PE fixtures
-        run: |
-          set -euo pipefail
-          PYTHONPATH=scripts python3 -c 'from test_manyan_native_sbom import write_schema_fixtures; from pathlib import Path; write_schema_fixtures(Path("fixture-sbom"))'
-          for doc in native-sbom/*.spdx.json fixture-sbom/*.spdx.json; do
-            bash scripts/spdx/check.sh "$doc"
-          done
-
-  native-windows:
-    needs: [native-plan, manyan-windows-build]
-    if: needs.native-plan.outputs.native == 'true'
-    name: Native Manyan lifecycle (${{ matrix.os }})
+    name: Native Manyan and Z3 lifecycle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -215,24 +115,64 @@ jobs:
           node-version-file: "mise.toml"
       - run: node scripts/check-mise-node.mjs
       - run: npm ci
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manyan-windows-verified
-          path: dist-manyan
-      - name: Verify the exact release-host executable on Windows
+      - name: Keep the Manyan download in the job's own cache
         shell: pwsh
         run: |
-          python scripts/build-manyan-windows.py --verify-only --arch "${{ runner.arch }}" --out-dir dist-manyan
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "CHISEL_MANYAN_BUILD=$(Resolve-Path dist-manyan)" >> $env:GITHUB_ENV
           "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-cache" >> $env:GITHUB_ENV
       - run: npm run prepare:manyan
-      - run: npx vitest run test/native-manyan.test.ts
+      - run: npx vitest run test/native-manyan.test.ts test/native-z3.test.ts
+      - name: Check machines with the official Manyan and with WASM
+        shell: pwsh
+        run: |
+          $env:PATH = "$(Split-Path (Get-Command node).Source);$env:SystemRoot\System32"
+          node --import tsx src/cli.ts model-check examples/order-machine.spec.ts --engine tla
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --import tsx bench/proof-backends.mjs native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --import tsx bench/proof-backends.mjs wasm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download and verify the official Z3
+        shell: pwsh
+        run: |
+          $env:CHISEL_Z3_CACHE = Join-Path $env:RUNNER_TEMP "chisel-z3"
+          $binary = node --import tsx scripts/prepare-z3.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $binary -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CHISEL_Z3_CACHE=$env:CHISEL_Z3_CACHE" >> $env:GITHUB_ENV
+          "CHISEL_TEST_Z3=$binary" >> $env:GITHUB_ENV
+      # The runners have the Visual C++ redistributable installed, so a run alone
+      # does not show that a machine without it works: read where each library came from.
+      - name: Require the Visual C++ runtime to come from the cache
+        shell: pwsh
+        run: ./scripts/check-windows-z3-libraries.ps1 -Binary $env:CHISEL_TEST_Z3
+      - run: npx vitest run test/prove-smt.test.ts
+      - name: Prove using the managed executable without configuring its path
+        shell: pwsh
+        run: |
+          $node = (Get-Command node).Source
+          $env:PATH = "$env:SystemRoot\System32"
+          & $node --import tsx src/cli.ts prove-machine examples/open-machine.spec.ts --backend smt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise native Windows solver cancellation and timeout
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP/z3-fixture-zig"
+          $python = Join-Path $env:RUNNER_TEMP "z3-fixture-zig\Scripts\python.exe"
+          & $python -m pip install --require-hashes -r scripts/zig-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $target = if ("${{ runner.arch }}" -eq "ARM64") { "aarch64-windows-gnu" } else { "x86_64-windows-gnu" }
+          $fixture = Join-Path $env:RUNNER_TEMP "z3-fixture.exe"
+          & $python -m ziglang cc -target "$target" -O2 -static test/fixtures/windows-z3-fixture.c -o "$fixture"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CHISEL_TEST_Z3_FIXTURE = $fixture
+          npx vitest run test/windows-z3-process.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   native-unix:
     needs: native-plan
     if: needs.native-plan.outputs.native == 'true'
-    name: Native Manyan (${{ matrix.os }})
+    name: Native Manyan and Z3 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -255,6 +195,22 @@ jobs:
       - run: npm ci
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts
+      - name: Download and verify managed native Z3
+        run: |
+          export CHISEL_Z3_CACHE="$RUNNER_TEMP/chisel-z3"
+          binary=$(node --import tsx scripts/prepare-z3.ts)
+          "$binary" -version
+          echo "CHISEL_Z3_CACHE=$CHISEL_Z3_CACHE" >> "$GITHUB_ENV"
+          echo "CHISEL_TEST_Z3=$binary" >> "$GITHUB_ENV"
+      - run: npx vitest run test/native-z3.test.ts test/prove-smt.test.ts
+      - name: Measure native SMT proofs and check solver verdicts
+        if: matrix.os == 'ubuntu-latest'
+        run: node --import tsx bench/proof-backends.mjs smt
+      - name: Prove using the managed executable without configuring its path
+        run: |
+          node_binary=$(command -v node)
+          mkdir -p "$RUNNER_TEMP/no-local-z3"
+          env -u CHISEL_Z3 PATH="$RUNNER_TEMP/no-local-z3" "$node_binary" --import tsx src/cli.ts prove-machine examples/open-machine.spec.ts --backend smt
 
   changeset:
     name: Changeset validity
@@ -302,7 +258,7 @@ jobs:
 
   # The ruleset requires a status named `check`, which the matrix jobs above no longer report.
   check:
-    needs: [native-plan, test, manyan-windows-build, manyan-sbom, native-windows, native-unix, changeset, lean]
+    needs: [native-plan, test, native-windows, native-unix, changeset, lean]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -310,8 +266,6 @@ jobs:
           PLAN: ${{ needs.native-plan.result }}
           NATIVE_REQUIRED: ${{ needs.native-plan.outputs.native }}
           TEST: ${{ needs.test.result }}
-          MANYAN_BUILD: ${{ needs.manyan-windows-build.result }}
-          MANYAN_SBOM: ${{ needs.manyan-sbom.result }}
           WINDOWS: ${{ needs.native-windows.result }}
           UNIX: ${{ needs.native-unix.result }}
           CHANGESET: ${{ needs.changeset.result }}
@@ -327,7 +281,5 @@ jobs:
             false) expected=skipped ;;
             *) echo "Missing or invalid native plan"; exit 1 ;;
           esac
-          test "$MANYAN_BUILD" = "$expected"
-          test "$MANYAN_SBOM" = "$expected"
           test "$WINDOWS" = "$expected"
           test "$UNIX" = "$expected"

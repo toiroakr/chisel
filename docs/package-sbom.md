@@ -26,19 +26,18 @@ eight and eighteen files respectively. The v0.9.0 package lacked the Chisel
 LICENSE. The v0.9.2 and v0.9.3 commits require 22 notices, including the [Manyan header
 comments](../licenses/zig-0.17.1-manyan-headers.txt), [referenced MinGW-w64
 terms](../licenses/zig-0.17.1-manyan-mingw-references.txt) and [Z3 header
-supplement](https://github.com/toiroakr/chisel/blob/v0.9.36/licenses/zig-0.15.2-z3-header-notices.txt), and the [Manyan WASM
+supplement](../licenses/zig-0.15.2-z3-header-notices.txt), and the [Manyan WASM
 observed attribution corpus](../licenses/emscripten-7.0.0-manyan-wasm.txt).
 The v0.9.4 through v0.9.7 commits also require the [Linux Manyan runtime
 notices](../licenses/manyan-linux-runtime.txt), bringing the total to 23.
-The v0.9.8 commit also requires the [Linux ARM64 Z3 supplement](https://github.com/toiroakr/chisel/blob/v0.9.36/licenses/z3-linux-arm64-runtime.txt)
-and the [Linux x64 Z3 supplement](https://github.com/toiroakr/chisel/blob/v0.9.36/licenses/z3-linux-x64-runtime.txt)
+The v0.9.8 commit also requires the [Linux ARM64 Z3 supplement](../licenses/z3-linux-arm64-runtime.txt)
+and the [Linux x64 Z3 supplement](../licenses/z3-linux-x64-runtime.txt)
 for a total of 25. The v0.9.9 through v0.9.24 commits also require the
 [Windows Manyan LLVM notices](../licenses/zig-0.17.1-manyan-llvm.txt), for a total of 26.
 The v0.9.25 through v0.9.27 commits add the [WIDL source notices](../licenses/mingw-w64-widl.txt)
-for Windows Manyan and Z3, bringing the total to 27. The v0.9.28 through v0.9.36 commits
+for Windows Manyan and Z3, bringing the total to 27. Current builds
 also require the [Windows math source notices](../licenses/zig-0.17.1-manyan-musl-math.txt)
-for a total of 28. Later builds no longer use Z3 and require the 16
-notices that remain. Removing any
+for a total of 28. Removing any
 required file from both the source and tarball fails verification.
 The package check does not establish license completeness or change
 the separately published executable assets.
