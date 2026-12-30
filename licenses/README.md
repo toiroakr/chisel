@@ -1,8 +1,12 @@
 # Notices for downloaded native executables
 
-## Windows Manyan executable
+## Windows Manyan executables built by Chisel
 
-Chisel builds the Windows x64 and ARM64 binaries from Manyan v0.33.2 (MIT),
+Chisel now takes Manyan on Windows from the author's official wheel on PyPI,
+which brings its own `LICENSE` and `THIRD-PARTY-NOTICES`. This section is
+about the executables that earlier versions of Chisel downloaded.
+
+Chisel built the Windows x64 and ARM64 binaries from Manyan v0.33.2 (MIT),
 using the Zig 0.17.1 C compiler and its MinGW-w64 runtime. These notices
 accompany the executable and are included in the npm package. The original
 source is checksum-verified before applying the single non-SEH setjmp compatibility

@@ -205,7 +205,7 @@ jobs:
           done
 
   native-windows:
-    needs: [native-plan, manyan-windows-build]
+    needs: native-plan
     if: needs.native-plan.outputs.native == 'true'
     name: Native Manyan and Z3 lifecycle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -223,19 +223,22 @@ jobs:
           node-version-file: "mise.toml"
       - run: node scripts/check-mise-node.mjs
       - run: npm ci
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manyan-windows-verified
-          path: dist-manyan
-      - name: Verify the exact release-host executable on Windows
+      - name: Keep the Manyan download in the job's own cache
         shell: pwsh
         run: |
-          python scripts/build-manyan-windows.py --verify-only --arch "${{ runner.arch }}" --out-dir dist-manyan
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "CHISEL_MANYAN_BUILD=$(Resolve-Path dist-manyan)" >> $env:GITHUB_ENV
           "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-cache" >> $env:GITHUB_ENV
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts test/native-z3.test.ts
+      - name: Check machines with the official Manyan and with WASM
+        shell: pwsh
+        run: |
+          $env:PATH = "$(Split-Path (Get-Command node).Source);$env:SystemRoot\System32"
+          node --import tsx src/cli.ts model-check examples/order-machine.spec.ts --engine tla
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --import tsx bench/proof-backends.mjs native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --import tsx bench/proof-backends.mjs wasm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Download and verify the official Z3
         shell: pwsh
         run: |
