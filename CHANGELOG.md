@@ -1,5 +1,11 @@
 # @toiroakr/chisel
 
+## 0.9.39
+
+### Patch Changes
+
+- 6524152: Say in the packaged `licenses/README.md` that Chisel's own Windows build of Z3 was never distributed. Windows uses the official build.
+
 ## 0.9.38
 
 ### Patch Changes
