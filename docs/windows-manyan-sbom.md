@@ -27,8 +27,8 @@ SBOM.
 
 With a recent authenticated GitHub CLI, use a clean directory. The following
 is a historical x64 example for the published `manyan-v0.33.2-zig.2` tag.
-For another Chisel version or ARM64, obtain the asset name, release tag,
-size and SHA-256 from that version's reviewed
+Chisel 0.9.0 through 0.9.36 all pin that tag with the same digests. For
+ARM64, obtain the asset name, size and SHA-256 from the reviewed
 [`src/manyan-windows.json`](https://github.com/toiroakr/chisel/blob/c7b514462c0414d47abfc3452768d9f121af8f4b/src/manyan-windows.json).
 Do not substitute the latest release or an experimental executable.
 

@@ -150,7 +150,7 @@ export async function prepareNativeManyan(options: { target?: Target; cache?: st
     await ensureExecutableMode(binary);
     return binary;
   }
-  const files = await extract(target, await download(target, options.fetcher ?? fetch, options.timeout ?? 10000));
+  const files = await extract(target, await download(target, options.fetcher ?? fetch, options.timeout ?? 30000));
   if (pins) {
     for (const [name, content] of await packagedNotices("Manyan", pins)) files.set(name, content);
   }
