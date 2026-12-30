@@ -1,4 +1,4 @@
-Manyan 0.33.2 WASM/glue attribution audit -- conservative notice corpus.
+Manyan 0.38.2 WASM/glue attribution audit -- conservative notice corpus.
 
 Observation only; the archive-selection and dependency scopes are described in docs/manyan-wasm-attribution.md. Original notice bytes follow, including project authors and referenced third-party texts. This does not establish legal clearance or complete final code retention.
 
@@ -2186,6 +2186,7 @@ SHA256 1689358abf27ca74c68609bf4d3eb035b2afe472557e28b21ef83fca065874b0; 306 byt
 
 SHA256 922e4d89bb1ac25ec61813ee0a287bfbe95ab356d5d428cd40068f2b39e8d177; 260 bytes; paths:
   cache/sysroot/include/wasi/wasi-helpers.h
+  system/lib/libc/emscripten_memmove.c
   system/lib/libc/emscripten_memset.c
   system/lib/libc/wasi-helpers.c
   system/lib/pthread/library_pthread_stub.c
@@ -2922,6 +2923,7 @@ SHA256 74344ebf347f27ca446e00f1c1921f705546f4b20e0fb31c183cd2c8464b1bc5; 380 byt
   system/lib/libc/musl/src/math/__cos.c
   system/lib/libc/musl/src/math/__rem_pio2_large.c
   system/lib/libc/musl/src/math/__sin.c
+  system/lib/libc/musl/src/math/log10.c
 /*
  * ====================================================
  * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.

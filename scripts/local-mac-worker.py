@@ -28,7 +28,7 @@ NAMESPACE = "chisel-mac-ticket-v2"
 MAX_TTL = 7200
 MAX_INPUT = 16384
 # Independent of the checkout inside the guest. Review with the signed suite.
-MANYAN_ARM64_SHA256 = "732dbefcdc1b0d577aa6556d4cff7c1490f8548e71cf37f46c9791229b6bbe55"
+MANYAN_ARM64_SHA256 = "c336b3235786b4a75138e80ebea968465646cfba7159e572f1b03bd4422e2d51"
 Z3_ARM64_SHA256 = "f14c495a26147f522d49e0ee82f875163b36599d39ebbaa8e6559f669f0e56b0"
 Z3_ARM64_VERSION_LOG = b"Z3 version 5.5.0 - 64 bit - build hashcode a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c\n"
 

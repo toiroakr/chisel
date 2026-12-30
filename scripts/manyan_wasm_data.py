@@ -6,7 +6,7 @@ import re
 
 
 PREFIX = b"/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/"
-MAP_SHA256 = "7322d5ba6fd59b4608d7de3b2f4d7ac3c31ba838e324a9ba4b112e8bb9f3bb27"
+MAP_SHA256 = "2ab07e88f52a7525d28861579019d55284337fdaa5b93161ff2d55c845a239cf"
 ROW = re.compile(
     rb"\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+("
     + re.escape(PREFIX) + rb"([\w.-]+\.a)\(([\w.-]+)\):\((\.(?:rodata|data|bss)\.[\w.-]+)\))"
@@ -70,7 +70,7 @@ def segments(part):
 
 
 def initial_image(data):
-    image = bytearray(0x90000)
+    image = bytearray(0xA0000)
     for address, _, raw in segments(sections(data)[b"\x0b"][1]):
         if address + len(raw) > len(image):
             raise ValueError("Data outside reviewed memory")
@@ -143,12 +143,12 @@ def compare(raw, final, slots, resolved):
 
 
 def verify_table(part):
-    if part.take(5) != b"\x01\x00A\x01\x0b" or part.number() != 324:
+    if part.take(5) != b"\x01\x00A\x01\x0b" or part.number() != 349:
         raise ValueError("Expected one WASM element segment starting at slot one")
-    entries = [None] + [part.number() for _ in range(324)]
+    entries = [None] + [part.number() for _ in range(349)]
     part.finish()
-    for slot, function in ((311, 1680), (312, 1679), (313, 1681), (314, 1682),
-                           (320, 1131), (321, 1609), (324, 1577)):
+    for slot, function in ((335, 1927), (336, 1926), (337, 1928), (338, 1930),
+                           (344, 1273), (345, 1855), (348, 1827)):
         if entries[slot] != function:
             raise ValueError("Unexpected WASM function table entry")
 
@@ -168,12 +168,12 @@ def reviewed_slots(parts, addresses, image, strings):
     result = {
         ("sbrk.o", ".data.sbrk_val"): [(0, 5, 8, 0, heap)],
         ("uselocale.o", ".data.__tls_locale"): [(0, 5, 2, 32, addresses["libc.o", ".bss.__libc"])],
-        ("vsnprintf.o", ".rodata..L__const.__small_vsnprintf.f"): [(36, 2, 2, 0, 324)],
+        ("vsnprintf.o", ".rodata..L__const.__small_vsnprintf.f"): [(36, 2, 2, 0, 348)],
     }
     for stream, file_symbol, buffer_symbol, functions in (
-        ("stdin", 1, 0, ((12, 2, 314), (32, 3, 313), (40, 4, 311))),
-        ("stdout", 3, 2, ((12, 0, 320), (36, 4, 312), (40, 1, 321))),
-        ("stderr", 1, 0, ((12, 2, 314), (36, 3, 312), (40, 4, 311))),
+        ("stdin", 1, 0, ((12, 2, 338), (32, 3, 337), (40, 4, 335))),
+        ("stdout", 3, 2, ((12, 0, 344), (36, 4, 336), (40, 1, 345))),
+        ("stderr", 1, 0, ((12, 2, 338), (36, 3, 336), (40, 4, 335))),
     ):
         member = stream + ".o"
         file = ".data.__" + stream + "_FILE"
@@ -186,8 +186,8 @@ def reviewed_slots(parts, addresses, image, strings):
         result[member, file] = slots
 
     macros = []
-    for i, target in enumerate((0x1C348, 0x1C33D, 0x11D3C, 0x11D9D, 0x1C34A, 0x11D3A,
-                                0x7209, 0x71FB, 0x723C, 0x722F, 0x7223, 0x7216)):
+    for i, target in enumerate((0x207E2, 0x207D7, 0x14EA9, 0x14F0A, 0x207E4, 0x14EA7,
+                                0x8FAC, 0x8F9E, 0x8FDF, 0x8FD2, 0x8FC6, 0x8FB9)):
         value, slots = strings[".rodata..L.str" + (f".{i}" if i else "")]
         if slots or not value.endswith(b"\0") or image[target:target + len(value)] != value:
             raise ValueError("Unexpected WASM regular expression string")

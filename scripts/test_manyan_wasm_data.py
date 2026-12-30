@@ -70,10 +70,10 @@ class RuntimeDataTests(unittest.TestCase):
             audit.heap_base(audit.Reader(global_section), 0x894C1)
 
     def test_table_checks_final_function_indices_and_slot_base(self):
-        data = bytearray.fromhex("010041010bc402") + bytes(310)
-        data.extend(bytes.fromhex("900d 8f0d 910d 920d 0000000000 eb08 c90c 0000 a90c"))
+        data = bytearray.fromhex("010041010bdd02") + bytes(334)
+        data.extend(bytes.fromhex("870f 860f 880f 8a0f 0000000000 f909 bf0e 0000 a30e 00"))
         audit.verify_table(audit.Reader(data))
-        for offset in (3, 5, 317, -2):
+        for offset in (3, 5, 341, -3):
             changed = data.copy()
             changed[offset] ^= 1
             with self.assertRaises(ValueError):

@@ -1,4 +1,4 @@
-# Manyan 0.33.2 WASM attribution observation
+# Manyan 0.38.2 WASM attribution observation
 
 This is read-only evidence for #543, separate from the Windows executable
 publication gates. It does not authorize publication, replace an installed notice,
@@ -6,38 +6,26 @@ establish legal clearance, or prove complete post-optimization retention.
 
 ## Exact subjects and independent observations
 
-The observed npm package is `@soasme/manyan@0.33.2` (694335-byte tarball,
-SHA-256 `35a16f10d318d8acdc1461797bdd90c09ac593cd9b7800d1384ab4baadd931e9`).
-Its actual 2191262-byte WASM and 72927-byte generated JS have SHA-256
-`029d83f23d0f8b06c7fcf914e319e9cd5d8a34d410d2471850be2a9f2b6e72ae` and
-`8940d85542b80d987ee69c0decc8a8a53b541b663830a2c2bef94b675643999a`.
+The observed npm package is `@soasme/manyan@0.38.2` (828223-byte tarball,
+SHA-256 `00870d0cb8de4b88ffe95016f8404025f814a97c7f685a366db8c74afb63080b`).
+Its actual 2537099-byte WASM and 76443-byte generated JS have SHA-256
+`15207f9710508b533dbcc307b610935751906eb7a27668a7ace5da051a67d49c` and
+`7667647de2f56588bc34aa5cebdb6a9f2a819f2ca074fcf3b4c5da9e17ae20af`.
 The package LICENSE is 1063 bytes, SHA-256
 `f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68`.
 
-The first two independent hosted observations both reproduced the published WASM and JS:
+The pinned SDK image reproduced both files byte for byte, with and without
+the linker trace and map. The [observation workflow](../.github/workflows/manyan-wasm-observation.yml)
+repeats both builds on GitHub-hosted runners. Its uploaded trace and map
+differ between runs only in the Emscripten temporary directory name.
 
-- [51514803770](https://github.com/toiroakr/chisel/actions/runs/51514803770),
-  map ZIP 17738662660, SHA-256
-  `8604590d1f3993ec84ea779c8c1602cf26a387a0d4a264366d7359764e0dd69a`.
-- [51516800127](https://github.com/toiroakr/chisel/actions/runs/51516800127),
-  map ZIP 17741350391, SHA-256
-  `cc9b8e9c64b14f980b85eef0a6889efff2b1643e3c728a633a8873ffa2cd7268`.
-  Baseline ZIP 17741040085, SHA-256
-  `68aa568ac54a0df5ad892c578588829469b67c1e032cc03b5d2bfeb5c6f58010`.
-
-Two later hosted observations, including the main-branch run, independently
-reproduced the exact subjects and the same archive selections:
-[51521566378](https://github.com/toiroakr/chisel/actions/runs/51521566378) and
-[51523898300](https://github.com/toiroakr/chisel/actions/runs/51523898300).
-The latter map ZIP 17742945772 has SHA-256
-`d791257dfc41bb5ed0f8e04121b13468352391a7964859ccf4ba9814aff21a6f`.
-
-The full trace (243 lines) and pre-Binaryen map (6198 lines) differ between
-map runs only in the Emscripten temporary directory name. Replacing just
-that component gives SHA-256
-`08382fb0bec9b2f8fa42eab0696cbd69f8ffb3c0392d9125ee82bdd58bdea253` and
-`bdf2fdca1ccb74e44156820679e9a29d9c046dc6e4f36ef663554bd67f23cea9`.
-The underlying archive selection is identical.
+The version before this one, 0.33.2, is described by this file at commit
+[`2939470`](https://github.com/toiroakr/chisel/blob/2939470e886847ce19601cc732439a800944a6b5/docs/manyan-wasm-attribution.md),
+with the runs that first reproduced it. Compared with it, 0.38.2 compiles a
+third source file, `manyan-cli.c`, and selects ten more archive members:
+`atoll`, `emscripten_memmove`, `ferror`, `getc`, `getcwd`, `log10`,
+`readlink`, `realpath`, `sscanf` and `vsscanf`. Two of their sources,
+`emscripten_memmove.c` and `log10.c`, carry notices the corpus already held.
 
 ## Data in the published WASM
 
@@ -77,8 +65,8 @@ object data before comparing the complete range with the module.
   It also matches the module's initial mutable stack pointer.
 * Ten function pointers select seven table slots. The active element
   segment starts at slot one. The check pins the observed final function
-  indices for slots 311–314, 320–321 and 324 to 1680, 1679, 1681, 1682,
-  1131, 1609 and 1577, respectively.
+  indices for slots 335–338, 344–345 and 348 to 1927, 1926, 1928, 1930,
+  1273, 1855 and 1827, respectively.
 
 Symbol indices refer to the pinned SDK objects. Pooled addresses and
 function indices are observations of this particular build. They do not
@@ -102,19 +90,19 @@ DWARF source identity provide separate corroboration.
 
 | Archive | Full members | Trace members | Map members |
 | --- | ---: | ---: | ---: |
-| libc.a | 1075 | 204 | 193 |
+| libc.a | 1075 | 214 | 203 |
 | libclang_rt.builtins.a | 156 | 18 | 18 |
 | libdlmalloc.a | 2 | 2 | 2 |
 | libemcc-legacysjlj.a | 7 | 5 | 3 |
 | libstubs.a | 2 | 2 | 2 |
-| Total | 1242 | 231 | 218 |
+| Total | 1242 | 241 | 228 |
 
-All 231 selected members have an exact archive member SHA-256 and corresponding
+All 241 selected members have an exact archive member SHA-256 and corresponding
 SDK source SHA-256 in `docs/audit/manyan-wasm-runtime-members.json`.
-230 objects have the exact matching compile unit in actual DWARF; the
+240 objects have the exact matching compile unit in actual DWARF; the
 `__c_longjmp.o` assembly object has no parsed compile unit but identifies
-its exact source in the line-file table. 191 sources are in musl, 18 in
-compiler-rt and 22 in the Emscripten/allocator portion. All 231 source bytes
+its exact source in the line-file table. 200 sources are in musl, 18 in
+compiler-rt and 23 in the Emscripten/allocator portion. All 241 source bytes
 independently match the pinned Emscripten source archive. The inventory
 contains the actual pre-Binaryen map membership and line-table filenames;
 it is not a final binary symbol-to-source proof.
@@ -124,9 +112,9 @@ it is not a final binary symbol-to-source proof.
 `docs/audit/manyan-wasm-observed-headers.json` records 138 unique
 header/include paths (85 from actual object line tables, of which 18 have a
 nonzero line reference; 61 from a separate dependency-only observation of
-the two upstream Manyan TUs with the same SDK Clang and direct target/source
+the three upstream Manyan TUs with the same SDK Clang and direct target/source
 flags; overlap 8). The actual upstream Manyan source revision is
-`0f482cce8e8aba5f0dd517e79735b25f690c8a8f`.
+`dfffbf1244656137db61029758a6ca32bcaa7fd1`.
 The direct dependency-only observation does not claim to be the historical
 Emscripten driver transcript, and the object line table does not capture
 all preprocessor dependencies. The 52 installed sysroot headers have exact
@@ -134,7 +122,7 @@ byte-matching source candidates in the SDK. The link-map verifier checks
 the installed headers and their SDK source candidates and compares the
 source candidates with the pinned upstream archive. The earlier observation at
 [6f8f6d8b](https://github.com/toiroakr/chisel/commit/6f8f6d8b48cc291e615d18d19a5cdd7fb56f174f)
-records the earlier external source comparisons: 231 selected SDK source
+records the external source comparisons made for Manyan 0.33.2: 231 selected SDK source
 paths plus 65 direct header path records explicitly checked against the
 Emscripten source archive, and 19 Clang resource headers compared with
 `clang/lib/Headers` at LLVM revision
@@ -184,11 +172,11 @@ replay, pass that file to `verify-manyan-wasm-attribution.py` with
 `--upstream` alongside the SDK, Manyan source, trace, map and glue inputs.
 The verifier reads members in memory without unpacking or running them.
 
-The comparison covers 231 object sources, 65 directly named headers,
+The comparison covers 241 object sources, 65 directly named headers,
 52 source paths for installed headers, 19 JS candidates, four notice
 files and `tools/system_libs.py`. Some header paths occur in both groups.
 After checking that repeated paths have the same pins, the verifier
-compares 356 distinct files (1,635,399 bytes). Each must have exactly
+compares 366 distinct files (1,645,870 bytes). Each must have exactly
 one regular entry at the expected path with the expected size and hash.
 
 The SDK records the version as `"7.0.0"` and includes
@@ -203,7 +191,7 @@ It cannot determine which inline expressions survived optimization.
 required in future package notice inventories. It preserves original Emscripten LICENSE and
 AUTHORS, musl COPYRIGHT, compiler-rt license, LLVM/Clang license texts
 from the exact LLVM revision, CC0 legal text, and 90 distinct observed
-source/header/JS attribution comment groups covering 118 paths. The long
+source/header/JS attribution comment groups covering 120 paths. The long
 dlmalloc design comment contributes its exact author/dedication/version
 paragraph, not the unrelated design discussion. The corpus includes Sun
 Microsystems math, Arm MIT math/data, Lynn Ochs smoothsort, Ville Laurikari
@@ -215,7 +203,7 @@ the inventories, including the 19 Clang resource headers in the SDK. It
 never opens a path from the notice text. For dlmalloc the comparison covers
 only the excerpt above.
 
-The separate SHA-256 pin covers all 118 assignments. To reproduce it,
+The separate SHA-256 pin covers all 120 assignments. To reproduce it,
 write one line per path containing the block's lowercase SHA-256, one
 space, the exact UTF-8 path and LF. Sort the lines by byte value and hash
 their concatenation. Reordering groups preserves these assignments.

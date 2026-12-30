@@ -1,5 +1,11 @@
 # Manyan 0.33.2 Linux runtime audit
 
+> This is a record about the Linux executables of Manyan 0.33.2, which
+> versions of Chisel up to 0.9.37 download. Chisel now takes 0.38.2, whose
+> archives bring the author's own `THIRD-PARTY-NOTICES`, and no longer runs
+> this audit. The workflow, scripts and evidence named here are at commit
+> [`2939470`](https://github.com/toiroakr/chisel/tree/2939470e886847ce19601cc732439a800944a6b5).
+
 The read-only audit compares the Linux Manyan executables pinned by Chisel
 with selected static archives from the x64 and ARM64 Ubuntu runner package
 versions investigated in [#543](https://github.com/toiroakr/chisel/issues/543#issuecomment-8026101017).
@@ -62,7 +68,7 @@ variants `strcasecmp_l.c` and `strncase_l.c` include `strcasecmp.c` and
 members here. The six headers cover tunables, hashing, collation, file
 change detection, locking and loop unrolling.
 `tsearch.o` contains matching tree traversal functions on both targets.
-The [audit script](../scripts/observe-manyan-linux-runtime.py) lists the
+The [audit script](https://github.com/toiroakr/chisel/blob/2939470e886847ce19601cc732439a800944a6b5/scripts/observe-manyan-linux-runtime.py) lists the
 comparison paths in `FUNCTION_NOTICES`. It checks the member sets separately
 from the source text. A matching name and object range cannot establish
 which source revision or header the original compiler used.
@@ -414,7 +420,7 @@ provenance, or determine redistribution terms. The descriptor checks use
 pinned hashes and the listed payload hashes. The audit does not verify the
 descriptors' OpenPGP signatures.
 
-The [Manyan Linux runtime audit workflow](../.github/workflows/manyan-linux-runtime-audit.yml)
+The [Manyan Linux runtime audit workflow](https://github.com/toiroakr/chisel/blob/2939470e886847ce19601cc732439a800944a6b5/.github/workflows/manyan-linux-runtime-audit.yml)
 downloads from the [Ubuntu snapshot archive](https://snapshot.ubuntu.com/)
 and the [Manyan upstream release](https://github.com/soasme/manyan/releases/tag/v0.33.2).
 It retains the JSON evidence for each architecture. Reproduction from the
@@ -789,7 +795,7 @@ Both upstream [x64](https://github.com/soasme/manyan/actions/runs/51010496171/jo
 and [ARM64](https://github.com/soasme/manyan/actions/runs/51010496171/job/157485389195)
 logs show a final static build with profile use enabled. GCC reported a
 missing profile for each of the two translation units. The
-[relink check](../scripts/manyan_relink.py) uses an empty profile location
+[relink check](https://github.com/toiroakr/chisel/blob/2939470e886847ce19601cc732439a800944a6b5/scripts/manyan_relink.py) uses an empty profile location
 and requires that diagnostic on each compilation. It uses the unmodified
 Manyan 0.33.2 sources, before any Windows patch.
 
@@ -946,7 +952,7 @@ provenance, and the comparison excludes objects requiring relocation.
 
 Subtract the archive and member pairs in `linkedText` and `matchingObjects`
 from `selectedMembers` in the [reference reports](https://github.com/toiroakr/chisel/actions/runs/51995721072).
-On each target the same 22 members remain. [The check](../scripts/manyan_static_data.py)
+On each target the same 22 members remain. [The check](https://github.com/toiroakr/chisel/blob/2939470e886847ce19601cc732439a800944a6b5/scripts/manyan_static_data.py)
 reads their nonempty object and TLS definitions and finds a unique
 output symbol with the same name, type and size. For TLS symbols, add the
 TLS segment base to the symbol value before looking up section bytes.
@@ -1140,7 +1146,7 @@ included with the data objects.
 
 ### Replaying the GCC exception handling sections
 
-The [unwind comparison](../scripts/manyan_unwind.py) reads three members
+The [unwind comparison](https://github.com/toiroakr/chisel/blob/2939470e886847ce19601cc732439a800944a6b5/scripts/manyan_unwind.py) reads three members
 of each pinned Ubuntu `libgcc_eh.a`: `unwind-dw2.o`, `unwind-dw2-fde-dip.o`
 and `unwind-c.o`. The comparison includes cold and exit code where present.
 It uses the section addresses from the [initial comparison](https://github.com/toiroakr/chisel/issues/543#issuecomment-8075503605).
@@ -1262,7 +1268,7 @@ registration. I checked each slot against its target value.
 The source candidate is `gcc-13.3.0/libgcc/crtstuff.c`
 (SHA-256 `aae037dc5d57342cfad14bbd951fd68527a0521d3196f6909cbfe7f03540818b`).
 It defines all four routines and credits Ron Guilmette. The audit checks
-its leading comment against the source in both snapshots. The [startup check](../scripts/manyan_startup.py) replays the text
+its leading comment against the source in both snapshots. The [startup check](https://github.com/toiroakr/chisel/blob/2939470e886847ce19601cc732439a800944a6b5/scripts/manyan_startup.py) replays the text
 relocations and checks both array entries during the Linux audit. It also
 compares the glibc entry, initializer, finalizer and constant below. These
 four loose objects are excluded from the archive counts. The check
@@ -1309,7 +1315,7 @@ Ubuntu packages and source descriptors by their names or hashes. These
 packages are comparison inputs. Matching bytes alone cannot establish
 which package the upstream build used.
 
-The read-only audit regenerates the [reviewed summary](../scripts/manyan-linux-runtime-evidence.json).
+The read-only audit regenerates the [reviewed summary](https://github.com/toiroakr/chisel/blob/2939470e886847ce19601cc732439a800944a6b5/scripts/manyan-linux-runtime-evidence.json).
 For `reportSha256`, take the Python report before the workflow adds
 `architecture` and `sourceCommit`, sort `matches` and `readOnlyObjects` independently
 by archive, member, symbol and length, and serialize with Python's

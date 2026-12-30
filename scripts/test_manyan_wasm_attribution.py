@@ -27,7 +27,9 @@ def ar_entry(name, data):
 
 # Independent literal selection from run 51531212666, raw map artifact
 # 17745368708 (SHA-256 50efb7624ba915f37b28b786a63fb3ba5495fdb484501e75bd96d2b612078c3b).
-# Not derived from the production inventory or its digest.
+# Not derived from the production inventory or its digest. Manyan 0.38.2 also
+# selects atoll, emscripten_memmove, ferror, getc, getcwd, log10, readlink,
+# realpath, sscanf and vsscanf, read off its link map with the same SDK image.
 EXPECTED_TRACE_MEMBERS = {
     'libc.a': (
         '_Exit__1.o',
@@ -65,6 +67,7 @@ EXPECTED_TRACE_MEMBERS = {
         'atexit.o',
         'atoi.o',
         'atol.o',
+        'atoll.o',
         'bsearch.o',
         'clock.o',
         'clock_gettime.o',
@@ -77,6 +80,7 @@ EXPECTED_TRACE_MEMBERS = {
         'dup2.o',
         'emscripten_get_heap_size.o',
         'emscripten_memcpy.o',
+        'emscripten_memmove.o',
         'emscripten_memset.o',
         'emscripten_mmap.o',
         'emscripten_time.o',
@@ -87,6 +91,7 @@ EXPECTED_TRACE_MEMBERS = {
         'fabsl.o',
         'fclose.o',
         'fcntl.o',
+        'ferror.o',
         'fflush.o',
         'fileno.o',
         'floatscan.o',
@@ -104,7 +109,9 @@ EXPECTED_TRACE_MEMBERS = {
         'ftell.o',
         'ftruncate.o',
         'fwrite.o',
+        'getc.o',
         'getchar.o',
+        'getcwd.o',
         'getdelim.o',
         'getenv.o',
         'getline.o',
@@ -134,6 +141,7 @@ EXPECTED_TRACE_MEMBERS = {
         'llround.o',
         'localtime.o',
         'log.o',
+        'log10.o',
         'log_data.o',
         'lseek.o',
         'madvise.o',
@@ -164,6 +172,8 @@ EXPECTED_TRACE_MEMBERS = {
         'qsort_nr.o',
         'raise.o',
         'read.o',
+        'readlink.o',
+        'realpath.o',
         'regcomp.o',
         'regexec.o',
         'remove.o',
@@ -186,6 +196,7 @@ EXPECTED_TRACE_MEMBERS = {
         'sin.o',
         'snprintf.o',
         'sprintf.o',
+        'sscanf.o',
         'stat.o',
         'stderr.o',
         'stdin.o',
@@ -227,6 +238,7 @@ EXPECTED_TRACE_MEMBERS = {
         'vprintf.o',
         'vsnprintf.o',
         'vsprintf.o',
+        'vsscanf.o',
         'waitpid.o',
         'wasi-helpers.o',
         'wcrtomb.o',
@@ -291,11 +303,11 @@ class UpstreamSourceTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         members, headers, js, _ = audit.checked_inventory(root / "docs/audit")
         pins = audit.upstream_files(members, headers, js)
-        self.assertEqual(len(pins), 356)
-        self.assertEqual(sum(size for size, _ in pins.values()), 1635399)
+        self.assertEqual(len(pins), 366)
+        self.assertEqual(sum(size for size, _ in pins.values()), 1645870)
         encoded = json.dumps(pins, sort_keys=True, separators=(",", ":")).encode()
         self.assertEqual(hashlib.sha256(encoded).hexdigest(),
-                         "2b863f9bf0c561c6d99142a3bc104e559bb6c60ac6054afb53b4cc7870989ef7")
+                         "5798014937317fcb02059608e601f6e109b14d4787f1c0e4fa391399d0c92b31")
         self.assertEqual(audit.UPSTREAM_ARCHIVE, observe.UPSTREAM_ARCHIVE)
         self.assertEqual(audit.SDK_REVISION, observe.SDK_REVISION)
         self.assertEqual(audit.fingerprint((audit.SDK_REVISION + "\n").encode()),
@@ -339,7 +351,7 @@ class NoticeAttributionTests(unittest.TestCase):
     def test_exact_groups_and_independent_path_bindings(self):
         raw = audit.NOTICE_PATH.read_bytes()
         blocks = audit.attribution_blocks(raw)
-        self.assertEqual(len(blocks), 118)
+        self.assertEqual(len(blocks), 120)
         self.assertEqual(len(set(blocks.values())), 90)
         first = b"/emsdk/upstream/lib/clang/24/include/__stdarg___gnuc_va_list.h"
         other = b"/emsdk/upstream/lib/clang/24/include/__stdarg___va_copy.h"
@@ -477,8 +489,8 @@ class AuditTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         rows, _, _, _ = audit.checked_inventory(repo / "docs/audit")
         traced, mapped, trace, link_map = expected_linker_evidence()
-        self.assertEqual(len(traced), 231)
-        self.assertEqual(len(mapped), 218)
+        self.assertEqual(len(traced), 241)
+        self.assertEqual(len(mapped), 228)
         self.assertEqual({(r["archive"], r["member"]) for r in rows}, traced)
         self.assertEqual({(r["archive"], r["member"]) for r in rows if r["mapObserved"]}, mapped)
         self.assertEqual(audit.traced_members(trace), traced)
@@ -564,7 +576,7 @@ class AuditTests(unittest.TestCase):
 
     def test_packaged_notice_exact_bytes_and_negative_cases(self):
         self.assertEqual(audit.NOTICE_PIN, (
-            151454, "166bc9646ff20bd20c957aa507eb4a06f4bae4e8cd8c936ae279dcc8d55b1788"))
+            151533, "4e1e8fdeb479d109ecafe7eb141a4bc731643043be8c2d3107d1aeff978b5431"))
         repo = Path(__file__).resolve().parents[1]
         inventory = repo / "docs/audit"
         notice = repo / "licenses/emscripten-7.0.0-manyan-wasm.txt"
@@ -608,7 +620,7 @@ class AuditTests(unittest.TestCase):
         rows, _, _, _ = audit.checked_inventory(Path(__file__).parents[1]/"docs/audit")
         traced, mapped, trace, link_map = expected_linker_evidence()
         self.assertEqual(audit.verify_members(rows, trace, link_map), traced)
-        self.assertEqual(len(mapped), 218)
+        self.assertEqual(len(mapped), 228)
         first = trace.splitlines()[0]
         changed = first[:first.index(b"(")] + b"(forged.o)"
         with self.assertRaises(ValueError):

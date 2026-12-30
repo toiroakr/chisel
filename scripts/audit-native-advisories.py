@@ -92,19 +92,20 @@ def identities(root):
             raise ValueError(f"Missing or invalid commit: {name}")
         add(scope, name, {"commit": digest})
 
-    manyan = json.loads((root / "scripts/manyan-source.json").read_text())
-    package("runtime", "npm", "@soasme/manyan", manyan["version"])
-    commit("runtime", "Manyan upstream", manyan["sourceCommit"])
-    # Windows runs the author's newer wheel, pinned by the downloader.
-    windows = re.findall(r'^export const manyanWindowsVersion = "([^"]*)";$',
-                         (root / "src/manyan-download.ts").read_text(), re.M)
-    if len(windows) != 1:
-        raise ValueError("Expected one Windows Manyan version")
-    package("runtime", "PyPI", "manyan", windows[0])
-    commit("runtime", "Manyan upstream", SOURCE_COMMITS.get(("manyan", windows[0])))
+    # The npm fallback, the upstream archives and the Windows wheels share one version.
+    versions = re.findall(r'^export const manyanVersion = "([^"]*)";$',
+                          (root / "src/manyan-download.ts").read_text(), re.M)
+    if len(versions) != 1:
+        raise ValueError("Expected one Manyan version")
+    if json.loads((root / "package.json").read_text())["dependencies"]["@soasme/manyan"] != versions[0]:
+        raise ValueError("The npm and native Manyan versions differ")
+    manyan = SOURCE_COMMITS.get(("manyan", versions[0]))
+    package("runtime", "npm", "@soasme/manyan", versions[0])
+    package("runtime", "PyPI", "manyan", versions[0])
+    commit("runtime", "Manyan upstream", manyan)
     try:
         check_pins(root / "scripts/observe-manyan-wasm.py",
-                   REVISION=manyan["sourceCommit"], SDK_REVISION=WASM_SDK_COMMIT)
+                   REVISION=manyan, SDK_REVISION=WASM_SDK_COMMIT)
         check_pins(root / "scripts/verify-manyan-wasm-attribution.py", SDK_REVISION=WASM_SDK_COMMIT)
         commit("wasm-toolchain", "Emscripten upstream", WASM_SDK_COMMIT)
     except (ValueError, SyntaxError, OSError) as exc:
@@ -209,6 +210,7 @@ def main():
         "coverageLimitations": [
             "Package/commit queries are limited to indexed advisories.",
             "A ziglang packaging query does not cover all embedded compiler/runtime source.",
+            "The libraries built into the Manyan executables (see their THIRD-PARTY-NOTICES) are not queried.",
             "No claim of complete native linked or header-level vulnerability coverage.",
         ],
     }, indent=2) + "\n")

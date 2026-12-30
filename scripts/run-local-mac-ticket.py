@@ -198,7 +198,7 @@ def execute(ticket, toolchain, results):
             step([npm, "ci"], "npm-ci")
             step([npm, "run", "prepare:manyan"], "prepare-manyan")
             # Never derive an executable path from npm or PR log text.
-            manyan = home / "manyan-cache/0.33.2/macos-arm64/manyan"
+            manyan = home / "manyan-cache/0.38.2/macos-arm64/manyan"
             if manyan.resolve(strict=True) != manyan or not os.access(manyan, os.X_OK):
                 raise ValueError("Unexpected managed Manyan path or mode")
             manyan_identity = observe_managed_binary(manyan)

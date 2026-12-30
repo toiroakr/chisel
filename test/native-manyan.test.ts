@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { manyanBinary } from "../src/native-manyan.js";
 import { manyanVersion, nativeTarget, prepareNativeManyan } from "../src/manyan-download.js";
 import { check } from "../src/manyan-check.js";
@@ -11,6 +12,7 @@ import { runIsolated } from "../src/isolated.js";
 import { wheel } from "./support/wheel.js";
 
 const windowsFiles = ["LICENSE", "THIRD-PARTY-NOTICES", "cygwin1.dll", "manyan.exe"];
+const unixFiles = ["LICENSE", "THIRD-PARTY-NOTICES", "manyan"];
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 const target = nativeTarget();
@@ -23,10 +25,7 @@ it("selects the native executable prepared for this platform, while allowing an 
       expect(binary).toBeDefined();
       expect(basename(binary!)).toBe(target.executable);
       if (process.platform === "win32") expect((await readdir(dirname(binary!))).sort()).toStrictEqual(windowsFiles);
-      if (process.platform === "linux") {
-        const runtime = await readFile(join(dirname(binary!), "manyan-linux-runtime-946ca6a9b3bf.txt"));
-        expect(runtime.equals(await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url)))).toBe(true);
-      }
+      else expect((await readdir(dirname(binary!))).sort()).toStrictEqual(unixFiles);
       const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
       expect(await prepareNativeManyan({ fetcher })).toBe(binary);
       expect(fetcher).not.toHaveBeenCalled();
@@ -76,40 +75,53 @@ it("rejects an incomplete Manyan installation offline without replacing its cont
   } finally { await rm(cache, { recursive: true, force: true }); }
 });
 
-it.each(["arm64", "x64"] as const)("migrates Linux %s runtime notices offline and refuses a corrupt copy", async arch => {
-  const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-linux-"));
-  const bytes = Buffer.from("fixture");
-  const files = { manyan: createHash("sha256").update(bytes).digest("hex"), LICENSE: nativeTarget("linux", arch)!.files.LICENSE! };
-  const linux = { ...nativeTarget("linux", arch)!, files };
-  const directory = join(cache, manyanVersion, linux.suffix);
-  const binary = join(directory, "manyan");
-  const notice = join(directory, "manyan-linux-runtime-946ca6a9b3bf.txt");
-  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
-  const prepare = () => prepareNativeManyan({ target: linux, cache, fetcher });
-  try {
-    await mkdir(directory, { recursive: true });
-    await writeFile(binary, bytes);
-    await writeFile(join(directory, "LICENSE"), await readFile(new URL("../licenses/manyan.txt", import.meta.url)));
-    const initial = await stat(binary, { bigint: true });
-    expect(await Promise.all([prepare(), prepare()])).toEqual([binary, binary]);
-    if (process.platform !== "win32") {
-      await chmod(binary, 0o600);
-      await prepare();
-      const ready = await stat(binary, { bigint: true });
-      expect(ready.mode & 0o7777n).toBe(0o755n);
-      await prepare();
-      expect((await stat(binary, { bigint: true })).ctimeNs).toBe(ready.ctimeNs);
-    }
-    const packaged = await readFile(new URL("../licenses/manyan-linux-runtime.txt", import.meta.url));
-    expect((await readFile(notice)).equals(packaged)).toBe(true);
-    packaged[0] = packaged[0]! ^ 1;
-    await writeFile(notice, packaged);
-    await expect(prepare()).rejects.toThrow("Invalid Manyan source notice");
-    expect((await readFile(notice)).equals(packaged)).toBe(true);
-    expect(await stat(binary, { bigint: true })).toMatchObject({ dev: initial.dev, ino: initial.ino, mtimeNs: initial.mtimeNs });
-    expect(fetcher).not.toHaveBeenCalled();
-  } finally { await rm(cache, { recursive: true, force: true }); }
-});
+/** A Unix target whose archive holds the test's own files under the author's names. */
+function unixFixture(platform: "darwin" | "linux", arch: "arm64" | "x64") {
+  const official = nativeTarget(platform, arch)!;
+  const contents = Object.fromEntries(unixFiles.map(name => [name, Buffer.from(`test ${name}`)]));
+  const blocks = unixFiles.flatMap(name => {
+    const header = Buffer.alloc(512), content = contents[name]!;
+    header.write(`manyan-${manyanVersion}-${official.suffix}/${name}`);
+    header.write(content.length.toString(8).padStart(11, "0"), 124);
+    header.write("0", 156);
+    return [header, content, Buffer.alloc(512 - content.length % 512)];
+  });
+  const archive = gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+  const target = { ...official, archiveHash: sha(archive), size: archive.length,
+    files: Object.fromEntries(unixFiles.map(name => [name, sha(contents[name]!)])) };
+  return { target, contents, archive };
+}
+
+it.each([["linux", "arm64"], ["linux", "x64"], ["darwin", "arm64"], ["darwin", "x64"]] as const)(
+  "installs the author's notices beside the %s %s executable and refuses a changed one", async (platform, arch) => {
+    const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-unix-"));
+    try {
+      expect(Object.keys(nativeTarget(platform, arch)!.files).sort()).toStrictEqual(unixFiles);
+      const { target, contents, archive } = unixFixture(platform, arch);
+      const fetcher = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(archive)));
+      const prepare = () => prepareNativeManyan({ target, cache, fetcher });
+      const [binary, other] = await Promise.all([prepare(), prepare()]);
+      expect(other).toBe(binary);
+      const directory = dirname(binary!);
+      expect((await readdir(directory)).sort()).toStrictEqual(unixFiles);
+      const downloads = fetcher.mock.calls.length;
+      if (process.platform !== "win32") {
+        await chmod(binary!, 0o600);
+        await prepare();
+        const ready = await stat(binary!, { bigint: true });
+        expect(ready.mode & 0o7777n).toBe(0o755n);
+        await prepare();
+        expect((await stat(binary!, { bigint: true })).ctimeNs).toBe(ready.ctimeNs);
+      }
+      for (const name of unixFiles) {
+        await writeFile(join(directory, name), "changed");
+        await expect(prepare()).rejects.toThrow("Invalid Manyan cache");
+        await writeFile(join(directory, name), contents[name]!);
+      }
+      expect(await prepare()).toBe(binary);
+      expect(fetcher).toHaveBeenCalledTimes(downloads);
+    } finally { await rm(cache, { recursive: true, force: true }); }
+  });
 
 it.each(["arm64", "x64"] as const)("installs the Windows %s wheel's files together and refuses a changed one", async arch => {
   const cache = await mkdtemp(join(tmpdir(), "chisel-manyan-wheel-"));

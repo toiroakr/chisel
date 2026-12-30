@@ -58,19 +58,25 @@ records the observed symbols and outstanding header review. The header
 index is supporting evidence. These files do not establish complete
 attribution or authorize a new release.
 
-## Linux Manyan executables
+## Linux and macOS Manyan executables
 
-The [supplemental notices](manyan-linux-runtime.txt) accompany the Linux
-Manyan 0.33.2 downloads. They include glibc 2.39 and GCC 13.3.0 license
-texts, the GCC Runtime Library Exception and both source packages' copyright
-files. The [audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-linux-runtime-audit.md) records the Ubuntu
+Chisel takes Manyan 0.38.2 from the author's release archives. Each brings
+its own `LICENSE` and `THIRD-PARTY-NOTICES`, which cover the libraries built
+into the executable (glibc, c-ares, OpenSSL, curl, libarchive and zlib on
+Linux; OpenSSL, curl, libarchive and zlib on macOS). Chisel checks both files
+against pinned digests and keeps them beside the executable.
+
+The [supplemental notices](manyan-linux-runtime.txt) are for the Linux
+Manyan 0.33.2 executables that earlier versions of Chisel downloaded. They
+include glibc 2.39 and GCC 13.3.0 license texts, the GCC Runtime Library
+Exception and both source packages' copyright files. The
+[audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-linux-runtime-audit.md) records the Ubuntu
 snapshots and the limits of the archive matches. The texts preserve upstream
 wording, including historical version references in the packaging files.
-Applicability of exceptions and source or relinking obligations remains open.
 
 ## Manyan WASM fallback
 
-The fixed upstream Manyan 0.33.2 npm WASM and generated JavaScript were
+The fixed upstream Manyan 0.38.2 npm WASM and generated JavaScript were
 reproduced in the recorded Emscripten 7.0.0 SDK image. This package includes the
 [observed attribution corpus](emscripten-7.0.0-manyan-wasm.txt). The [attribution audit](https://github.com/toiroakr/chisel/blob/main/docs/manyan-wasm-attribution.md)
 records exact observed archive members, source and header evidence, and
