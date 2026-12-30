@@ -3,11 +3,9 @@
 `check` remains the required aggregate status. Every PR still runs the Node
 version matrix (typecheck and tests), Changeset validation, and the existing Lean
 policy. For native tests, the default is full coverage: Linux x64/ARM64,
-macOS x64/ARM64 and Windows x64/ARM64, including both independent Linux
-reproductions of Windows Manyan and execution of the exact verified build.
-Unix Manyan and Z3 use one job per architecture, with shared checkout and Node
-setup; Unix does not depend on the Windows build. Windows retains native
-Manyan and the Z3 lifecycle fixture. Main pushes and manual dispatches always
+macOS x64/ARM64 and Windows x64/ARM64. Manyan and Z3 use one job per
+architecture, with shared checkout and Node setup. Windows downloads the
+official builds and also runs the Z3 lifecycle fixture. Main pushes and manual dispatches always
 run the full matrix.
 
 A PR can omit the dedicated native platform jobs only if its entire diff consists of reviewed

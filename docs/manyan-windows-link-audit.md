@@ -1,5 +1,11 @@
 # Windows Manyan selected archive evidence
 
+> This is a record about the executables in the `manyan-v0.33.2-zig.2` release,
+> which earlier versions of Chisel download. Chisel now takes the author's
+> official build on Windows and no longer builds its own. The scripts and
+> pins named here are at [the last commit that held them](https://github.com/toiroakr/chisel/blob/c7b514462c0414d47abfc3452768d9f121af8f4b/scripts/build-manyan-windows.py);
+> check that commit out to run a command below.
+
 The existing Windows Manyan tag is immutable. Do not mutate or replace any of
 its assets. This opt-in **audit-only** command records stronger evidence for
 issue #543; it does not change the manifest, build flags, normal release

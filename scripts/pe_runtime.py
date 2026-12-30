@@ -267,3 +267,48 @@ def crt_code_fixups(binary, arch, rva, size, body, link_map):
         addend = crt_code_addend(arch, kind, raw[offset:offset + 4], linked[offset:offset + 4], rva + offset, target)
         records.append([offset, kind, name, owner, target, addend])
     return records
+
+
+def archive_members(data, *, full_paths=False):
+    if data[:8] != b"!<arch>\n":
+        raise ValueError("Expected a regular Zig COFF archive")
+    pos = 8
+    names = {}
+    for expected in (b"/", b"/", b"//"):
+        header, part, pos = entry(data, pos)
+        if header != expected:
+            raise ValueError("Unexpected Zig archive layout")
+    table = part.removesuffix(b"\n")
+    offset = 0
+    while offset < len(table):
+        end = table.index(b"\0", offset)
+        name = table[offset:end] if full_paths else table[offset:end].split(b"/")[-1]
+        if not name.endswith(b".obj"):
+            raise ValueError("Invalid object path in Zig archive")
+        names[b"/" + str(offset).encode()] = name.decode("ascii")
+        offset = end + 1
+    seen = set()
+    while pos < len(data):
+        header, body, pos = entry(data, pos)
+        if header not in names:
+            raise ValueError("Invalid archive name offset")
+        seen.add(header)
+        yield names[header], body
+    if seen != names.keys():
+        raise ValueError("Unused archive name")
+
+
+def entry(data, pos):
+    header = data[pos:pos + 60]
+    if (len(header) != 60 or header[-2:] != b"`\n"
+            or not header[48:58].strip().isdigit()):
+        raise ValueError("Unexpected Zig archive layout")
+    size = int(header[48:58])
+    pos += 60
+    part = data[pos:pos + size]
+    pos += size + size % 2
+    if len(part) != size or pos > len(data):
+        raise ValueError("Truncated archive member")
+    if size % 2 and data[pos - 1:pos] != b"\n":
+        raise ValueError("Unexpected archive padding")
+    return header[:16].rstrip(), part, pos

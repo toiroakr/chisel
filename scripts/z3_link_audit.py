@@ -22,10 +22,9 @@ import sys
 import tarfile
 import uuid
 
-from manyan_zig_text import archive_members as coff_members
 from pe_runtime import (
-    arm64_relocation_matches, canonical_sha256, coff_sections, crt_code_fixups,
-    interval_locator, map_rows, runtime_ranges,
+    archive_members as coff_members, arm64_relocation_matches, canonical_sha256, coff_sections,
+    crt_code_fixups, interval_locator, map_rows, runtime_ranges,
 )
 
 MEMBER = re.compile(r"^lld-link: Loaded ([^()]+)\(([^()]+)\) for (.+)$")

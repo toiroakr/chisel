@@ -18,7 +18,8 @@ and for the upstream commits recorded in the audit. The `wasm-toolchain`
 query covers the Emscripten source revision used in the [Manyan WASM
 reproduction](manyan-wasm-attribution.md). The audit compares that pin
 with both WASM scripts and checks the reproduction's Manyan revision
-against the native manifest. A WASM pin mismatch fails the scan and
+against `scripts/manyan-source.json`. The official Windows Manyan wheel is
+queried under its own version and the commit its PyPI attestation names. A WASM pin mismatch fails the scan and
 leaves a diagnostic alongside the other query results. A commit query cannot cover the full SDK
 image or identify every library linked into the published WASM.
 
@@ -64,13 +65,14 @@ authorization.
 
 ### Zig advisory identities
 
-Each Windows cross-build has two separate OSV queries, one for the
+Each pinned Zig toolchain has two separate OSV queries, one for the
 `ziglang` Python distribution and one for the reviewed upstream Zig commit.
 The audit requires the Linux x64 wheel digest in that version's requirement
 and a source mapping. A toolchain upgrade needs a new review of both.
 For Z3 see [the Zig 0.15.2 source inventory](z3-native-sbom.md).
 
-For Windows Manyan the [0.17.1 tag](https://codeberg.org/ziglang/zig/src/tag/0.17.1)
+Zig 0.17.1 builds the Windows test fixture, and built the Windows Manyan of
+earlier releases. Its [0.17.1 tag](https://codeberg.org/ziglang/zig/src/tag/0.17.1)
 resolves through annotated tag `4fe56ac80cdd98e7cfb267acfebaaf9fc5255279`
 to [be248cc1](https://codeberg.org/ziglang/zig/commit/be248cc1fdc3cc654f9ec8ba68514bcb93b204fe).
 To repeat the comparison, resolve both refs with
@@ -110,7 +112,8 @@ from the package's release commit.
 | File to verify | Evidence and instructions |
 | --- | --- |
 | Chisel npm tarball | [Compare the signed SPDX predicate with the release job's inventory](package-sbom.md#verify-the-signed-artifact), including packaged notices. |
-| Windows Manyan executable | [Verify the immutable release, asset and build provenance](windows-manyan-sbom.md#online-exact-windows-manyan-release), then verify the SPDX observation of the same bytes. |
+| Windows Manyan executable | Chisel takes it from the author's PyPI wheel; check its [PyPI attestation](https://pypi.org/project/manyan/0.38.2/#files) and the digests in [`src/manyan-download.ts`](../src/manyan-download.ts). |
+| Windows Manyan executable of an earlier Chisel release | [Verify the immutable release, asset and build provenance](windows-manyan-sbom.md#online-exact-windows-manyan-release), then verify the SPDX observation of the same bytes. |
 | Linux or macOS Manyan or Z3 executable | [Verify the extracted executable](managed-unix-sbom.md#consumer-verification) for the installed version and architecture. Chisel signs the observation. The original build belongs to the upstream project. |
 
 The dependency audit and a PR's unsigned inventory cannot establish that

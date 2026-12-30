@@ -71,14 +71,12 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p test_build_z3_windows.py
       - run: python3 -m unittest discover -s scripts -p test_z3_native_sbom.py
       - run: python3 -m unittest discover -s scripts -p test_z3_link_audit.py
-      - run: python3 -m unittest discover -s scripts -p test_publish_manyan_windows.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_link_audit.py
+      - run: python3 -m unittest discover -s scripts -p test_pe_runtime.py
+      - run: python3 -m unittest discover -s scripts -p test_manyan_source.py
+      - run: python3 -m unittest discover -s scripts -p test_release_workflow.py
       - name: Require system OpenSSH for real ticket signature tests
         run: test -x /usr/bin/ssh-keygen
       - run: python3 -m unittest discover -s scripts -p test_local_mac_worker.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_native_sbom.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_header_audit.py
-      - run: python3 -m unittest discover -s scripts -p test_manyan_stdarg_observation.py
       - run: python3 -m unittest discover -s scripts -p "test_manyan_wasm_*.py"
       - name: Verify pinned Windows Z3 notices and release safeguards
         if: matrix.node == '26.13.1'
@@ -97,112 +95,6 @@ jobs:
           node --import tsx --test scripts/test-check-render.mjs
       - run: node --test scripts/test-check-mise-node.mjs
       - run: npm run check
-
-  manyan-windows-build:
-    needs: native-plan
-    if: needs.native-plan.outputs.native == 'true'
-    name: Reproduce Windows Manyan (${{ matrix.replica }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        replica: [a, b]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Reproduce both pinned Windows binaries (release host)
-        run: |
-          python -m venv "$RUNNER_TEMP/manyan-zig"
-          "$RUNNER_TEMP/manyan-zig/bin/python" -m pip install --require-hashes -r scripts/zig-requirements.txt
-          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-cache" ZIG_LOCAL_CACHE_DIR="$RUNNER_TEMP/manyan-zig-local" "$RUNNER_TEMP/manyan-zig/bin/python" scripts/build-manyan-windows.py --out-dir dist-manyan --audit-dir "$RUNNER_TEMP/manyan-link-audit" --replica "${{ matrix.replica }}" --header-audit-dir "$RUNNER_TEMP/manyan-header-audit"
-          python3 scripts/manyan_header_audit.py --evidence-dir "$RUNNER_TEMP/manyan-header-audit" --notice-file licenses/zig-0.17.1-manyan-headers.txt --expected-commit "$GITHUB_SHA" --supplement "$RUNNER_TEMP/manyan-header-notices.txt"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: manyan-header-failure-${{ matrix.replica }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/manyan-header-audit
-          if-no-files-found: warn
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: manyan-link-audit-${{ matrix.replica }}
-          path: ${{ runner.temp }}/manyan-link-audit
-          if-no-files-found: error
-          overwrite: true # Actions artifacts only, not GitHub release assets
-          retention-days: 7
-      # Preserve audit diagnostics without treating failed evidence as verified.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: manyan-link-audit-failure-${{ matrix.replica }}
-          path: ${{ runner.temp }}/manyan-link-audit
-          if-no-files-found: warn
-          overwrite: true # Actions artifacts only
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.replica == 'a'
-        with:
-          name: manyan-windows-verified
-          path: dist-manyan/*.exe
-          overwrite: true # replace only the temporary CI output on full reruns
-          if-no-files-found: error
-          retention-days: 7
-
-  manyan-sbom:
-    name: Verify Windows Manyan SBOMs from both builds
-    needs: [native-plan, manyan-windows-build]
-    if: needs.native-plan.outputs.native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manyan-windows-verified
-          path: dist-manyan
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manyan-link-audit-a
-          path: link-evidence-a
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manyan-link-audit-b
-          path: link-evidence-b
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: "mise.toml"
-          package-manager-cache: false
-      - name: Generate unsigned SPDX for the exact x64 and ARM64 executables
-        run: |
-          set -euo pipefail
-          python3 scripts/manyan-native-sbom.py create --candidate dist-manyan --audit-a link-evidence-a --audit-b link-evidence-b --commit "$GITHUB_SHA" --out native-sbom
-          python3 - <<'PYTHON'
-          import hashlib, json, pathlib
-          manifest = json.loads(pathlib.Path("src/manyan-windows.json").read_text())
-          for target in manifest["targets"].values():
-              name = target["name"]
-              data = (pathlib.Path("dist-manyan") / name).read_bytes()
-              doc = json.loads((pathlib.Path("native-sbom") / (name + ".spdx.json")).read_text())
-              file, = doc["files"]
-              pins = [c["checksumValue"] for c in file["checksums"] if c["algorithm"] == "SHA256"]
-              if file["fileName"] != "./" + name or pins != [hashlib.sha256(data).hexdigest()]:
-                  raise ValueError(f"SPDX subject mismatch for {name}")
-              print(f"Verified {name} SHA256 {pins[0]} against the unsigned SPDX")
-          PYTHON
-
-      - name: Validate both actual SPDX documents and independent PE fixtures
-        run: |
-          set -euo pipefail
-          PYTHONPATH=scripts python3 -c 'from test_manyan_native_sbom import write_schema_fixtures; from pathlib import Path; write_schema_fixtures(Path("fixture-sbom"))'
-          for doc in native-sbom/*.spdx.json fixture-sbom/*.spdx.json; do
-            bash scripts/spdx/check.sh "$doc"
-          done
 
   native-windows:
     needs: native-plan
@@ -366,7 +258,7 @@ jobs:
 
   # The ruleset requires a status named `check`, which the matrix jobs above no longer report.
   check:
-    needs: [native-plan, test, manyan-windows-build, manyan-sbom, native-windows, native-unix, changeset, lean]
+    needs: [native-plan, test, native-windows, native-unix, changeset, lean]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -374,8 +266,6 @@ jobs:
           PLAN: ${{ needs.native-plan.result }}
           NATIVE_REQUIRED: ${{ needs.native-plan.outputs.native }}
           TEST: ${{ needs.test.result }}
-          MANYAN_BUILD: ${{ needs.manyan-windows-build.result }}
-          MANYAN_SBOM: ${{ needs.manyan-sbom.result }}
           WINDOWS: ${{ needs.native-windows.result }}
           UNIX: ${{ needs.native-unix.result }}
           CHANGESET: ${{ needs.changeset.result }}
@@ -391,7 +281,5 @@ jobs:
             false) expected=skipped ;;
             *) echo "Missing or invalid native plan"; exit 1 ;;
           esac
-          test "$MANYAN_BUILD" = "$expected"
-          test "$MANYAN_SBOM" = "$expected"
           test "$WINDOWS" = "$expected"
           test "$UNIX" = "$expected"

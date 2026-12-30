@@ -1,0 +1,11 @@
+{
+  "version": "0.33.2",
+  "sourceCommit": "0f482cce8e8aba5f0dd517e79735b25f690c8a8f",
+  "sources": {
+    "manyan.c": "55b055d02b54a6a5f244167abb05defc13044b8fe2d9095a1bda1bc79b6a357b",
+    "manyan-std.c": "49200fd2c0292aade58522123fa809c44e632af0553fb4ac89b688f10a5e14ff",
+    "manyan.h": "b1a980e6714224e0e03f8bde7cb66416ea7e9ed139d24c0259af60b1cdaa2596",
+    "manyan-std.h": "f8c6dad6ccb8c16ea46104a8eb6b65eb8c16ad7d53924bbfd2d936b372e66cc9",
+    "LICENSE": "f8f2da286645aed0a9132bbabf4c89096ad1f798513a7450dde121d05ab6fd68"
+  }
+}

@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import manyan from "../src/manyan-notices.json" with { type: "json" };
 import z3 from "../src/z3-notices.json" with { type: "json" };
 import { cachedInstallation, reviewedNotices } from "../src/native-notices.js";
 import { prepareZ3 } from "../src/z3-download.js";
@@ -40,21 +39,13 @@ it.each(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", 
   },
 );
 
-it("rejects an empty, duplicated, redirected or rewritten Manyan inventory", () => {
-  const original = manyan.windows, first = original[0]!;
-  expect(reviewedNotices("Manyan Windows", original)).toStrictEqual(original);
+it("rejects an empty, duplicated, redirected or rewritten inventory", () => {
+  const original = z3.windows, first = original[0]!;
+  expect(reviewedNotices("Z3 Windows", original)).toStrictEqual(original);
   for (const pins of [[], original.slice(1), [original[1]!, ...original.slice(1)],
-    ...[{ source: "licenses/zig.txt" }, { cacheName: "other.txt" }, { size: first.size + 1 }, { sha256: hash }]
+    ...[{ source: "licenses/manyan.txt" }, { cacheName: "other.txt" }, { size: first.size + 1 }, { sha256: hash }]
       .map(change => [{ ...first, ...change }, ...original.slice(1)])])
-    expect(() => reviewedNotices("Manyan Windows", pins)).toThrow(/notice inventory/);
-});
-
-it("links each Windows Manyan cache notice in the packaged recovery guide", async () => {
-  const guide = await readFile(new URL("../licenses/README.md", import.meta.url), "utf8");
-  const windows = guide.split(/^## /m).find(section => section.startsWith("Windows Manyan "));
-  expect(windows).toContain(manyan.releaseTag);
-  const links = Array.from(windows?.matchAll(/\]\(([^()\s/]+\.txt)\)/g) ?? [], match => match[1]);
-  expect(links.sort()).toStrictEqual(manyan.windows.map(pin => pin.cacheName).sort());
+    expect(() => reviewedNotices("Z3 Windows", pins)).toThrow(/notice inventory/);
 });
 
 it("accepts a concurrent installation only after rechecking its files", async () => {

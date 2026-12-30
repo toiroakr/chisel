@@ -1,5 +1,12 @@
 # Verify native solver artifacts and retain offline evidence
 
+> The Windows Manyan sections are about the executables in the
+> `manyan-v0.33.2-zig.2` release, which earlier versions of Chisel download.
+> Chisel now takes the author's official wheel from PyPI, whose size and
+> SHA-256 are pinned in [`src/manyan-download.ts`](../src/manyan-download.ts),
+> and no longer builds, signs or publishes its own. The workflows, scripts and
+> pins named here are at commit `c7b514462c0414d47abfc3452768d9f121af8f4b`.
+
 ## What a successful verification means
 
 Keep the exact Chisel version (or reviewed source commit), its downloader
@@ -14,7 +21,7 @@ For Windows Manyan, the existing immutable release has already undergone
 independent byte reproduction and native execution. See the [notice audit
 issue](https://github.com/toiroakr/chisel/issues/543) for unresolved attribution
 constraints. Do not modify that release or infer license clearance from the
-new SBOM. New tags remain blocked until the separate notice review succeeds.
+SBOM.
 
 ## Online: exact Windows Manyan release
 
@@ -22,7 +29,7 @@ With a recent authenticated GitHub CLI, use a clean directory. The following
 is a historical x64 example for the published `manyan-v0.33.2-zig.2` tag.
 For another Chisel version or ARM64, obtain the asset name, release tag,
 size and SHA-256 from that version's reviewed
-[`src/manyan-windows.json`](../src/manyan-windows.json).
+[`src/manyan-windows.json`](https://github.com/toiroakr/chisel/blob/c7b514462c0414d47abfc3452768d9f121af8f4b/src/manyan-windows.json).
 Do not substitute the latest release or an experimental executable.
 
 ```sh
@@ -95,8 +102,8 @@ a network download; stop and recover it from trusted pinned bytes rather
 than weakening checks. Explicit Z3 overrides and executables found on
 PATH are user-managed, not established by Chisel's managed-download pins.
 
-For managed Windows Manyan, keep all twelve files listed in
-[`src/manyan-notices.json`](../src/manyan-notices.json) beside `manyan.exe`.
+For a Chisel version that downloads this release, keep all twelve files listed in
+[`src/manyan-notices.json`](https://github.com/toiroakr/chisel/blob/c7b514462c0414d47abfc3452768d9f121af8f4b/src/manyan-notices.json) beside `manyan.exe`.
 Under `CHISEL_MANYAN_CACHE`, the directory is
 `<releaseTag>/windows-<arch>` (`x64` or `arm64`). These supplemental
 notices come from the matching Chisel package, including its header

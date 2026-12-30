@@ -415,7 +415,7 @@ class RelinkTests(unittest.TestCase):
     def test_source_manifest_rejects_unexpected_paths_before_fetching(self):
         manifest = {"sourceCommit": relink.SOURCE, "sources": {"../outside": ""}}
         with self.assertRaisesRegex(ValueError, "Unexpected Manyan sources"):
-            relink.verified_sources(self.work, {"MANIFEST": manifest})
+            relink.verified_sources(self.work, manifest)
 
     def test_signed_index_must_match_runtime_pins_and_architecture(self):
         for arch, triple in [("amd64", "x86-64"), ("arm64", "aarch64")]:

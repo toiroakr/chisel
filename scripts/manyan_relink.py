@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import manyan_source
 import manyan_static_data
 
 
@@ -38,12 +39,11 @@ def toolchain(arch, index, runtime):
     return debs
 
 
-def verified_sources(work, builder):
-    manifest = builder["MANIFEST"]
+def verified_sources(work, manifest=manyan_source.MANIFEST):
     if manifest["sourceCommit"] != SOURCE or set(manifest["sources"]) != SOURCE_FILES:
         raise ValueError("Unexpected Manyan sources")
     for name, sha in manifest["sources"].items():
-        (work / name).write_bytes(builder["fetch_source"](SOURCE, name, sha))
+        (work / name).write_bytes(manyan_source.fetch_source(SOURCE, name, sha))
     return manifest["sources"]
 
 
@@ -426,7 +426,7 @@ def check_saved(arch, saved, sources, objects, upstream):
 
 def check_export(arch, saved):
     scripts = Path(__file__).resolve().parent
-    manifest = json.loads((scripts.parent / "src/manyan-windows.json").read_bytes())
+    manifest = manyan_source.MANIFEST
     evidence = json.loads((scripts / "manyan-linux-runtime-evidence.json").read_bytes())[arch]
     if manifest["sourceCommit"] != SOURCE:
         raise ValueError("Unexpected Manyan source revision")
@@ -478,7 +478,7 @@ def relink(arch, inputs, snapshot, index, save_relink_inputs=None):
             origin = f"https://snapshot.ubuntu.com/ubuntu/{snapshot}/{Path(path).parent}/"
             data = observer["pinned_file"](deb, pin, origin)
             subprocess.run(["dpkg-deb", "--extract", "-", root], input=data, check=True)
-        sources = verified_sources(work, runpy.run_path(str(scripts / "build-manyan-windows.py")))
+        sources = verified_sources(work)
         triplet = TRIPLETS[arch]
         cc = root / f"usr/bin/{triplet}-gcc-13"
         prefix = root / f"usr/libexec/gcc/{triplet}/13"
