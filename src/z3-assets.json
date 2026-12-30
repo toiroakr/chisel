@@ -36,6 +36,58 @@
       "binaryHash": "925b53d178c6bcc9f6c91ab4a47d6295a991cba710b92328a9ce5aaab35e04cc",
       "member": "z3_solver-5.5.0.0.data/data/bin/z3",
       "executable": "z3"
+    },
+    "win32-x64": {
+      "url": "https://files.pythonhosted.org/packages/f5/f1/400b4895ed28085025af6b2031216af6430fa04755d5b0d008f8e9b1d5ba/z3_solver-5.5.0.0-py3-none-win_amd64.whl",
+      "archiveSize": 17710478,
+      "archiveHash": "da263914d924fae7893d4c85a6fcecfe5fd114a6db44919d38ed7b7ff7efef5c",
+      "binarySize": 19228160,
+      "binaryHash": "565ceabcee90547659368f9a929c6e66a1d42eb194f400eecf6c75daf3ced261",
+      "member": "z3_solver-5.5.0.0.data/data/bin/z3.exe",
+      "executable": "z3.exe",
+      "libraries": [
+        {
+          "member": "z3/lib/msvcp140.dll",
+          "name": "msvcp140.dll",
+          "size": 652136,
+          "hash": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685"
+        },
+        {
+          "member": "z3/lib/vcruntime140.dll",
+          "name": "vcruntime140.dll",
+          "size": 176488,
+          "hash": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0"
+        },
+        {
+          "member": "z3/lib/vcruntime140_1.dll",
+          "name": "vcruntime140_1.dll",
+          "size": 50544,
+          "hash": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63"
+        }
+      ]
+    },
+    "win32-arm64": {
+      "url": "https://files.pythonhosted.org/packages/a8/f3/bb44b0ba358b2f87c94a509dd4993c03f70bd5120959a56c35fbd6572d66/z3_solver-5.5.0.0-py3-none-win_arm64.whl",
+      "archiveSize": 18388209,
+      "archiveHash": "bbd26dcdadf3e40f234fa51680298602831746741edb5346a55b6ee898d2834a",
+      "binarySize": 22272000,
+      "binaryHash": "bc4b403389254b421bf834227acca4ed36166cc2d194b4efa0f677f71659f208",
+      "member": "z3_solver-5.5.0.0.data/data/bin/z3.exe",
+      "executable": "z3.exe",
+      "libraries": [
+        {
+          "member": "z3/lib/msvcp140.dll",
+          "name": "msvcp140.dll",
+          "size": 1596768,
+          "hash": "a7e89c59986607f06e0e2089da757b928ab98374f6fa7e67126a1d54e0ed5d91"
+        },
+        {
+          "member": "z3/lib/vcruntime140.dll",
+          "name": "vcruntime140.dll",
+          "size": 249656,
+          "hash": "c600aff0ed497ae5c0e4e5cc515b31e0c694f01e893b1b1038441235a037f7f3"
+        }
+      ]
     }
   }
 }

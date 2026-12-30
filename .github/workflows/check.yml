@@ -236,6 +236,29 @@ jobs:
           "CHISEL_MANYAN_CACHE=$env:RUNNER_TEMP/manyan-cache" >> $env:GITHUB_ENV
       - run: npm run prepare:manyan
       - run: npx vitest run test/native-manyan.test.ts test/native-z3.test.ts
+      - name: Download and verify the official Z3
+        shell: pwsh
+        run: |
+          $env:CHISEL_Z3_CACHE = Join-Path $env:RUNNER_TEMP "chisel-z3"
+          $binary = node --import tsx scripts/prepare-z3.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $binary -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CHISEL_Z3_CACHE=$env:CHISEL_Z3_CACHE" >> $env:GITHUB_ENV
+          "CHISEL_TEST_Z3=$binary" >> $env:GITHUB_ENV
+      # The runners have the Visual C++ redistributable installed, so a run alone
+      # does not show that a machine without it works: read where each library came from.
+      - name: Require the Visual C++ runtime to come from the cache
+        shell: pwsh
+        run: ./scripts/check-windows-z3-libraries.ps1 -Binary $env:CHISEL_TEST_Z3
+      - run: npx vitest run test/prove-smt.test.ts
+      - name: Prove using the managed executable without configuring its path
+        shell: pwsh
+        run: |
+          $node = (Get-Command node).Source
+          $env:PATH = "$env:SystemRoot\System32"
+          & $node --import tsx src/cli.ts prove-machine examples/open-machine.spec.ts --backend smt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise native Windows solver cancellation and timeout
         shell: pwsh
         run: |

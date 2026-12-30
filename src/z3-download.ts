@@ -9,6 +9,13 @@ import manifest from "./z3-assets.json" with { type: "json" };
 import noticeManifest from "./z3-notices.json" with { type: "json" };
 
 export const z3Version = manifest.version;
+/** A runtime library of the same wheel, kept beside the executable, where Windows looks first. */
+export interface Z3Library {
+  readonly member: string;
+  readonly name: string;
+  readonly size: number;
+  readonly hash: string;
+}
 export interface Z3Target {
   readonly url: string;
   readonly archiveSize: number;
@@ -18,6 +25,7 @@ export interface Z3Target {
   /** ZIP member for a wheel; omit for a pinned raw executable. */
   readonly member?: string;
   readonly executable: string;
+  readonly libraries?: readonly Z3Library[];
 }
 export function z3Target(platform = process.platform, arch = process.arch): Z3Target | undefined {
   return (manifest.targets as Readonly<Record<string, Z3Target>>)[`${platform}-${arch}`];
@@ -32,9 +40,10 @@ export function z3Cache(): string {
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 const sourceNoticeName = "Z3-SOURCE-NOTICES.txt";
-function noticePins(key: string): readonly NoticePin[] {
+function noticePins(key: string, target: Z3Target): readonly NoticePin[] {
   if (z3Version !== noticeManifest.version) throw new Error("Z3 source notice version must be updated");
-  if (key === "win32-x64" || key === "win32-arm64") return reviewedNotices("Z3 Windows", noticeManifest.windows);
+  // The Zig and MinGW notices belong to a raw executable Chisel builds, not to the official wheel's.
+  if (key.startsWith("win32-") && target.member === undefined) return reviewedNotices("Z3 Windows", noticeManifest.windows);
   const pins = noticeManifest.windows.filter(pin => pin.cacheName === sourceNoticeName);
   if (key === "darwin-x64" || key === "darwin-arm64") {
     const libcxx = noticeManifest.windows.filter(pin => pin.cacheName === "zig-libcxx.txt")
@@ -56,7 +65,7 @@ function noticePins(key: string): readonly NoticePin[] {
   }]);
 }
 
-// Read a pinned raw executable or exactly one member of a digest-verified wheel.
+// Read a pinned raw executable or the pinned executable of a digest-verified wheel.
 // Never extract archive paths or other contents (in particular, no Python code).
 export function extractZ3(archive: Buffer, target: Z3Target): Buffer {
   if (archive.length !== target.archiveSize || sha(archive) !== target.archiveHash) throw new Error("Z3 archive checksum mismatch");
@@ -64,6 +73,17 @@ export function extractZ3(archive: Buffer, target: Z3Target): Buffer {
     if (archive.length !== target.binarySize || sha(archive) !== target.binaryHash) throw new Error("Z3 executable checksum mismatch");
     return archive;
   }
+  return extractMember(archive, { member: target.member, size: target.binarySize, hash: target.binaryHash }, "executable");
+}
+/** The pinned files of an installation by the name each is kept under, the executable last. */
+function extractFiles(archive: Buffer, target: Z3Target): ReadonlyMap<string, Buffer> {
+  const binary = extractZ3(archive, target);
+  return new Map([
+    ...(target.libraries ?? []).map(library => [library.name, extractMember(archive, library, library.name)] as const),
+    [target.executable, binary],
+  ]);
+}
+function extractMember(archive: Buffer, wanted: Pick<Z3Library, "member" | "size" | "hash">, what: string): Buffer {
   // The pinned wheels use the ordinary ZIP format with no archive comment.
   const end = archive.length - 22;
   if (end < 0 || archive.readUInt32LE(end) !== 0x06054b50 ||
@@ -80,37 +100,44 @@ export function extractZ3(archive: Buffer, target: Z3Target): Buffer {
     const next = at + 46 + nameLength + archive.readUInt16LE(at + 30) + archive.readUInt16LE(at + 32);
     if (next > end) throw new Error("Invalid Z3 ZIP entry size");
     const name = archive.toString("utf8", at + 46, at + 46 + nameLength);
-    if (name === target.member) {
+    if (name === wanted.member) {
       const method = archive.readUInt16LE(at + 10);
       const compressed = archive.readUInt32LE(at + 20);
       const size = archive.readUInt32LE(at + 24);
       const offset = archive.readUInt32LE(at + 42);
-      if (answer !== undefined || archive.readUInt16LE(at + 8) & 1 || size !== target.binarySize ||
+      if (answer !== undefined || archive.readUInt16LE(at + 8) & 1 || size !== wanted.size ||
           offset + 30 > start || archive.readUInt32LE(offset) !== 0x04034b50 ||
           archive.readUInt16LE(offset + 8) !== method) throw new Error("Invalid Z3 binary entry");
       const localName = archive.readUInt16LE(offset + 26);
       const data = offset + 30 + localName + archive.readUInt16LE(offset + 28);
       if (data + compressed > start || archive.toString("utf8", offset + 30, offset + 30 + localName) !== name) throw new Error("Invalid Z3 ZIP data");
       const bytes = archive.subarray(data, data + compressed);
-      answer = method === 0 ? bytes : method === 8 ? inflateRawSync(bytes, { maxOutputLength: target.binarySize }) : undefined;
-      if (answer === undefined || answer.length !== target.binarySize || sha(answer) !== target.binaryHash) throw new Error("Z3 executable checksum mismatch");
+      answer = method === 0 ? bytes : method === 8 ? inflateRawSync(bytes, { maxOutputLength: wanted.size }) : undefined;
+      if (answer === undefined || answer.length !== wanted.size || sha(answer) !== wanted.hash) throw new Error(`Z3 ${what} checksum mismatch`);
     }
     at = next;
   }
-  if (at !== end || answer === undefined) throw new Error("Missing Z3 executable");
+  if (at !== end || answer === undefined) throw new Error(`Missing Z3 ${what}`);
   return answer;
 }
 
 function binaryPath(target: Z3Target, cache: string, key: string): string {
   return join(cache, z3Version, key, target.executable);
 }
-async function verified(path: string, target: Z3Target): Promise<boolean> {
+async function verifiedFile(path: string, size: number, hash: string): Promise<boolean> {
   try {
     const info = await stat(path);
-    if (!info.isFile() || info.size !== target.binarySize) return false;
+    if (!info.isFile() || info.size !== size) return false;
     const contents = await readFile(path);
-    return contents.length === target.binarySize && sha(contents) === target.binaryHash;
+    return contents.length === size && sha(contents) === hash;
   } catch { return false; }
+}
+async function verified(path: string, target: Z3Target): Promise<boolean> {
+  if (!await verifiedFile(path, target.binarySize, target.binaryHash)) return false;
+  for (const { name, size, hash } of target.libraries ?? []) {
+    if (!await verifiedFile(join(dirname(path), name), size, hash)) return false;
+  }
+  return true;
 }
 export async function prepareZ3(options: {
   target?: Z3Target; key?: string; cache?: string; fetcher?: typeof fetch; signal?: AbortSignal;
@@ -122,7 +149,7 @@ export async function prepareZ3(options: {
   const binary = binaryPath(target, cache, key);
   const root = join(cache, z3Version);
   const directory = join(root, key);
-  const pins = noticePins(key);
+  const pins = noticePins(key, target);
   options.signal?.throwIfAborted();
   if (await cachedInstallation("Z3", directory, () => verified(binary, target))) {
     await ensureNotices("Z3", directory, pins, options.signal);
@@ -149,14 +176,14 @@ export async function prepareZ3(options: {
     }
   } finally { reader.releaseLock(); }
   if (length !== archive.length) throw new Error("Incomplete Z3 archive download");
-  const bytes = extractZ3(archive, target);
+  const files = extractFiles(archive, target);
   options.signal?.throwIfAborted();
   await mkdir(root, { recursive: true, mode: 0o700 });
   options.signal?.throwIfAborted();
   const stage = await mkdtemp(join(root, ".stage-"));
   try {
     options.signal?.throwIfAborted();
-    await writeFile(join(stage, target.executable), bytes, { mode: 0o755, signal: options.signal });
+    for (const [name, bytes] of files) await writeFile(join(stage, name), bytes, { mode: 0o755, signal: options.signal });
     for (const [name, notice] of notices) await writeFile(join(stage, name), notice, { mode: 0o644, signal: options.signal });
     options.signal?.throwIfAborted();
     try { await rename(stage, directory); }
@@ -185,7 +212,7 @@ export async function localZ3(): Promise<string | undefined> {
   if (target) {
     const binary = binaryPath(target, z3Cache(), `${process.platform}-${process.arch}`);
     if (await verified(binary, target)) {
-      await ensureNotices("Z3", dirname(binary), noticePins(`${process.platform}-${process.arch}`));
+      await ensureNotices("Z3", dirname(binary), noticePins(`${process.platform}-${process.arch}`, target));
       await ensureExecutableMode(binary); return binary;
     }
   }
