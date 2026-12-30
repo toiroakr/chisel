@@ -794,7 +794,7 @@ async function main() {
     if (solver === "manyan") {
       if (manyanVersion !== "0.33.2") throw new Error("Review the new Manyan source/notice version first");
       const target = nativeTarget(platform, arch);
-      if (!target || target.format !== "tar.gz" || target.executable !== "manyan") throw new Error("Expected pinned upstream Unix Manyan archive");
+      if (!target || target.members || target.executable !== "manyan") throw new Error("Expected pinned upstream Unix Manyan archive");
       path = await prepareNativeManyan({ target, cache, timeout: 120000 });
       if (target.files.LICENSE !== noticePins.manyan.packagedNoticeSha256["licenses/manyan.txt"]) throw new Error("Unexpected Manyan notice pin");
       info = { version: manyanVersion, executable: target.executable, archiveUrl: assetURL(target),
