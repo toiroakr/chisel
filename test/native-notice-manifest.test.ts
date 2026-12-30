@@ -3,10 +3,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import manyan from "../src/manyan-notices.json" with { type: "json" };
 import z3 from "../src/z3-notices.json" with { type: "json" };
-import { nativeTarget, prepareNativeManyan } from "../src/manyan-download.js";
-import { cachedInstallation } from "../src/native-notices.js";
+import { cachedInstallation, reviewedNotices } from "../src/native-notices.js";
 import { prepareZ3 } from "../src/z3-download.js";
 
 const binary = Buffer.from("fixture");
@@ -41,40 +39,13 @@ it.each(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", 
   },
 );
 
-it("rejects an empty, duplicated, redirected or rewritten Manyan inventory before network or cache writes", async () => {
-  const cache = await mkdtemp(join(tmpdir(), "notice-manifest-"));
-  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
-  const target = { ...nativeTarget("win32", "arm64")!, archiveHash: hash, size: binary.length, files: { "manyan.exe": hash } };
-  const original = manyan.windows.slice();
-  const first = original[0]!;
-  const prepare = () => prepareNativeManyan({ cache, target, fetcher });
-  try {
-    for (const pins of [[], original.slice(1), [original[1]!, ...original.slice(1)],
-      ...[{ source: "licenses/zig.txt" }, { cacheName: "other.txt" }, { size: first.size + 1 }, { sha256: hash }]
-        .map(change => [{ ...first, ...change }, ...original.slice(1)])]) {
-      manyan.windows.splice(0, manyan.windows.length, ...pins);
-      await expect(prepare()).rejects.toThrow(/notice inventory/);
-    }
-    expect(fetcher).not.toHaveBeenCalled();
-    expect(await readdir(cache)).toStrictEqual([]);
-    const directory = join(cache, manyan.releaseTag, target.suffix);
-    await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, "manyan.exe"), binary);
-    manyan.windows.length = 0;
-    await expect(prepare()).rejects.toThrow(/notice inventory/);
-    expect(await readdir(directory)).toStrictEqual(["manyan.exe"]);
-  } finally {
-    manyan.windows.splice(0, manyan.windows.length, ...original);
-    await rm(cache, { recursive: true, force: true });
-  }
-});
-
-it("links each Windows Manyan cache notice in the packaged recovery guide", async () => {
-  const guide = await readFile(new URL("../licenses/README.md", import.meta.url), "utf8");
-  const windows = guide.split(/^## /m).find(section => section.startsWith("Windows Manyan "));
-  expect(windows).toContain(manyan.releaseTag);
-  const links = Array.from(windows?.matchAll(/\]\(([^()\s/]+\.txt)\)/g) ?? [], match => match[1]);
-  expect(links.sort()).toStrictEqual(manyan.windows.map(pin => pin.cacheName).sort());
+it("rejects an empty, duplicated, redirected or rewritten inventory", () => {
+  const original = z3.windows, first = original[0]!;
+  expect(reviewedNotices("Z3 Windows", original)).toStrictEqual(original);
+  for (const pins of [[], original.slice(1), [original[1]!, ...original.slice(1)],
+    ...[{ source: "licenses/manyan.txt" }, { cacheName: "other.txt" }, { size: first.size + 1 }, { sha256: hash }]
+      .map(change => [{ ...first, ...change }, ...original.slice(1)])])
+    expect(() => reviewedNotices("Z3 Windows", pins)).toThrow(/notice inventory/);
 });
 
 it("accepts a concurrent installation only after rechecking its files", async () => {

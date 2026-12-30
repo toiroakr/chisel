@@ -17,6 +17,8 @@ class Tests(unittest.TestCase):
         expected = [
             ("runtime", "@soasme/manyan", {"package": {"ecosystem": "npm", "name": "@soasme/manyan"}, "version": "0.33.2"}),
             ("runtime", "Manyan upstream", {"commit": "0f482cce8e8aba5f0dd517e79735b25f690c8a8f"}),
+            ("runtime", "manyan", {"package": {"ecosystem": "PyPI", "name": "manyan"}, "version": "0.38.2"}),
+            ("runtime", "Manyan upstream", {"commit": "dfffbf1244656137db61029758a6ca32bcaa7fd1"}),
             ("wasm-toolchain", "Emscripten upstream", {"commit": "777e6e5db7b4990bcaeb1b9998ed642cc84e6629"}),
             ("runtime", "z3-solver", {"package": {"ecosystem": "PyPI", "name": "z3-solver"}, "version": "5.5.0.0"}),
             ("runtime", "Z3 upstream", {"commit": "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c"}),
@@ -128,11 +130,21 @@ class Tests(unittest.TestCase):
     def test_malformed_manyan_version_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            (root / "src").mkdir()
-            (root / "src/manyan-windows.json").write_text(json.dumps({
+            (root / "scripts").mkdir()
+            (root / "scripts/manyan-source.json").write_text(json.dumps({
                 "version": "not-a-version", "sourceCommit": "a" * 40}))
             with self.assertRaisesRegex(ValueError, "invalid version"):
                 audit.identities(root)
+
+    def test_unreviewed_windows_manyan_stops_the_scan(self):
+        read = pathlib.Path.read_text
+        for new, message in (('manyanWindowsVersion = "0.38.3"', "invalid commit"), ("manyanWindowsVersion = other", "one Windows")):
+            def changed(path, new=new):
+                text = read(path)
+                return text.replace('manyanWindowsVersion = "0.38.2"', new) if path.name == "manyan-download.ts" else text
+            with self.subTest(new=new), patch.object(pathlib.Path, "read_text", changed), \
+                    self.assertRaisesRegex(ValueError, message):
+                audit.identities(audit.ROOT)
 
     def test_cli_gate_and_report_on_all_outcomes(self):
         clean = [{"scope": "runtime", "name": "example", "query": {}, "advisories": []}]

@@ -17,6 +17,7 @@ PYPI_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # Source tags resolved to commits independently of the advisory service.
 # Do not guess an upstream source commit for a new compiler/package release.
 SOURCE_COMMITS = {
+    ("manyan", "0.38.2"): "dfffbf1244656137db61029758a6ca32bcaa7fd1",
     ("z3", "5.5.0"): "a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c",
     ("zig", "0.17.1"): "be248cc1fdc3cc654f9ec8ba68514bcb93b204fe",
     ("zig", "0.15.2"): "e4cbd752c8c05f131051f8c873cff7823177d7d3",
@@ -91,9 +92,16 @@ def identities(root):
             raise ValueError(f"Missing or invalid commit: {name}")
         add(scope, name, {"commit": digest})
 
-    manyan = json.loads((root / "src/manyan-windows.json").read_text())
+    manyan = json.loads((root / "scripts/manyan-source.json").read_text())
     package("runtime", "npm", "@soasme/manyan", manyan["version"])
     commit("runtime", "Manyan upstream", manyan["sourceCommit"])
+    # Windows runs the author's newer wheel, pinned by the downloader.
+    windows = re.findall(r'^export const manyanWindowsVersion = "([^"]*)";$',
+                         (root / "src/manyan-download.ts").read_text(), re.M)
+    if len(windows) != 1:
+        raise ValueError("Expected one Windows Manyan version")
+    package("runtime", "PyPI", "manyan", windows[0])
+    commit("runtime", "Manyan upstream", SOURCE_COMMITS.get(("manyan", windows[0])))
     try:
         check_pins(root / "scripts/observe-manyan-wasm.py",
                    REVISION=manyan["sourceCommit"], SDK_REVISION=WASM_SDK_COMMIT)
@@ -128,8 +136,6 @@ def identities(root):
             if name in seen:
                 raise ValueError(f"Duplicate build tool pin: {name}")
             seen.add(name)
-            if requirements == "zig-requirements.txt" and name == "ziglang" and version != manyan["zigVersion"]:
-                raise ValueError("Manyan compiler pin differs from scanned requirements")
             package(scope, "PyPI", name, version)
             if name == "ziglang":
                 source = SOURCE_COMMITS.get(("zig", version))

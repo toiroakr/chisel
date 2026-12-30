@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { chmod, link, mkdtemp, mkdir, open, readFile, readdir, rm, symlink, truncate, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { deflateRawSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { extractZ3, localZ3, prepareZ3, z3Target, type Z3Target } from "../src/z3-download.js";
+import { wheel } from "./support/wheel.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -12,21 +12,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-function fixture(): { archive: Buffer; target: Z3Target; binary: Buffer } {
-  const binary = Buffer.from("test executable");
-  const name = Buffer.from("archive/bin/z3");
-  const compressed = deflateRawSync(binary);
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50); local.writeUInt16LE(8, 8); local.writeUInt16LE(name.length, 26);
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50); central.writeUInt16LE(8, 10); central.writeUInt32LE(compressed.length, 20);
-  central.writeUInt32LE(binary.length, 24); central.writeUInt16LE(name.length, 28);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(central.length + name.length, 12); end.writeUInt32LE(local.length + name.length + compressed.length, 16);
-  const archive = Buffer.concat([local, name, compressed, central, name, end]);
-  return { archive, binary, target: { url: "https://example.invalid/z3", archiveHash: hash(archive), archiveSize: archive.length,
-    binaryHash: hash(binary), binarySize: binary.length, member: name.toString(), executable: "z3" } };
+function fixture(): { archive: Buffer; target: Z3Target; binary: Buffer; runtime: Buffer } {
+  const binary = Buffer.from("test executable"), runtime = Buffer.from("test runtime library");
+  const archive = wheel({ "archive/lib/runtime.dll": runtime, "archive/bin/z3": binary });
+  return { archive, binary, runtime, target: { url: "https://example.invalid/z3", archiveHash: hash(archive), archiveSize: archive.length,
+    binaryHash: hash(binary), binarySize: binary.length, member: "archive/bin/z3", executable: "z3" } };
 }
 describe("managed native Z3", () => {
   it("pins four Unix architectures and two Windows ones", () => {
@@ -47,9 +37,8 @@ describe("managed native Z3", () => {
     expect(z3Target("linux", "ia32")).toBeUndefined();
   });
   it("keeps the pinned runtime libraries beside a wheel's executable and verifies them on reuse", async () => {
-    const { archive, target, binary } = fixture();
-    // The fixture wheel holds one member, so the library is read from the same one.
-    const library = { member: target.member!, name: "msvcp140.dll", size: binary.length, hash: hash(binary) };
+    const { archive, target, binary, runtime } = fixture();
+    const library = { member: "archive/lib/runtime.dll", name: "msvcp140.dll", size: runtime.length, hash: hash(runtime) };
     const windows: Z3Target = { ...target, executable: "z3.exe", libraries: [library] };
     const cache = await mkdtemp(join(tmpdir(), "chisel-z3-libraries-"));
     const fetcher = vi.fn<typeof fetch>(async () => new Response(new Uint8Array(archive)));
@@ -65,6 +54,8 @@ describe("managed native Z3", () => {
       const path = (await prepareZ3(options))!;
       // The notices of the executable Chisel builds with Zig are not the official wheel's.
       expect((await readdir(dirname(path))).sort()).toStrictEqual(["Z3-SOURCE-NOTICES.txt", "msvcp140.dll", "z3.exe"]);
+      expect(await readFile(path)).toStrictEqual(binary);
+      expect(await readFile(join(dirname(path), "msvcp140.dll"))).toStrictEqual(runtime);
       expect(await prepareZ3(options)).toBe(path);
       expect(fetcher).toHaveBeenCalledTimes(1);
       await writeFile(join(dirname(path), "msvcp140.dll"), "modified");

@@ -1,15 +1,19 @@
 # Notices for downloaded native executables
 
-## Windows Manyan executable
+## Windows Manyan executables built by Chisel
 
-Chisel builds the Windows x64 and ARM64 binaries from Manyan v0.33.2 (MIT),
+Chisel now takes Manyan on Windows from the author's official wheel on PyPI,
+which brings its own `LICENSE` and `THIRD-PARTY-NOTICES`. This section is
+about the executables that earlier versions of Chisel downloaded.
+
+Chisel built the Windows x64 and ARM64 binaries from Manyan v0.33.2 (MIT),
 using the Zig 0.17.1 C compiler and its MinGW-w64 runtime. These notices
 accompany the executable and are included in the npm package. The original
 source is checksum-verified before applying the single non-SEH setjmp compatibility
-change recorded in `scripts/build-manyan-windows.py` and `src/manyan-windows.json`.
+change recorded in the [build script](https://github.com/toiroakr/chisel/blob/c7b514462c0414d47abfc3452768d9f121af8f4b/scripts/build-manyan-windows.py) and its [pins](https://github.com/toiroakr/chisel/blob/c7b514462c0414d47abfc3452768d9f121af8f4b/src/manyan-windows.json).
 The `zig.2` release does not replace any `zig.1` asset. Linux x64 is the
-canonical release build host: two independent Linux builds must match the
-pinned digests, and native Windows CI executes those exact artifacts.
+canonical release build host: two independent Linux builds matched the
+pinned digests, and native Windows CI ran those exact artifacts.
 
 - Manyan source: https://github.com/soasme/manyan/tree/0f482cce8e8aba5f0dd517e79735b25f690c8a8f
 - The [Zig 0.17.1 Linux x64 wheel](https://pypi.org/project/ziglang/0.17.1/#files) is pinned by [the requirements file](https://github.com/toiroakr/chisel/blob/main/scripts/zig-requirements.txt). Its library sources were compared with [the upstream tag commit](https://codeberg.org/ziglang/zig/commit/be248cc1fdc3cc654f9ec8ba68514bcb93b204fe). The [comparison](https://github.com/toiroakr/chisel/blob/main/docs/security-verification.md#zig-advisory-identities) records omitted files and empty test placeholders. Compiler binary provenance remains unverified.
@@ -20,8 +24,8 @@ pinned digests, and native Windows CI executes those exact artifacts.
 The immutable [manyan-v0.33.2-zig.2 release](https://github.com/toiroakr/chisel/releases/tag/manyan-v0.33.2-zig.2)
 contains two executables, its original README and three notices for
 [Manyan](manyan.txt), [MinGW-w64](mingw-w64.txt) and [Zig](zig.txt).
-Chisel takes the executable from that release and installs the twelve notice
-files from the Chisel package beside `manyan.exe`.
+Those versions of Chisel take the executable from that release and install
+twelve notice files from their own package beside `manyan.exe`.
 
 In addition to the three notices above, this package includes the
 [libc++ license](zig-libcxx.txt) and eight supplements from the Zig 0.17.1
