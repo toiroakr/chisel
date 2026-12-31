@@ -807,7 +807,7 @@ const paid = (state: Given<c.Infer<typeof State>>, by: "a" | "b"): Whole<Given<c
   ({ ...keep(state, ["count"]), status: "paid", note: { by } }); // without `note`, a type error
 ```
 
-`initialFrom: { schema, where, state }` draws the starts from a schema of their own: `where` says which draws are taken and `state` makes the start of one. `set(names)` is `c.set` whose operations answer at once, `fields(names, schema)` is `c.fields` whose entries may be left out where `schema` is optional, `each(names, name => value)` builds an object with one value for each name, and `same(a, b)` compares two values by what they hold, which `===` does not.
+`initialFrom: { schema, where, state }` draws the starts from a schema of their own: `where` says which draws are taken and `state` makes the start of one. `set(names)` is `c.set` whose operations answer at once, `fields(names, schema)` is `c.fields` whose entries may be left out where `schema` is optional, `each(names, name => value)` builds an object with one value for each name, and `same(a, b)` compares two values by what they hold, a field written as `undefined` being one left out, which `===` does not.
 
 The entry reaches the checks, so keep it out of production code; a machine that production runs is written with `/runtime`.
 

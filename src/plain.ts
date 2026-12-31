@@ -103,8 +103,12 @@ export function specify<State, Command>(definition: Machine<State, Command>, law
   } as never);
 }
 
+// A field written as undefined is one left out, as it is once a state is read.
+const withoutUndefined = (value: unknown): unknown => Array.isArray(value) ? value.map(withoutUndefined)
+  : typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype
+    ? Object.fromEntries(Object.entries(value).filter(([, held]) => held !== undefined).map(([key, held]) => [key, withoutUndefined(held)])) : value;
 // Whether two values hold the same, as the search tells two states apart.
-export const same = (left: unknown, right: unknown): boolean => deepEqual(left, right);
+export const same = (left: unknown, right: unknown): boolean => deepEqual(withoutUndefined(left), withoutUndefined(right));
 
 export type Members<Name extends string> = Readonly<Record<Name, boolean>>;
 // `c.set` over the values themselves: the same value and the same operations, each answered at once.

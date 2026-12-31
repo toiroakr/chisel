@@ -116,6 +116,7 @@ describe("set and each over values", () => {
     expect(Names.isSubset(Names.of("X", "Y"), Names.of("X"))).toBe(false);
     expect(Names.members(Names.union(Names.of("X"), Names.of("Y")))).toStrictEqual(["X", "Y"]);
     expect(same(each(["a", "b"], name => name), { a: "a", b: "b" })).toBe(true);
+    expect([same({ n: 1, note: undefined }, { n: 1 }), same([{ n: 1 }], [{ n: 2 }])]).toStrictEqual([true, false]);
   });
 
   it("refuses a next state written from scratch that leaves a field out", () => {
