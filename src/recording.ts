@@ -2,6 +2,7 @@
 // The model only chooses which sequences to run: what is right is what the recorded code did, never what the model says.
 import { SpecificationError } from "./behavior.js";
 import type { Carrying } from "./carrying.js";
+import { covering } from "./covering.js";
 import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { EvaluationLimit } from "./exact.js";
@@ -87,40 +88,9 @@ export function coveringSequences<State, Command>(target: Machine<State, Command
     }
   }
 
-  const open = places.map(place => place.out.map((_edge, index) => index));
-  // The shortest way from `from` to a state with a command not run yet: the edges taken, of which none where `from` is one.
-  const way = (from: readonly number[]): { readonly root: number; readonly edges: readonly { command: Command; to: number }[] } | undefined => {
-    const reached = new Map<number, { readonly by?: { command: Command; to: number }; readonly before?: number }>(from.map(index => [index, {}]));
-    for (const index of reached.keys()) {
-      if (open[index]!.length > 0) {
-        const edges: { command: Command; to: number }[] = [];
-        let at = index;
-        for (let step = reached.get(at)!; step.by !== undefined; step = reached.get(at)!) { edges.unshift(step.by); at = step.before!; }
-        return { root: at, edges };
-      }
-      for (const edge of places[index]!.out) if (!reached.has(edge.to)) reached.set(edge.to, { by: edge, before: index });
-    }
-    return undefined;
-  };
-  const sequences: CommandSequence<State, Command>[] = [];
-  let total = 0;
-  let steps = 0;
-  for (let next = way(roots); next !== undefined; next = way(roots)) {
-    const commands: Command[] = [];
-    let at = next.root;
-    // The first way is taken whole even where it is longer than `maxLength`, since the pair at its end is reached by no shorter one.
-    for (let more: typeof next | undefined = next; more !== undefined; more = way([at])) {
-      if (commands.length > 0 && commands.length + more.edges.length + 1 > maxLength) break;
-      for (const edge of more.edges) { commands.push(edge.command); at = edge.to; }
-      const edge = places[at]!.out[open[at]!.shift()!]!;
-      commands.push(edge.command);
-      at = edge.to;
-      steps++;
-    }
-    total += commands.length;
-    sequences.push({ start: copyOf(places[next.root]!.state), commands: copyOf(commands) });
-  }
-  return { status: reason === undefined ? "complete" : "undetermined", ...(reason === undefined ? {} : { reason }), states: places.length, steps, commands: total, sequences };
+  const { walks, taken } = covering(places.map(place => place.out), roots, maxLength);
+  const sequences = walks.map(({ root, steps }) => ({ start: copyOf(places[root]!.state), commands: copyOf(steps.map(step => step.command)) }));
+  return { status: reason === undefined ? "complete" : "undetermined", ...(reason === undefined ? {} : { reason }), states: places.length, steps: taken, commands: sequences.reduce((sum, { commands }) => sum + commands.length, 0), sequences };
 }
 
 export interface RecordingSubject<State, Command> {
