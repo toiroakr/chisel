@@ -218,13 +218,13 @@ export type TermOf<T> = Term<T> &
       : [T] extends [string]
         ? Ordered<T> & Measured & Transformable & Related
         : [T] extends [readonly (infer E)[]]
-          ? Measured & Quantified<E>
+          ? Measured & Quantified<E> & Equatable<T>
           : [T] extends [object]
             ? string extends keyof T
               ? unknown extends T[string & keyof T]
                 ? LooseTerm & { readonly [key: string]: LooseTerm }
-                : Measured & Keyed & { readonly [key: string]: TermOf<Exclude<T[string & keyof T], undefined>> }
-              : Fields<T>
+                : Measured & Keyed & Equatable<T> & { readonly [key: string]: TermOf<Exclude<T[string & keyof T], undefined>> }
+              : Fields<T> & Equatable<T>
             : unknown);
 
 export type InvariantRule<T> = { bivariant(self: TermOf<T>): Rule }["bivariant"];
@@ -933,7 +933,17 @@ function termOperand(name: string, value: unknown): unknown {
   if (isExpression(value)) throw new Error(`$${name} takes a place or a written value. Use c.bind to name what the expression answers`);
   return value;
 }
+// Whether a list or an object written as a value holds a place or an expression somewhere: it is compared as it stands, so what stands in it would never be read.
+function holdsPlace(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  if (isTerm(value) || isExpression(value)) return true;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return (Array.isArray(value) || prototype === Object.prototype || prototype === null) && Object.values(value).some(holdsPlace);
+}
 export function comparedTo(operator: Operator, self: Term<unknown>, other: unknown): Rule & Condition {
+  if (!isTerm(other) && !isExpression(other) && holdsPlace(other)) {
+    throw new Error(`${describeTerm(self)} is compared with ${Array.isArray(other) ? "a list" : "an object"} that holds a place, which is not read there: compare each part with its own $eq, or compare two places`);
+  }
   return expressionHooks.compared !== undefined && isExpression(other)
     ? expressionHooks.compared(operator, self, other)
     : compare(operator, self, other);

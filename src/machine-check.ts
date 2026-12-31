@@ -14,8 +14,8 @@ import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
 import type { AnySchema } from "./schema.js";
-import { checks, copyOf, isRuleOnly, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
-import type { Invariant, LawNotes, Transition } from "./world.js";
+import { checks, copyOf, isRuleOnly, lawBody, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
+import type { Invariant, Law, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
 import { mutatedMachine, mutationsOf, sitesOf } from "./mutate.js";
 import { declarationsOfReplacement } from "./mutation-site.js";
@@ -116,24 +116,26 @@ export interface InfinitelyOften {
 export type Temporal = LeadsTo | Always | Eventually | InfinitelyOften;
 
 export function always<T>(name: string, holds: (state: TermOf<T>) => unknown): Always {
-  return { kind: "always", name, holds: holds(selfTerm<T>()) };
+  return { kind: "always", name, holds: lawBody(holds(selfTerm<T>())) };
 }
 
 export function eventually<T>(name: string, holds: (state: TermOf<T>) => unknown): Eventually {
-  return { kind: "eventually", name, holds: holds(selfTerm<T>()) };
+  return { kind: "eventually", name, holds: lawBody(holds(selfTerm<T>())) };
 }
 
 export function infinitelyOften<T>(name: string, holds: (state: TermOf<T>) => unknown): InfinitelyOften {
-  return { kind: "infinitelyOften", name, holds: holds(selfTerm<T>()) };
+  return { kind: "infinitelyOften", name, holds: lawBody(holds(selfTerm<T>())) };
 }
 
 export function leadsTo<T>(name: string, premise: (state: TermOf<T>) => unknown, conclusion: (state: TermOf<T>) => unknown): LeadsTo {
-  return { kind: "leadsTo", name, premise: premise(selfTerm<T>()), conclusion: conclusion(selfTerm<T>()) };
+  return { kind: "leadsTo", name, premise: lawBody(premise(selfTerm<T>())), conclusion: lawBody(conclusion(selfTerm<T>())) };
 }
 
+export function reach<T>(name: string, condition: (state: TermOf<T>) => Law, notes?: LawNotes): Reach;
+export function reach<T>(name: string, condition: (state: TermOf<T>) => unknown, notes?: LawNotes): Reach;
 export function reach<T>(name: string, condition: (state: TermOf<T>) => unknown, notes?: LawNotes): Reach {
   const kept = lawNotes(name, notes);
-  return { kind: "reach", name, holds: condition(selfTerm<T>()), ...kept };
+  return { kind: "reach", name, holds: lawBody(condition(selfTerm<T>())), ...kept };
 }
 
 // The key every command carries as a literal: the tag that tells the commands apart.
@@ -212,7 +214,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   for (const [tag, precondition] of Object.entries(properties.requires ?? {}) as [string, (state: unknown, command: unknown) => unknown][]) {
     if (!tags.includes(tag)) throw new SpecificationError(`Machine ${machine.name} declares no command ${tag}`);
     registerAt();
-    requires[tag] = precondition(rootTerm("state"), rootTerm("command"));
+    requires[tag] = lawBody(precondition(rootTerm("state"), rootTerm("command")));
   }
   const stateSchema = machine.state as AnySchema;
   const fields = isVariantsSchema(stateSchema) ? [stateSchema.discriminant] : Object.keys((stateSchema as { shape?: object }).shape ?? {});
@@ -249,13 +251,13 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
     if ((properties.columns?.length ?? 0) > 0) throw new SpecificationError(`Machine ${machine.name} declares columns, which cannot be tabulated with symmetry: a state stands for its whole orbit`);
     rejectAsymmetricLaws(machine, properties.symmetry, [
       ...(properties.invariants ?? []), ...(properties.reaches ?? []),
-      ...properties.terminal === undefined ? [] : [{ kind: "Terminal states", name: "terminal", holds: properties.terminal(selfTerm<State>()) }],
+      ...properties.terminal === undefined ? [] : [{ kind: "Terminal states", name: "terminal", holds: lawBody(properties.terminal(selfTerm<State>())) }],
     ]);
   }
   return { kind: "machine-specification", name: properties.name ?? machine.name, machine,
     invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], reaches: properties.reaches ?? [],
     liveness: properties.liveness ?? [], fair: [...new Set(properties.fair ?? [])], strongFair: [...new Set(properties.strongFair ?? [])],
-    ...(properties.terminal === undefined ? {} : { terminal: properties.terminal(selfTerm<State>()) }), requires, conditions, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
+    ...(properties.terminal === undefined ? {} : { terminal: lawBody(properties.terminal(selfTerm<State>())) }), requires, conditions, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
     ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }),
     ...(properties.assumes === undefined || properties.assumes.length === 0 ? {} : { assumes: properties.assumes }),
     ...(properties.symmetry === undefined ? {} : { symmetry: properties.symmetry.map(item => ({ names: [...item.names], ...item.keys === undefined ? {} : { keys: [...item.keys] }, ...item.values === undefined ? {} : { values: [...item.values] }, ...item.commands === undefined ? {} : { commands: [...item.commands] } })) }) };

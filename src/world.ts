@@ -13,8 +13,9 @@ import { performExecution, refuseOlderKinds, SpecificationError, TodoDecision } 
 import { constantsOf, domainOf, integralBounds } from "./domain.js";
 import { formatTypeScriptValue } from "./codegen.js";
 import { deepEqual } from "./equal.js";
-import { interpret, nodeOf } from "./model.js";
-import type { Condition, Rule, TermOf } from "./rule.js";
+import { conditionsAsBooleans, interpret, nodeOf } from "./model.js";
+import type { Expression } from "./model.js";
+import type { Condition, Rule, Term, TermOf } from "./rule.js";
 import { registerAt } from "./at-term.js";
 import { copyOf, holds, isDecimal, rootTerm, selfTerm } from "./rule.js";
 export { copyOf };
@@ -38,6 +39,8 @@ import type {
 // expression answering a boolean, for what needs `fold`, `bind` or date
 // arithmetic to say.
 type Check = (Rule & Condition) | Rule | unknown;
+// What a law is expected to answer. An overload names it before the one taking anything, so that the cases of a match or the body of a bind written there are read as conditions or booleans and not as what TypeScript makes of the first of them.
+export type Law = Rule | Term<boolean> | boolean | Expression<Rule | boolean>;
 
 // Why a law exists and what it does not claim. Nothing checks them; a report
 // prints them beside the law it names, and leaves them out when not given.
@@ -84,10 +87,15 @@ export interface Transition extends LawNotes {
 }
 
 // Holds of every state the world reaches.
+// What a law answers: a condition as it stands, or an expression, in which a condition written where a value is expected (a case of a match, what a bind or a choice answers) is the boolean it holds as.
+export const lawBody = (written: unknown): unknown => nodeOf(written) === undefined ? written : conditionsAsBooleans(written);
+
+export function invariant<T>(name: string, condition: (state: TermOf<T>) => Law, notes?: LawNotes): Invariant;
+export function invariant<T>(name: string, condition: (state: TermOf<T>) => Check, notes?: LawNotes): Invariant;
 export function invariant<T>(name: string, condition: (state: TermOf<T>) => Check, notes?: LawNotes): Invariant {
   const kept = lawNotes(name, notes);
   registerAt();
-  return { kind: "invariant", name, holds: condition(selfTerm<T>()), ...kept };
+  return { kind: "invariant", name, holds: lawBody(condition(selfTerm<T>())), ...kept };
 }
 
 // Holds between the state before an operation and the state after it, as
@@ -98,6 +106,7 @@ export function invariant<T>(name: string, condition: (state: TermOf<T>) => Chec
 // paired by what names them, and each pair that changed is held to it; a
 // record only before or only after is not paired, and a state holding two
 // records with one key breaks it, since they cannot be paired.
+export function transition<T>(name: string, condition: (before: TermOf<T>, after: TermOf<T>) => Law, notes?: LawNotes): Transition;
 export function transition<T>(name: string, condition: (before: TermOf<T>, after: TermOf<T>) => Check, notes?: LawNotes): Transition;
 export function transition<E>(
   name: string,
@@ -114,7 +123,7 @@ export function transition(
   const notes = lawNotes(name, (typeof second === "function" ? third : fourth) as LawNotes | undefined);
   const condition = (typeof second === "function" ? second : third) as (before: never, after: never) => Check;
   registerAt();
-  const holds = condition(rootTerm("before") as never, rootTerm("after") as never);
+  const holds = lawBody(condition(rootTerm("before") as never, rootTerm("after") as never));
   if (typeof second === "function") return { kind: "transition", name, holds, ...notes };
   if (second.each.length === 0) throw new SpecificationError(`Transition ${name} names no field to pair records in`);
   return { kind: "transition", name, holds, ...notes, each: { path: second.each.split("."), ...(second.by === undefined ? {} : { by: second.by }) } };
