@@ -73,7 +73,9 @@ const isEmpty = (type: Type): boolean => "value" in type && Array.isArray(type.v
 // The type where a sum is known to be the case `tag`, or known not to be.
 export function narrowed(type: Type, key: string, tag: string, held: boolean): Type | undefined {
   if (!("schema" in type) || type.schema.kind !== "variants" || (type.schema as Shaped).discriminant !== key) return undefined;
-  return { schema: type.schema, tags: held ? [tag] : tagsOf(type).filter(other => other !== tag) };
+  // As a comparison reads two texts, so that a name written in another normal form is the same case.
+  const name = tag.normalize("NFC");
+  return { schema: type.schema, tags: tagsOf(type).filter(other => (other.normalize("NFC") === name) === held) };
 }
 
 export const schemaIs = (type: Type, schema: AnySchema): boolean => "schema" in type && type.schema === schema;

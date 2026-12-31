@@ -81,6 +81,26 @@ describe("a bind of a place that holds no value", () => {
   });
 });
 
+describe("what the search reads ahead of a run", () => {
+  it("takes a sum for each case whose name reads the same", () => {
+    // Two names a sum tells apart and a comparison does not: the first case's body is entered by a value of the second.
+    const N = c.int(), S = c.object({ doc: c.variants("is", { "\u00e9": c.object({ n: N }), "e\u0301": c.object({}) }) });
+    const law = invariant<any>("law", (s: any) => c.matchValue(S.shape.doc, s.doc, { "\u00e9": (value: any) => c.bind(N, value.n, () => true), "e\u0301": () => true } as any)).holds;
+    const state = { doc: { is: "e\u0301" } };
+    expect(() => checks(law, state)).toThrow("Invalid local construction");
+    expect(lawOf(law, {}, S)!(state)).toBeUndefined();
+  });
+
+  it("leaves a state schema that throws to the run, which reports it", () => {
+    const N = c.object({ n: c.int() });
+    const state = { ...N, parse: (value: any) => { if (value.n === 1) throw new Error("no ones"); return N.parse(value); } };
+    const machine = c.machine("m", { state, command: c.enum(["go"]), initial: [{ n: 0 }], update: ((_state: any, _command: any) => ({ state: { n: 1 } })) as any });
+    const report = checkMachine(specifyMachine(machine, {}));
+    expect(report).toMatchObject({ status: "broken", counterexample: { commands: ["go"] } });
+    expect((report as any).counterexample.reason).toContain("no ones");
+  });
+});
+
 describe("whether a schema answers every value of a type as it is", () => {
   const type = (schema: unknown) => ({ schema });
   it.each([

@@ -901,12 +901,14 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     if (to !== index) for (const law of quickLaws) if (law?.(current, next) !== true) return undefined;
     return to;
   };
+  // A schema of the caller's own may throw, which the run reports.
+  const parsedWith = <T>(schema: Schema<T>, value: unknown) => { try { return schema.parse(value); } catch { return undefined; } };
+  const parsedCommands = quick === undefined ? [] : commandList.map(command => parsedWith(specification.machine.command as Schema<Command>, command));
   // The run of a command the compiled step reads whole: it leaves another state and nothing else (no effect, no command emitted), so it has the one outcome.
-  const parsedCommands = quick === undefined ? [] : commandList.map(command => (specification.machine.command as Schema<Command>).parse(command));
   const ranAs = (next: unknown, current: State, commandIndex: number): MachineOutcome<State, Command>[] | undefined => {
     if (next === undefined || Object.is(next, current)) return undefined;
-    const command = parsedCommands[commandIndex]!, after = specification.machine.state.parse(next);
-    if (!command.success || !after.success || deepEqual(after.value, current)) return undefined;
+    const command = parsedCommands[commandIndex], after = parsedWith(specification.machine.state, next);
+    if (!command?.success || !after?.success || deepEqual(after.value, current)) return undefined;
     return [{ result: { state: after.value, steps: [{ command: command.value, before: current, after: after.value }] } }];
   };
   const rememberWritten = (next: unknown, state: State, to: number) => {
