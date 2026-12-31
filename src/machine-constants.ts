@@ -1,6 +1,7 @@
 import { constantsOf } from "./rule.js";
 import type { Rule } from "./rule.js";
-import { atom, childrenOf, nodeOf } from "./model.js";
+import { atom, childrenOf, isRuleCopy, nodeOf } from "./model.js";
+import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema, RecordSchema } from "./schema.js";
 
 const RULE_KINDS = new Set(["compare", "relation", "all", "any", "and", "or", "not"]);
 type Numeric = number | bigint;
@@ -46,4 +47,50 @@ export function commandConstants(laws: readonly unknown[], starts: readonly unkn
     for (const candidate of [minus(value, origin), plus(value, origin), minus(origin, value)]) if (candidate !== undefined) candidates.add(candidate);
   }
   return [...candidates].slice(0, limit);
+}
+
+interface Written {
+  readonly machine: { readonly state: unknown; readonly command: unknown; readonly update: unknown };
+  readonly invariants: readonly { readonly holds: unknown }[];
+  readonly transitions: readonly { readonly holds: unknown }[];
+  readonly reaches: readonly { readonly holds: unknown }[];
+  readonly requires: object;
+}
+
+// The words a schema names itself (an enum's values, a sum's cases, a literal), which an open text field has no reason to hold.
+function wordsOf(schema: AnySchema, found: Set<unknown>, seen: Set<unknown>): void {
+  if (seen.has(schema)) return;
+  seen.add(schema);
+  switch (schema.kind) {
+    case "enum": (schema as EnumSchema<string>).values.forEach(value => found.add(value)); return;
+    case "literal": found.add((schema as LiteralSchema<never>).value); return;
+    case "optional": wordsOf((schema as OptionalSchema<unknown>).schema, found, seen); return;
+    case "array": wordsOf((schema as ArraySchema<unknown>).element, found, seen); return;
+    case "record": wordsOf((schema as RecordSchema<unknown>).value, found, seen); return;
+    case "object": Object.values((schema as ObjectSchema<ObjectShape>).shape).forEach(field => wordsOf(field, found, seen)); return;
+    case "variants": for (const tag of (schema as AnyVariantsSchema).variantTags) { found.add(tag); wordsOf((schema as AnyVariantsSchema).variants[tag]!, found, seen); } return;
+  }
+}
+
+// Every value the conditions and the arithmetic of a machine and its laws write, for a value of a command to be drawn at and beside: a rule that turns at 1,000,000 is met only by a value near it.
+export function valuesWritten(specification: Written): unknown[] {
+  const words = new Set<unknown>(), found = new Set<unknown>(), seen = new Set<unknown>();
+  wordsOf(specification.machine.state as AnySchema, words, new Set());
+  wordsOf(specification.machine.command as AnySchema, words, new Set());
+  const put = (value: unknown) => { if (typeof value !== "boolean" && value !== undefined && value !== null && !(typeof value === "string" && words.has(value))) found.add(value); };
+  const walk = (value: unknown): void => {
+    if (typeof value !== "object" || value === null || seen.has(value)) return;
+    seen.add(value);
+    const node = nodeOf(value);
+    // A state the update writes is data, whatever keys it holds: a field named `kind` makes it no rule.
+    if (typeof (value as { $and?: unknown }).$and === "function" || (node === undefined && isRuleCopy(value))) { constantsOf([value as Rule]).forEach(put); return; }
+    if (node !== undefined && "condition" in node) walk((node as { condition: unknown }).condition);
+    if (node?.kind === "operation") for (const side of [node.left, node.right]) if (numeric(side)) put(side);
+    if (atom(value)) return;
+    childrenOf(value).forEach(walk);
+  };
+  walk(specification.machine.update);
+  for (const law of [...specification.invariants, ...specification.transitions, ...specification.reaches]) walk(law.holds);
+  Object.values(specification.requires).forEach(walk);
+  return [...found];
 }

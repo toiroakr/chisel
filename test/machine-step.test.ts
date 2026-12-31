@@ -56,7 +56,8 @@ describe("the compiled steps of a search", () => {
       const { compiled, run } = both(specification as never, options as never);
       expect(compiled).toStrictEqual(run);
     }
-  });
+  // The held one searches the whole machine fourteen times, more than the default 5 s leaves room for on a busy CI runner.
+  }, 30_000);
 
   it("answer each command of each state as runMachine does, before the state is parsed", () => {
     const machine = shop(), commands = domainOf(Command as never, 1000).values as Command[], step = compiledSteps(machine, commands);

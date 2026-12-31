@@ -741,6 +741,12 @@ const modelCheckCommand = defineCommand({
       else for (const report of reports) {
         console.log(`${report.name}: ${report.status} (${report.runs} runs, ${report.steps} steps)`);
         console.log(`  ${report.reason}`);
+        if (report.tried) {
+          console.log("  the commands are more than can be listed, so these were tried:");
+          for (const [command, { accepted, refused }] of Object.entries(report.tried.commands)) console.log(`    ${command}: taken ${accepted} times, changed nothing ${refused} times`);
+          for (const [path, { distinct, least, greatest }] of Object.entries(report.tried.values)) console.log(`    ${path}: ${distinct} different values${least === undefined ? "" : `, ${least} to ${greatest}`}`);
+          for (const [path, length] of Object.entries(report.tried.longest)) console.log(`    ${path}: at most ${length} held`);
+        }
         if (report.shrunk) console.log(`  shrunk from ${report.shrunk.from} to ${report.shrunk.to} commands${report.shrunk.exhausted ? " (stopped at the replay limit, so a shorter trace may exist)" : ""}`);
         if (report.counterexample) {
           console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);
@@ -842,7 +848,6 @@ const modelCheckCommand = defineCommand({
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
       }
       if ("faults" in report && report.faults === false) console.log(`  no effect was failed and no process died (--no-faults)${report.status === "held" ? ", so held says nothing of a run where one does" : ""}`);
-      if ("beyondBounds" in report && report.beyondBounds !== undefined) console.log(`  only the declared bounds were searched: ${report.beyondBounds} steps led out of them and were not gone on from`);
       const listed = "counterexamples" in report ? report.counterexamples as readonly LawNotes[] | undefined : undefined;
       if (listed) console.log(`  ${listed.length} counterexample${listed.length === 1 ? "" : "s"}, the shortest for ${args.counterexamples === "each-law" ? "each law broken" : "each state that breaks a law"}:`);
       for (const found of listed ?? ("counterexample" in report && report.counterexample ? [report.counterexample as LawNotes] : [])) {

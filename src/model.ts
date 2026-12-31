@@ -472,7 +472,7 @@ const RULE_FIELDS: Readonly<Record<string, readonly string[]>> = {
 };
 // A rule built by the term operators always has a term where data would have a plain value: a comparison reads a term on one side, a quantifier
 // ranges over a term (`of`), a relation has a term as its `subject`, and a connective holds rules. Without that a value of this shape is state data.
-const isRuleCopy = (value: object): boolean => {
+export const isRuleCopy = (value: object): boolean => {
   const { kind } = value as { kind?: unknown };
   const fields = typeof kind === "string" && Object.hasOwn(RULE_FIELDS, kind) ? RULE_FIELDS[kind] : undefined;
   const part = value as Record<string, unknown>;

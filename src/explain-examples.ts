@@ -1,5 +1,4 @@
 import { domainOf } from "./domain.js";
-import { bounded, commandSchemaOf, withinBounds } from "./machine-bounds.js";
 import { deepEqual } from "./equal.js";
 import { withStarts } from "./initial.js";
 import { isEvaluationLimit } from "./exact.js";
@@ -43,7 +42,7 @@ export function examplesOf<State, Command>(specification: MachineSpecification<S
   const maxStates = positiveLimit(options.maxStates, 200, "examples.maxStates");
   const domainLimit = positiveLimit(options.domainLimit, 200, "examples.domainLimit");
   let listed;
-  try { listed = withStarts(bounded(specification), domainLimit); }
+  try { listed = withStarts(specification, domainLimit); }
   catch (error) {
     if (isEvaluationLimit(error)) return { invariants: new Map(), preconditions: new Map(), states: 0, exhaustive: false, cut: ["a rule that picks the starts was too large to evaluate"] };
     throw error;
@@ -51,9 +50,8 @@ export function examplesOf<State, Command>(specification: MachineSpecification<S
   if ("reason" in listed) return { invariants: new Map(), preconditions: new Map(), states: 0, exhaustive: false, cut: [listed.reason] };
   const machine = listed.specification.machine;
   const cut = new Set<string>();
-  if (specification.bounds?.command !== undefined) cut.add("only the commands of the declared bounds were run");
   if (specification.crashes) cut.add("the process dying in the middle of a command was not tried");
-  const domain = domainOf(commandSchemaOf(specification), domainLimit);
+  const domain = domainOf(machine.command as AnySchema, domainLimit);
   if (!domain.exhaustive) cut.add(`the commands were taken from a sample of the command schema (at most ${domainLimit}), not every value`);
   const commandList = domain.values as Command[];
   const variants = isVariantsSchema(machine.command as AnySchema);
@@ -75,7 +73,6 @@ export function examplesOf<State, Command>(specification: MachineSpecification<S
   for (const tag of Object.keys(specification.requires)) preconditions.set(tag, []);
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]!;
-    if (!withinBounds(specification, node.state)) { cut.add("no command was run from a state outside the declared bounds"); continue; }
     for (const command of commandList) {
       const noted = (steps: readonly { readonly command: unknown; readonly before: unknown; readonly after: unknown; readonly performed?: unknown }[]) => {
         // Every step counts, not only the first: a command a transition emits is checked against its precondition in the state it was emitted in.

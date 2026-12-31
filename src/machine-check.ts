@@ -1,9 +1,7 @@
 import { externalWrites, type ExternalWrite } from "./external.js";
 import { domainOf } from "./domain.js";
-import { commandConstants } from "./machine-constants.js";
+import { commandConstants, valuesWritten } from "./machine-constants.js";
 import { sampledStarts, withStarts } from "./initial.js";
-import { assertBounds, bounded, commandSchemaOf, startingMachine, withinBounds } from "./machine-bounds.js";
-import type { MachineBounds } from "./machine-bounds.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
 import { MachineFailure, MachineLimitError, isMachine, positiveLimit } from "./machine.js";
@@ -45,7 +43,6 @@ export interface MachineSpecification<State, Command> {
   readonly kind: "machine-specification";
   readonly name: string;
   readonly machine: Machine<State, Command>;
-  readonly bounds?: MachineBounds<State, Command>;
   readonly invariants: readonly Invariant[];
   readonly transitions: readonly Transition[];
   readonly reaches: readonly Reach[];
@@ -154,9 +151,6 @@ export type Requires<State, Command> = {
 
 export function specifyMachine<State, Command>(machine: Machine<State, Command>, properties: {
   readonly name?: string;
-  // Small schemas to check the machine over, where its own take any id or amount: `{ state, command }`. The machine runs as it is declared, so production and
-  // the checks share one machine. The commands are drawn from `command`, and a step that leaves `state` is held to the laws and not gone on from (`MachineReport.beyondBounds`).
-  readonly bounds?: MachineBounds<NoInfer<State>, NoInfer<Command>>;
   readonly invariants?: readonly Invariant[];
   readonly transitions?: readonly Transition[];
   // States some run must reach (`reach(name, state => …)`): `checkMachine` reports each as reached, with the shortest commands to it, or not.
@@ -190,8 +184,6 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   // detailed machine would be. `checkMachine` checks that the detailed machine refines the coarse one and reports it in `assumes`; a `held` it cannot back with a `held` refinement is `undetermined`.
   readonly assumes?: readonly Assumption[];
 } = {}): MachineSpecification<State, Command> {
-  assertBounds(machine, properties.bounds);
-  if (properties.bounds !== undefined && properties.symmetry !== undefined) throw new SpecificationError(`Machine ${machine.name} declares bounds, which its symmetry need not keep: give one of the two`);
   const names = [...properties.invariants ?? [], ...properties.transitions ?? [], ...properties.reaches ?? [], ...properties.liveness ?? []].map(item => item.name);
   const repeated = names.find((item, index) => names.indexOf(item) !== index);
   if (repeated !== undefined) throw new SpecificationError(`Machine ${machine.name} names property ${repeated} more than once`);
@@ -263,7 +255,6 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
     ]);
   }
   return { kind: "machine-specification", name: properties.name ?? machine.name, machine,
-    ...(properties.bounds === undefined ? {} : { bounds: { ...properties.bounds } }),
     invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], reaches: properties.reaches ?? [],
     liveness: properties.liveness ?? [], fair: [...new Set(properties.fair ?? [])], strongFair: [...new Set(properties.strongFair ?? [])],
     ...(properties.terminal === undefined ? {} : { terminal: lawBody(properties.terminal(selfTerm<State>())) }), requires, conditions, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
@@ -352,9 +343,6 @@ export interface MachineReportFields<State, Command> {
   readonly faults?: false;
   // Only with `where`: how many steps (a command in a state reached) it left out of the search, so `held` says nothing of them.
   readonly leftOut?: number;
-  // Only for a specification with `bounds`: how many steps led out of `bounds.state`. They were held to the laws, but nothing was run from where they led, and no command
-  // outside `bounds.command` was run, so `held` is said of the bounds only.
-  readonly beyondBounds?: number;
   readonly matrix?: MachineMatrix<Command>;
   // One entry per declared goal. `unreached` only after the search was exhaustive; a cut-off search, or a violation that ended it, leaves it `undetermined`.
   readonly reached?: readonly (LawNotes & { readonly name: string; readonly status: "reached" | "unreached" | "undetermined"; readonly trace?: MachineTrace<State, Command> })[];
@@ -555,7 +543,6 @@ export function checkMachine<State, Command>(specification: MachineSpecification
     if (other !== undefined) throw new SpecificationError(`where is not used with ${other}, which ${other === "slice" ? "knows a state by some of its fields only" : "judges a change over every step"}`);
     if (specification.symmetry !== undefined) throw new SpecificationError(`where is not used with the symmetry ${specification.name} declares, which a choice of steps need not keep`);
   }
-  if (options.slice && specification.bounds !== undefined) throw new SpecificationError(`slice is not used with the bounds ${specification.name} declares: it knows a state by some of its fields only`);
   if (options.counterexamples !== undefined && !["first", "each law", "each state"].includes(options.counterexamples)) throw new SpecificationError(`counterexamples must be "first", "each law" or "each state", but was ${JSON.stringify(options.counterexamples)}`);
   if (options.maxCounterexamples !== undefined && !collects(options)) throw new SpecificationError(`maxCounterexamples is read with counterexamples: "each law" or "each state"`);
   if (options.accepted !== undefined) {
@@ -592,7 +579,7 @@ function finished<State, Command>(specification: MachineSpecification<State, Com
 }
 
 function search<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions): MachineReport<State, Command> {
-  const listed = withStarts(bounded(specification), positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed && options.sampleStarts !== undefined) return searchSample(specification, options, listed.candidates);
   if ("reason" in listed) return { status: "undetermined", states: 0, transitions: 0, reason: listed.reason, ...specification.reaches.length === 0 ? {} : { reached: specification.reaches.map(goal => ({ name: goal.name, ...notesOfLaw(goal), status: "undetermined" as const })) } };
   const declared = specification.machine;
@@ -602,7 +589,7 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));
   }
   const grouped = groupStarts(specification.machine);
-  if (grouped === undefined || options.stateSpace || options.slice || collects(options) || options.where !== undefined || specification.bounds !== undefined || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options, [], declared);
+  if (grouped === undefined || options.stateSpace || options.slice || collects(options) || options.where !== undefined || specification.symmetry !== undefined || specification.liveness.length > 0 || specification.columns.length > 0) return explore(specification, options, [], declared);
   // Only the summary of each group is kept; the report of the groups the answer needs is searched again, so a million groups hold a million small records, not a million reports.
   const parts: Part<State, Command>[] = [];
   for (let index = 0; index < grouped.groups.length; index++) {
@@ -623,7 +610,7 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
   if (options.stateSpace) throw new SpecificationError("stateSpace is not used with sampleStarts, whose states are a sample of the starts and not the space");
   const { sampleStarts: _count, seed: _seed, ...rest } = options;
   const { initialFrom: _from, ...machine } = specification.machine;
-  const starts = sampledStarts(startingMachine(specification), count, seed);
+  const starts = sampledStarts(specification.machine, count, seed);
   const sample = { starts: starts.length, candidates, seed };
   // A shared BFS queue finds shortest witnesses across sampled starts and applies one global cap.
   if (collects(options)) {
@@ -633,8 +620,8 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
     const goals = reached === undefined ? {} : { reached };
     return report.status === "broken" ? { ...report, ...goals, sample, reason } : { ...report, ...goals, status: "undetermined", sample, reason };
   }
-  let states = 0, transitions = 0, leftOut = 0, beyondBounds = 0;
-  const left = () => ({ ...options.where === undefined ? {} : { leftOut }, ...specification.bounds === undefined ? {} : { beyondBounds } });
+  let states = 0, transitions = 0, leftOut = 0;
+  const left = () => options.where === undefined ? {} : { leftOut };
   const cut: string[] = [];
   const goals = specification.reaches.map(() => undefined as MachineTrace<State, Command> | undefined);
   let slice: SliceReport | undefined;
@@ -645,7 +632,6 @@ function searchSample<State, Command>(specification: MachineSpecification<State,
     states += report.states;
     transitions += report.transitions;
     leftOut += report.leftOut ?? 0;
-    beyondBounds += report.beyondBounds ?? 0;
     slice ??= report.slice;
     report.reached?.forEach((goal, at) => { if (goal.trace !== undefined) goals[at] ??= goal.trace; });
     if (report.status === "broken") return { ...report, states, transitions, ...left(), ...reached(), sample, reason: `${report.reason ?? report.counterexample?.reason ?? "broken"}; found from start ${index + 1} of ${starts.length} sampled (seed ${seed})` };
@@ -667,10 +653,8 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
   const slicing = options.slice ? sliceOf(specification) : undefined;
   const sliced = slicing === undefined || "off" in slicing ? undefined : slicing;
   const left = options.where === undefined ? undefined : { out: 0 };
-  const beyond = specification.bounds === undefined ? undefined : { out: 0 };
-  const searched = exploreQueue(specification, options, held, space?.add, sliced?.project, left, beyond);
-  // The report itself where nothing is added: its rank is known by the object.
-  const report = left === undefined && beyond === undefined ? searched : { ...searched, ...left === undefined ? {} : { leftOut: left.out }, ...beyond === undefined ? {} : { beyondBounds: beyond.out } };
+  const searched = exploreQueue(specification, options, held, space?.add, sliced?.project, left);
+  const report = left === undefined ? searched : { ...searched, leftOut: left.out };
   const found = space?.report(report.status === "held");
   const withSpace = found === undefined ? report : { ...report, stateSpace: found };
   if (slicing === undefined) return withSpace;
@@ -679,7 +663,7 @@ function explore<State, Command>(specification: MachineSpecification<State, Comm
 }
 
 function exploreQueue<State, Command>(specification: MachineSpecification<State, Command>, options: MachineCheckOptions, held: readonly string[], counted?: (state: State) => void, project?: (state: unknown) => unknown,
-  left?: { out: number }, beyond?: { out: number }): MachineReport<State, Command> {
+  left?: { out: number }): MachineReport<State, Command> {
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxDepth = options.maxDepth === undefined ? Infinity : positiveLimit(options.maxDepth, 0, "maxDepth");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
@@ -694,11 +678,13 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   const heapUsed = () => (globalThis as { process?: { memoryUsage?: () => { heapUsed: number } } }).process?.memoryUsage?.().heapUsed;
   if (maxMemory !== undefined && heapUsed() === undefined) throw new SpecificationError("maxMemory needs process.memoryUsage, which this runtime does not have");
   if (options.fingerprint && specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness, which cannot be checked with fingerprint: its graph needs the states themselves`);
-  const plain = domainOf(commandSchemaOf(specification), domainLimit, [], { signedZero: true });
-  // Numbers the laws name matter only where the commands could not all be listed; adding them to a domain that was exhaustive could only push it past the limit.
-  const commands = plain.exhaustive ? plain : domainOf(commandSchemaOf(specification), domainLimit,
-    commandConstants([...specification.invariants.map(item => item.holds), ...specification.transitions.map(item => item.holds),
-      ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)), { signedZero: true });
+  const plain = domainOf(specification.machine.command as AnySchema, domainLimit, [], { signedZero: true });
+  // The values the laws and the update name matter only where the commands could not all be listed; adding them to a domain that was exhaustive could only push it past the limit.
+  const commands = plain.exhaustive ? plain : domainOf(specification.machine.command as AnySchema, domainLimit,
+    [...commandConstants([...specification.invariants.map(item => item.holds), ...specification.transitions.map(item => item.holds),
+      ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)),
+      // What the update itself turns on, an amount or an id: a rule that changes at 1,000,000 is met only by a command near it.
+      ...valuesWritten(specification)], { signedZero: true });
   const commandList = commands.values as Command[];
   // A state is kept as its key and the way back to it (parent, command, and which of the command's outcomes), not its history: a state of plain data
   // is only a key in `exactSeen` (its index); any other is kept whole in `looseSeen` to tell two with one JSON text apart by `deepEqual`, as before.
@@ -786,7 +772,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     }
   };
   const reachedOf = (exhaustive: boolean): Pick<MachineReport<State, Command>, "reached"> => goals.length === 0 ? {} : { reached: goals.map(goal => ({
-    name: goal.goal.name, ...notesOfLaw(goal.goal), ...goal.found ? { status: "reached" as const, trace: goal.found } : { status: exhaustive && !goal.unread && !left?.out && beyond === undefined ? "unreached" as const : "undetermined" as const } })) };
+    name: goal.goal.name, ...notesOfLaw(goal.goal), ...goal.found ? { status: "reached" as const, trace: goal.found } : { status: exhaustive && !goal.unread && !left?.out ? "unreached" as const : "undetermined" as const } })) };
   const leftIn = (state: State, command: Command): boolean => {
     if (left === undefined) return true;
     const answer: unknown = options.where!({ state: copyOf(state), command: copyOf(command) });
@@ -794,7 +780,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     if (!answer) left.out++;
     return answer;
   };
-  const stuck = `Stuck in a state that is not terminal: no command ${beyond === undefined ? "" : "within the bounds "}${left === undefined ? "" : "that where leaves in "}changes it`;
+  const stuck = `Stuck in a state that is not terminal: no command ${left === undefined ? "" : "that where leaves in "}changes it`;
   for (const start of specification.machine.initial) {
     if (over) break;
     if (collecting) {
@@ -1030,13 +1016,6 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         const identity = keyOf(next);
         const known = indexOf(next, identity);
         if (known !== undefined) { rememberWritten(current, commandIndex, next, known); edge(known); continue; }
-        if (beyond !== undefined && !withinBounds(specification, next)) {
-          beyond.out++;
-          omitted = true;
-          // A run that goes on past the bounds may be the one a liveness formula breaks on.
-          if (specification.liveness.some(formula => formula.kind !== "always")) incomplete ??= "A step leaves the bounds, so what eventually happens after it was not read";
-          continue;
-        }
         if (queue.depth(index) === maxDepth) {
           incomplete ??= `No violation within ${maxDepth} commands; states remain beyond that depth`;
           omitted = true;
@@ -1213,10 +1192,10 @@ function mergedParts<State, Command>(specification: MachineSpecification<State, 
 // One group's search, for a worker that was handed the specification and the index: `undefined` where this machine has no groups (or the group's states left the constants), and the caller searches it whole.
 export function checkMachineGroup<State, Command>(specification: MachineSpecification<State, Command>, index: number, options: MachineCheckOptions = {}): GroupSummary | undefined {
   validateFaults(options);
-  const listed = withStarts(bounded(specification), positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return undefined;
   const grouped = groupStarts(listed.specification.machine);
-  if (grouped === undefined || collects(options) || options.where !== undefined || specification.bounds !== undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
+  if (grouped === undefined || collects(options) || options.where !== undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return undefined;
   const report = exploreGroup(listed.specification, grouped, index, options);
   return report === undefined ? undefined : summaryOf(listed.specification, report);
 }
@@ -1228,8 +1207,8 @@ export async function checkMachineParallel<State, Command>(specification: Machin
   validateFaults(options);
   const { jobs, ...rest } = options;
   positiveLimit(jobs, 1, "jobs");
-  const listed = withStarts(bounded(specification), positiveLimit(options.domainLimit, 10000, "domainLimit"));
-  if ("reason" in listed || options.mutate || options.stateSpace || options.slice || collects(options) || options.where !== undefined || specification.bounds !== undefined || jobs === 1) return checkMachine(specification, rest);
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  if ("reason" in listed || options.mutate || options.stateSpace || options.slice || collects(options) || options.where !== undefined || jobs === 1) return checkMachine(specification, rest);
   const grouped = groupStarts(listed.specification.machine);
   if (grouped === undefined || listed.specification.symmetry !== undefined || listed.specification.liveness.length > 0 || listed.specification.columns.length > 0) return checkMachine(specification, rest);
   const summaries: (GroupSummary | undefined)[] = new Array(grouped.groups.length).fill(undefined);
@@ -1250,7 +1229,7 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
-  const commands = domainOf(commandSchemaOf(original), positiveLimit(options.domainLimit, 10000, "domainLimit"), [], { signedZero: true });
+  const commands = domainOf(original.machine.command as AnySchema, positiveLimit(options.domainLimit, 10000, "domainLimit"), [], { signedZero: true });
   if (!commands.exhaustive) return { status: "undetermined", reason: "Command schema could not be exhaustively enumerated" };
   const keyOf = (state: State) => JSON.stringify(state, (_key, value) => typeof value === "bigint" ? `${value}n` : value) ?? "undefined";
   const seen = new Map<string, State[]>();
@@ -1280,7 +1259,7 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
           steps: [...path.steps, ...after.find((outcome, at) => !deepEqual(outcome, before[at]))?.steps ?? []],
           reason: `The mutant answers ${JSON.stringify(after.map(outcome => outcome.state ?? outcome.error), (_key, value) => typeof value === "bigint" ? `${value}n` : value)}, the original ${JSON.stringify(before.map(outcome => outcome.state ?? outcome.error), (_key, value) => typeof value === "bigint" ? `${value}n` : value)}` } };
         for (const outcome of before) {
-          if (outcome.state !== undefined && withinBounds(original, outcome.state) && !add({ state: outcome.state, start: path.start, commands: [...path.commands, command], steps: [...path.steps, ...outcome.steps ?? []] })) {
+          if (outcome.state !== undefined && !add({ state: outcome.state, start: path.start, commands: [...path.commands, command], steps: [...path.steps, ...outcome.steps ?? []] })) {
             return { status: "undetermined", reason: `Reached maxStates (${maxStates}) before exploring every reachable state` };
           }
         }
@@ -1311,7 +1290,7 @@ function judged<State, Command>(original: MachineSpecification<State, Command>, 
   if (checked.status === "broken") return { description, status: "killed", ...checked.counterexample === undefined ? {} : { counterexample: checked.counterexample },
     ...checked.counterexample === undefined ? {} : { reason: checked.counterexample.reason } };
   if (checked.status === "held" && report.status === "held") {
-    const listed = withStarts(bounded(mutant), positiveLimit(options.domainLimit, 10000, "domainLimit"));
+    const listed = withStarts(mutant, positiveLimit(options.domainLimit, 10000, "domainLimit"));
     if ("reason" in listed) return { description, status: "undetermined", reason: listed.reason };
     const start = listed.specification.machine.initial.find(item => !original.machine.initial.some(other => deepEqual(other, item)))
       ?? original.machine.initial.find(item => !listed.specification.machine.initial.some(other => deepEqual(other, item)));
@@ -1358,7 +1337,7 @@ function withCustomMutants<State, Command>(specification: MachineSpecification<S
   const { mutate: _mutate, maxMutants: _maxMutants, ...plain } = options;
   const machine = specification.machine;
   if (report.status === "broken") return report.mutants !== undefined ? report : { ...report, mutants: [], reason: "The machine is broken, so changes to it are not tried" };
-  const listed = withStarts(bounded(specification), positiveLimit(options.domainLimit, 10000, "domainLimit"));
+  const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   // Where the starts are too many to list, `original` is not read: the original did not hold (it is `undetermined` at best), so a mutant is killed by a violation (a real
   // counterexample, from the starts `sampleStarts` draws) or undetermined, never a gap.
   const custom = Object.entries(declared).map(([name, replacements]): MutantReport<State, Command> =>

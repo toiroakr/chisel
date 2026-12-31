@@ -2,7 +2,6 @@
 import { startsOf } from "./initial.js";
 import { SpecificationError } from "./behavior.js";
 import { domainOf } from "./domain.js";
-import { commandSchemaOf, startingMachine, withinBounds } from "./machine-bounds.js";
 import { deepEqual } from "./equal.js";
 import { EvaluationLimit } from "./exact.js";
 import { isMachine, positiveLimit, runMachine, runMachineOutcomes } from "./machine.js";
@@ -68,8 +67,6 @@ export interface MachineReplayReportFields<State, Command> {
   readonly resetTo?: "state";
   // Only with `where`: how many steps (a command after a sequence replayed) it left out.
   readonly leftOut?: number;
-  // Only for a specification with `bounds`: how many steps led out of `bounds.state`. They were replayed, but nothing was replayed from where they led.
-  readonly beyondBounds?: number;
 }
 
 // A sequence after which the code and the machine disagree: its last step is where.
@@ -294,7 +291,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
-  const commands = domainOf(commandSchemaOf(specification), domainLimit, [], { signedZero: true });
+  const commands = domainOf(machine.command as AnySchema, domainLimit, [], { signedZero: true });
 
   const nodes: Node<State, Command>[] = [];
   const known = new Map<string, State[]>();
@@ -303,7 +300,6 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
   let incomplete: string | undefined;
   let replayed = 0;
   let leftOut = 0;
-  let beyondBounds = 0;
   const failures: ReplayFailure<State, Command>[] = [];
   const goals = specification.reaches.map(goal => ({ goal, found: undefined as { trace?: number; step: number } | undefined, unread: false }));
   let inTrace: number | undefined;
@@ -321,7 +317,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     const scoped = direct ? { ...report, resetTo: "state" as const } : report;
     return goals.length === 0 ? scoped : { ...scoped,
       reached: goals.map(({ goal, found, unread }) => ({ name: goal.name,
-        ...found ? { status: "reached" as const, ...found } : { status: report.status === "passed" && !unread && leftOut === 0 && specification.bounds === undefined ? "unreached" as const : "undetermined" as const } })) };
+        ...found ? { status: "reached" as const, ...found } : { status: report.status === "passed" && !unread && leftOut === 0 ? "unreached" as const : "undetermined" as const } })) };
   };
 
   const caseOf = (command: Command) => tagOf(machine.command as never, command);
@@ -481,13 +477,13 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     return withReach(await replayAll(options.traces));
   }
 
-  const starts = startsOf(startingMachine(specification), domainLimit, { signedZero: true });
+  const starts = startsOf(machine, domainLimit, { signedZero: true });
   if (starts.status === "too many") return withReach({ status: "undetermined", replayed: 0, states: 0, reason: starts.reason });
   let states = 0;
   // The states only a step the code disagreed at has led to so far.
   const behind: State[] = [];
   const ended = (reason: string | undefined): MachineReplayReport<State, Command> => {
-    const counted = { replayed, states, ...(options.where === undefined ? {} : { leftOut }), ...(specification.bounds === undefined ? {} : { beyondBounds }) };
+    const counted = { replayed, states, ...(options.where === undefined ? {} : { leftOut }) };
     if (failures.length > 0) {
       const unreplayed = behind.filter((state, index) => !contains(state) && behind.findIndex(other => deepEqual(other, state)) === index).length;
       return withReach({ status: "failed", ...counted, failure: failures[0]!,
@@ -531,7 +527,6 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
           // Reset straight to a state, the code is where the model is whatever it did on the way there, so the replay goes on from the state the model reaches.
           if (!direct) continue;
         }
-        if (!withinBounds(specification, next.state)) { beyondBounds++; continue; }
         const known = contains(next.state);
         if (known && next.depth >= everyTo) continue;
         if (!known) {

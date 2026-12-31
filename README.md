@@ -684,21 +684,14 @@ export const specification = specifyMachine(workflow, {
 checkMachine(specification); // { status: "held", states: 3, transitions: 6 }
 ```
 
-A machine that production runs takes any id and any amount, which no search can list. `bounds` gives the small values to check it over, and the machine itself stays as it is, so one declaration serves both:
+A machine that production runs takes any id and any amount, which no search can list. Declare it over those, once, and let the checks choose the values: `simulateMachine(specification, { runs: 1000 })` (`chisel model-check --simulate --runs 1000`) runs the machine as it is declared and draws each id and amount from
 
-```ts
-const Small = c.object({ id: c.enum(["a", "b"]), amount: c.int().min(1).max(2) });
-export const specification = specifyMachine(payment, {
-  bounds: {
-    state: c.object({ status: Status, settlements: c.array(Small).max(3) }),
-    command: c.variants("op", { plan: c.object({}), settle: c.object({ target: Small }) }),
-  },
-  invariants: [/* … */],
-});
-checkMachine(specification); // { status: "held", …, beyondBounds: 768 }
-```
+- the constants the update and the laws write, and their neighbours, so a rule that turns at 1,000,000 is run at 999,999, 1,000,000 and 1,000,001;
+- a wide range at random;
+- the state the command is run in: a value it holds, the sum or difference of two, a whole object it holds, so a payment of exactly what is left is met;
+- the place where the machine's answer changes, found by halving the range between two amounts it answers differently, so a limit worked out by a multiplication is met too.
 
-The commands run are those of `bounds.command`. A step that leads to a state the machine takes and `bounds.state` refuses (a fourth settlement) is held to every law, but nothing is run from there, and `report.beyondBounds` counts such steps; a state the machine's own schema refuses is `broken`, as ever. So `held` is said of the bounds only: choose them so that each case of the update can be met, two ids where the update compares ids and an amount on each side of every number it names. A goal not found is `undetermined`, never `unreached`, and so are `leadsTo`, `eventually` and `infinitelyOften` once a step leaves the bounds. Starts drawn by `initialFrom` from the state schema are drawn from `bounds.state` instead. `checkMachine` (with `mutate` too), `replayMachine`, `coveringSequences`, `simulateMachine` (which reads the commands, and the starts, but walks on past `bounds.state`), the diagram and the explanation read them. `proveMachine` proves the machine as declared, without them; `checkMachineTla`, `slice` and `symmetry` refuse them. `bounds` may give either schema alone.
+Half the runs leave some commands out, so a list grows that a run of every command would keep short. Sampling proves nothing, so the answer is `broken` or `undetermined`, never `held`, and `report.tried` says what the runs looked at: how often each command was taken and how often it changed nothing, how many different values each field had with the least and the greatest, and the longest each list of the state became. The reason names the commands no run had the machine take. `checkMachine` also reads the constants of the update where it cannot list the commands. For a claim over every value use `proveMachine(specification, { backend: "lean" })`, which reads integers and records as declared and names what it cannot read.
 
 [`examples/order-machine.ts`](examples/order-machine.ts) shows a typed order workflow with `submit`, internal `allocate`, and `receive` commands. [`examples/order-machine.spec.ts`](examples/order-machine.spec.ts) declares its invariant and transition property. `runMachine` returns each intermediate step, while `checkMachine` checks every command from every reachable state. A receipt before issuance or beyond the ordered quantity intentionally leaves the state unchanged; the invariant checks state safety rather than command acceptance.
 

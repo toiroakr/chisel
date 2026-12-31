@@ -206,7 +206,6 @@ export async function checkMachineTla<State, Command>(machine: MachineSpecificat
   const listed = withStarts(machine, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", states: 0, generatedStates: 0, reason: listed.reason };
   machine = listed.specification;
-  if (machine.bounds !== undefined) throw new SpecificationError(`Machine ${machine.name} declares bounds, which the TLA+ translation does not read: use checkMachine`);
   if (machine.liveness.length > 0) throw new SpecificationError(`Machine ${machine.name} declares liveness (leadsTo, always, eventually or infinitelyOften), which only checkMachine reads: the TLA+ translation runs the commands a command emits as steps of their own, so a state predicate would also be read between a command and the commands it emits`);
   const report = await checkInvariantsTla(machine, options);
   if (machine.reaches.length === 0 && machine.terminal === undefined) return report;

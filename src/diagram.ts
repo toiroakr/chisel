@@ -1,5 +1,4 @@
 import { domainOf } from "./domain.js";
-import { commandSchemaOf, startingMachine, withinBounds } from "./machine-bounds.js";
 import { startsOf } from "./initial.js";
 import { deepEqual } from "./equal.js";
 import { MachineLimitError, runMachineOutcomes, positiveLimit } from "./machine.js";
@@ -527,9 +526,9 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   const maxOutcomes = positiveLimit(options.maxOutcomes, 1000, "maxOutcomes");
   const machine = specification.machine;
   const notes: string[] = [];
-  const starts = startsOf(startingMachine(specification), domainLimit);
+  const starts = startsOf(machine, domainLimit);
   if (starts.status === "too many") return { status: "refused", reason: `${starts.reason}, so the diagram is not drawn` };
-  const commands = domainOf(commandSchemaOf(specification), domainLimit);
+  const commands = domainOf(machine.command as AnySchema, domainLimit);
   if (!commands.exhaustive) notes.push(`the commands were not all listed (more than domainLimit ${domainLimit}), so a command the diagram lacks may exist`);
   const view = options.view ?? ((state: State) => state);
   const nodeTexts: string[] = [];
@@ -601,11 +600,9 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
   }
   const startNodes = [...new Set(starts.states.map(nodeOf))];
   let errors = 0;
-  let beyondBounds = 0;
   for (let at = 0; at < states.length; at++) {
     const state = states[at]!;
     const fromNode = nodeOf(state);
-    if (!withinBounds(specification, state)) { beyondBounds++; continue; }
     for (const command of commands.values as Command[]) {
       const tag = tagOf(machine.command as never, command) ?? (typeof command === "string" ? command : "command");
       const precondition = specification.requires[tag];
@@ -651,7 +648,6 @@ export function diagramMachine<State, Command>(specification: MachineSpecificati
       }
     }
   }
-  if (specification.bounds !== undefined) notes.push(`only the declared bounds were explored${beyondBounds === 0 ? "" : `: no command was run from ${beyondBounds} states outside them`}`);
   if (errors > 0) notes.push(`${errors} runs ended in an error and are not drawn`);
   const nodeCount = nodeTexts.length;
   if (nodeCount > maxNodes) {
