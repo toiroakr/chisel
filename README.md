@@ -1038,9 +1038,28 @@ const report = await checkRecovery({
 
 One run gives the state left by a death after each of its writes. Each state not seen before is rerun, and the deaths of that rerun are tried in turn, so a state is run from once however many deaths and whichever writes lead to it. When the search ends, `passed` holds for any number of deaths in a row. A failure after the fewest deaths comes first: `failure.interrupted` lists the writes of each run that died, `failure.rerun` those of the last run, and `reason` says it in one line (`Interrupted after create table, then after record, the rerun threw "drift"`). `maxFailures: 20` lists more of them in `failures`; the writes of a rerun that failed are not interrupted.
 
+One mistake often fails after many deaths. `groupBy: "outcome"` keeps the first failure of each group, those that threw the same message or ended different from the settled state at the same places, with its `group` (`threw "drift"`, `differs at $.checkpoint`) and how many more were found in `alike`. A function of the failure that answers a string groups them your way, such as by the code of the error. `maxFailures` then counts groups, and without it every group is looked for. A group says the failures look alike, not that they have one cause.
+
+**A write that fails while the process lives on** runs the command's own handlers, which a death does not. `writeErrors` tries it: each write of each run is failed in turn, refused (not applied) or with its answer lost (applied, and the command gets an error all the same).
+
+```ts
+await checkRecovery({
+  reset, read,
+  run: (wrote, writing) => { cloud.wrote = wrote; cloud.writing = writing; return deploy(cloud); },
+}, {
+  start,
+  writeErrors: {                                // the errors the real client throws; undefined leaves a write out
+    refused: name => new CloudError("invalid argument", name),
+    lost: name => new CloudError("deadline exceeded", name),
+  },
+});
+```
+
+The fakes call `writing(name)` right before they apply a write, after their own checks, and `wrote(name)` right after, and let what either throws reach the command. A run in which a write failed may throw, and what it left is rerun like what a death leaves, the writes of its handlers included. If it does not throw it claims to have finished, so it must end where the uninterrupted run does; a command that reports a failure another way has to be made to throw in `run`. `failedWrites` of a failure says which write failed in which run, and `report.writeFailures` counts them. One write fails in a run, so a failure of the handler's own writes is not tried, though a death among them is.
+
 `accepts: ({ interrupted, state, rerun, actual, threw }) => boolean` takes a rerun that ends elsewhere as intended, such as one that refuses to go on until a person has looked; `report.accepted` counts them. Keep it narrow, since it hides whatever it answers `true` for. `maxStates` (10000 by default) bounds the search, and reaching it is `undetermined`, never `passed`.
 
-It assumes that a death falls between two writes, that a write is applied whole or not at all, and that nothing else writes meanwhile. It does not try a single write that fails while the process lives on, whose handlers then run. A change after the last call of `wrote`, a write after `run` ended, a `reset` that does not put the state back and a state holding what is not copied (a `Map`, an instance other than a `Date`, a `Decimal` or a Temporal value, a field keyed by a symbol) throw, since deaths would be missed. Two mistakes in a fake are not seen: a write that forgets `wrote` before another that calls it is taken as one write with it, and a write left running after `run` ended may be counted to the next run, or come after the report. Two states that differ only in the order of their fields are one state.
+It assumes that a death falls between two writes, that a write is applied whole or not at all, and that nothing else writes meanwhile. Without `writeErrors` it does not try a write that fails while the process lives on. A change after the last call of `wrote`, a write after `run` ended, a `reset` that does not put the state back and a state holding what is not copied (a `Map`, an instance other than a `Date`, a `Decimal` or a Temporal value, a field keyed by a symbol) throw, since deaths would be missed. Two mistakes in a fake are not seen: a write that forgets `wrote` before another that calls it is taken as one write with it, and a write left running after `run` ended may be counted to the next run, or come after the report. Two states that differ only in the order of their fields are one state.
 
 ### Checking a machine against an independent implementation
 

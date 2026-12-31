@@ -43,7 +43,7 @@ export { coveringSequences, recordRuns, recordingOf, replayRecording } from "./r
 export type { CommandSequence, CoveringSequences, RecordedRun, RecordedStep, Recording, RecordingDifference, RecordingReport, RecordingReportFields, RecordingSubject } from "./recording.js";
 export { replayMachine } from "./replay.js";
 export { checkRecovery } from "./recovery.js";
-export type { RecoverySubject, RecoveryStop, RecoveryFailure, RecoveryReport, RecoveryReportFields } from "./recovery.js";
+export type { RecoverySubject, RecoveryStop, RecoveryFailure, RecoveryReport, RecoveryReportFields, FailedWrite, WriteErrors } from "./recovery.js";
 export { verificationEvidence, compareTrust } from "./evidence.js";
 export type { VerificationSource, TrustEntry, EvidenceReport } from "./evidence.js";
 export { runMachineOutcomes } from "./machine.js";

@@ -263,3 +263,172 @@ describe("checkRecovery", () => {
     expect(report.failure?.reason).toMatch(/"checkpoint":1\}$/u);
   });
 });
+
+describe("checkRecovery with writeErrors", () => {
+  const writeErrors = { refused: (name: string) => new Error(`${name} refused`), lost: (name: string) => new Error(`${name} timed out`) };
+
+  // The outside as a client the command calls, which throws as the real one would.
+  function command(run: (write: (name: string, change: Partial<Remote>) => void, read: () => Remote) => void) {
+    let remote = { ...EMPTY };
+    return {
+      reset: (state: Remote) => { remote = { ...state }; },
+      read: () => ({ ...remote }),
+      run: (wrote: (name: string) => void, writing: (name: string) => void) => run((name, change) => {
+        writing(name);
+        remote = { ...remote, ...change };
+        wrote(name);
+      }, () => ({ ...remote })),
+    };
+  }
+  const inOrder = command((write, read) => {
+    if (!read().table) write("create table", { table: true });
+    if (!read().permission) write("create permission", { permission: true });
+    if (!read().done) write("record", { done: true });
+  });
+
+  it("passes a command that stops at the error and is run again", async () => {
+    expect(await checkRecovery(inOrder, { start: EMPTY, writeErrors })).toStrictEqual({
+      status: "passed", states: 4, interruptions: 6, writeFailures: 12, accepted: 0, settled: { table: true, permission: true, done: true },
+    });
+  });
+
+  it("finds a run that ends without an error though a write was refused", async () => {
+    const swallows = command((write, read) => {
+      if (!read().table) write("create table", { table: true });
+      if (!read().permission) try { write("create permission", { permission: true }); } catch { /* warned, and goes on */ }
+      if (!read().done) write("record", { done: true });
+    });
+
+    expect((await checkRecovery(swallows, { start: EMPTY })).status).toBe("passed");
+    expect(await checkRecovery(swallows, { start: EMPTY, writeErrors })).toMatchObject({
+      status: "failed",
+      failure: {
+        interrupted: [], rerun: ["create table", "record"],
+        failedWrites: [{ name: "create permission", kind: "refused", run: 0, after: 1 }],
+        reason: "The run where create permission was refused ends without an error in {\"table\":true,\"permission\":false,\"done\":true}, not in {\"table\":true,\"permission\":true,\"done\":true}",
+      },
+    });
+  });
+
+  it("finds a state only the handler of a failed write leaves", async () => {
+    // The handler takes the table back but leaves the permission, which a rerun does not expect without its table.
+    const undoes = command((write, read) => {
+      if (read().permission && !read().table) throw new Error("a permission with no table");
+      if (!read().table) write("create table", { table: true });
+      if (!read().permission) write("create permission", { permission: true });
+      if (!read().done) try { write("record", { done: true }); } catch (error) {
+        if (!read().done) write("drop table", { table: false });
+        throw error;
+      }
+    });
+
+    expect((await checkRecovery(undoes, { start: EMPTY })).status).toBe("passed");
+    expect((await checkRecovery(undoes, { start: EMPTY, writeErrors: { lost: writeErrors.lost } })).status).toBe("passed");
+    expect(await checkRecovery(undoes, { start: EMPTY, writeErrors })).toMatchObject({
+      status: "failed",
+      failure: {
+        interrupted: [["create table", "create permission", "drop table"]], rerun: [],
+        failedWrites: [{ name: "record", kind: "refused", run: 0, after: 2 }],
+        reason: "Interrupted after drop table in a run where record was refused, the rerun threw \"a permission with no table\"",
+      },
+    });
+  });
+
+  it("finds a handler that takes a lost answer for a refusal", async () => {
+    const assumesRefused = command((write, read) => {
+      if (read().done) return;
+      if (!read().table) write("create table", { table: true });
+      if (!read().permission) write("create permission", { permission: true });
+      try { write("record", { done: true }); } catch { write("drop permission", { permission: false }); throw new Error("rolled back"); }
+    });
+
+    expect((await checkRecovery(assumesRefused, { start: EMPTY, writeErrors: { refused: writeErrors.refused } })).status).toBe("passed");
+    const report = await checkRecovery(assumesRefused, { start: EMPTY, writeErrors });
+
+    expect(report).toMatchObject({ failure: { failedWrites: [{ name: "record", kind: "lost", run: 0, after: 2 }], interrupted: [["create table", "create permission", "record", "drop permission"]] } });
+    expect(report.failure?.reason).toMatch(/^Interrupted after drop permission in a run where the answer to record was lost, the rerun ends in /u);
+  });
+
+  it("leaves out a write no error is answered for, and takes a retry of the failed write", async () => {
+    const retries = command((write, read) => {
+      const twice = (name: string, change: Partial<Remote>) => { try { write(name, change); } catch { write(name, change); } };
+      if (!read().table) twice("create table", { table: true });
+      if (!read().done) twice("record", { done: true });
+    });
+
+    expect(await checkRecovery(retries, { start: EMPTY, writeErrors: { refused: name => name === "record" ? new Error("busy") : undefined } }))
+      .toMatchObject({ status: "passed", states: 3, writeFailures: 2 });
+  });
+
+  it("hands accepts the failed writes", async () => {
+    const swallows = command((write, read) => {
+      if (!read().table) write("create table", { table: true });
+      try { if (!read().done) write("record", { done: true }); } catch { /* the next run records it */ }
+    });
+
+    expect(await checkRecovery(swallows, {
+      start: EMPTY, writeErrors, accepts: ({ failedWrites, interrupted }) => failedWrites?.some(({ name, run }) => name === "record" && run === interrupted.length) ?? false,
+    })).toMatchObject({ status: "passed", accepted: 2 });
+  });
+
+  it("throws for a fake that does not call writing, for a run that writes in another order, and for no kind of error", async () => {
+    let turn = 0;
+    const shuffles = command(write => { for (const name of turn++ % 2 === 0 ? ["a", "b"] : ["b", "a"]) write(name, name === "a" ? { table: true } : { done: true }); });
+
+    await expect(checkRecovery(rerunnable, { start: EMPTY, writeErrors })).rejects.toThrow("create table was written without a call of writing right before it");
+    await expect(checkRecovery(shuffles, { start: EMPTY, writeErrors })).rejects.toThrow("did not write in the same order twice, so a could not be made to fail");
+    await expect(checkRecovery(inOrder, { start: EMPTY, writeErrors: {} })).rejects.toThrow("writeErrors takes refused, lost or both");
+  });
+});
+
+describe("checkRecovery with groupBy", () => {
+  interface Tables { a: boolean; b: boolean; c: boolean; done: boolean }
+  const START: Tables = { a: false, b: false, c: false, done: false };
+  let tables = START;
+  // Refuses to go on from a half-made set of tables, and forgets nothing else.
+  const halfMade = {
+    reset: (state: Tables) => { tables = state; },
+    read: () => tables,
+    run: (wrote: (name: string) => void) => {
+      if (tables.done) return;
+      if (tables.c) throw new Error("not recorded");
+      if (tables.a) throw new Error("drift");
+      for (const name of ["a", "b", "c", "done"] as const) { tables = { ...tables, [name]: true }; wrote(name); }
+    },
+  };
+
+  it("keeps the first failure of each outcome and counts the rest", async () => {
+    const report = await checkRecovery(halfMade, { start: START, groupBy: "outcome" });
+
+    expect(report.failures?.map(({ group, alike, interrupted }) => ({ group, alike, interrupted }))).toStrictEqual([
+      { group: "threw \"drift\"", alike: 1, interrupted: [["a"]] },
+      { group: "threw \"not recorded\"", alike: 0, interrupted: [["a", "b", "c"]] },
+    ]);
+  });
+
+  it("names the places an end differs at", async () => {
+    let remote: { tables: Record<string, boolean>; log: number[] } = { tables: {}, log: [] };
+    const forgets = {
+      reset: (state: typeof remote) => { remote = state; },
+      read: () => remote,
+      run: (wrote: (name: string) => void) => {
+        if (remote.log.length > 0) return;
+        remote = { ...remote, log: [1] }; wrote("log");
+        remote = { ...remote, tables: { a: true } }; wrote("a");
+        remote = { ...remote, log: [2] }; wrote("log again");
+      },
+    };
+
+    expect((await checkRecovery(forgets, { start: remote, groupBy: "outcome" })).failures?.map(({ group }) => group)).toStrictEqual(["differs at $.log[0], $.tables.a", "differs at $.log[0]"]);
+  });
+
+  it("groups by what the caller answers, up to maxFailures groups", async () => {
+    const all = await checkRecovery(halfMade, { start: START, groupBy: () => "refuses" });
+    const one = await checkRecovery(halfMade, { start: START, groupBy: "outcome", maxFailures: 1 });
+
+    expect(all).toMatchObject({ failure: { group: "refuses", alike: 2 }, failures: [{}] });
+    expect(one.failures).toHaveLength(1);
+    await expect(checkRecovery(halfMade, { start: START, groupBy: (() => 1) as never })).rejects.toThrow("groupBy must answer a string");
+    await expect(checkRecovery(halfMade, { start: START, groupBy: "cause" as never })).rejects.toThrow("groupBy must be \"outcome\"");
+  });
+});

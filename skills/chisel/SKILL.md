@@ -62,7 +62,7 @@ await replayMachine(orderFlow, subject); // { status: "passed", replayed: 6, sta
 
 ## Rerun a command after its process died
 
-`checkRecovery(subject, { start })` (from `@toiroakr/chisel/verification`) asks whether a command that writes to the outside world can be run again after being killed, any number of times. Use it in place of `replayMachine` when no model says more than "a rerun ends where an uninterrupted run does". The subject is `reset(state)`, `run(wrote)` and `read()`; the fakes call `wrote(name)` right after each write they apply. A failure names the writes before each death. `accepts` takes a refusal the docs describe; keep it narrow, and check it by breaking the code on purpose.
+`checkRecovery(subject, { start })` (from `@toiroakr/chisel/verification`) asks whether a command that writes to the outside world can be run again after being killed, any number of times. Use it in place of `replayMachine` when no model says more than "a rerun ends where an uninterrupted run does". The subject is `reset(state)`, `run(wrote)` and `read()`; the fakes call `wrote(name)` right after each write they apply. A failure names the writes before each death. `writeErrors: { refused, lost }`, each a function of the write's name answering the error the real client throws, also fails each write while the process lives on, which runs the command's own handlers: the fakes then call `writing(name)` right before each write as well, and a run that swallows the error must still end where an uninterrupted one does. `groupBy: "outcome"` lists one failure for each way of failing. `accepts` takes a refusal the docs describe; keep it narrow, and check it by breaking the code on purpose.
 
 ## Commands
 
