@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.9.42
+
+### Patch Changes
+
+- 974add2: `simulateMachine` chooses the values of a command that takes any id or amount: from the constants the update and the laws write and their neighbours, a wide range at random, the state it is run in, and the place where the machine's answer changes. `report.tried` says what was looked at. `checkMachine` reads the constants of the update too. A seed draws other runs than before where the commands cannot be listed.
+- 974add2: `decideMachine(machine, state, command)` answers the state to write or the reason the machine refuses the command for. A reason may be an expression over the state and the command, `{ refused: c.concat("already ", state.status) }`, and `/runtime` exports the `Rule` type.
+- 643047e: `checkRecovery` takes `writeErrors: { refused, lost }`, which fails each write while the process lives on, refused or applied with its answer lost, so the command's own error handling is tried too, and `groupBy: "outcome"` (or a function), which lists the first failure of each group and counts the rest.
+
 ## 0.9.41
 
 ### Patch Changes
