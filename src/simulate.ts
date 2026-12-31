@@ -22,6 +22,8 @@ export interface SimulationReportFields<State, Command> {
   readonly reason: string;
   readonly reproduce: string;
   readonly counterexample?: MachineTrace<State, Command>;
+  // Only with `traces`: the first runs that broke nothing and were walked to their end, whole, in the order they were drawn. `toItf(trace, { status: "ok" })` writes one out.
+  readonly traces?: readonly MachineTrace<State, Command>[];
   // Present when the counterexample was cut down from the walk that found it: how many commands that walk drew and how many remain.
   // `exhausted` says the search for a shorter trace stopped at `shrinkLimit` replays, so a shorter one may exist.
   readonly shrunk?: { readonly from: number; readonly to: number; readonly exhausted?: true };
@@ -125,6 +127,11 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   // `reached`: each goal also lists, in `traces`, the trace of every run that entered it, not only the first run's.
   // Every one is kept in memory (about runs x steps states), and a run that breaks a property ends the sampling, so only the runs up to it are listed.
   readonly collect?: "reached";
+  // Keep this many of the runs that broke nothing, for a test to replay against the code the machine describes. The default keeps none.
+  readonly traces?: number;
+  // `accepted`: a command the machine refuses (`{ refused: "…" }` in the update; for a machine that writes no refusal, one that runs no effect and leaves the state as it was) is no step of a run, and another
+  // command is drawn in its place, until none is left and the run ends there. It is still checked. The default, `any`, takes each command drawn as a step.
+  readonly draw?: "any" | "accepted";
 } = {}): SimulationReport<State, Command> {
   const runs = positiveLimit(options.runs, 100, "runs");
   const length = positiveLimit(options.steps, 20, "steps");
@@ -140,6 +147,11 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   const faultRate = options.faultRate ?? 0.2;
   if (!(faultRate >= 0 && faultRate <= 1)) throw new SpecificationError(`faultRate must be from 0 to 1, but was ${faultRate}`);
   if (specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness (leadsTo, always, eventually or infinitelyOften), which only checkMachine reads`);
+  const wanted = options.traces === undefined ? 0 : positiveLimit(options.traces, 1, "traces");
+  const traces: MachineTrace<State, Command>[] = [];
+  const kept = () => options.traces === undefined ? {} : { traces };
+  const accepted = (taken: readonly MachineStep<State, Command>[]): boolean => specification.machine.refusals === undefined
+    ? taken.some(step => step.performed !== undefined && step.performed.length > 0 || step.died !== undefined || !deepEqual(step.before, step.after)) : taken[0]?.refused === undefined;
   const reproduce = `Use seed=${typeof given === "string" ? JSON.stringify(given) : seed} to reproduce`;
   const random = mulberry32(seed);
   const domain = domainOf(specification.machine.command as AnySchema, domainLimit);
@@ -193,12 +205,12 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   };
   if (specification.terminal !== undefined && !domain.exhaustive) incomplete = "the command schema is not enumerated in full, so a state no command changes is not looked for";
   const report = (completed: number): SimulationReport<State, Command> => ({
-    status: "undetermined", runs: completed, steps: total, seed, reproduce, ...reachedOf(),
+    status: "undetermined", runs: completed, steps: total, seed, reproduce, ...reachedOf(), ...kept(),
     reason: incomplete === undefined ? `sampled ${completed} runs, no violation` : `sampled ${completed} runs, no violation, but ${incomplete}`,
   });
   // `commands` are the ones the simulation drew; the steps also hold the commands a machine emitted.
   const broken = (completed: number, start: State, commands: readonly Command[], steps: readonly MachineStep<State, Command>[], reason: string, tapes: readonly (readonly boolean[])[], law?: LawNotes): SimulationReport<State, Command> => {
-    const base: SimulationReport<State, Command> = { status: "broken", runs: completed, steps: total, seed, reason, reproduce, ...reachedOf(), counterexample: { start, commands, steps, reason, ...notesOfLaw(law) } };
+    const base: SimulationReport<State, Command> = { status: "broken", runs: completed, steps: total, seed, reason, reproduce, ...reachedOf(), ...kept(), counterexample: { start, commands, steps, reason, ...notesOfLaw(law) } };
     if (options.shrink === false || commands.length < 2) return base;
     const result = shrunkTrace(specification, start, commands, tapes, steps, reason, maxCommands, shrinkLimit, stuckAt);
     if (result.commands.length === commands.length && !result.exhausted) return base;
@@ -261,8 +273,19 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     const drawn: Command[] = [];
     // What each failing effect and death of each drawn command answered, so a replay can take the same choices.
     const tapes: boolean[][] = [];
+    let whole = true;
+    // The commands still to draw from in this state, where only an accepted one is a step.
+    let left: Command[] | undefined;
     for (let step = 0; step < length; step++) {
-      const command = pick(commands);
+      let command: Command;
+      if (options.draw === "accepted") {
+        left ??= [...commands];
+        if (left.length === 0) break;
+        const at = Math.floor(random() * left.length);
+        command = left[at]!;
+        left[at] = left[left.length - 1]!;
+        left.pop();
+      } else command = pick(commands);
       total++;
       drawn.push(command);
       const tape: boolean[] = [];
@@ -284,6 +307,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
           catch (inner) { if (!(inner instanceof EvaluationLimit)) throw inner; }
           if (found !== undefined) return broken(run + 1, start, drawn, [...steps, ...done], found.reason, tapes, found.law);
           incomplete ??= error.message;
+          whole = false;
           break;
         }
         if (!(error instanceof MachineFailure)) throw error;
@@ -299,11 +323,22 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       catch (error) {
         if (!(error instanceof EvaluationLimit)) throw error;
         incomplete ??= error.message;
+        whole = false;
         break;
       }
       if (found !== undefined) return broken(run + 1, start, drawn, steps, found.reason, tapes, found.law);
       if (stuckAt(state) === true) return broken(run + 1, start, drawn, steps, STUCK, tapes);
+      if (options.draw === "accepted") {
+        if (accepted(taken)) left = undefined;
+        else {
+          drawn.pop();
+          tapes.pop();
+          steps.length -= taken.length;
+          step--;
+        }
+      }
     }
+    if (whole && traces.length < wanted) traces.push({ start, commands: [...drawn], steps: [...steps], reason: `Sampled run ${run + 1}` });
   }
   return report(runs);
 }
