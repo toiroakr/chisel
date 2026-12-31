@@ -980,6 +980,27 @@ The report is `failed` when the machine does not take the trace (the named comma
 When the machine declares `reaches`, `replayMachine` also adds `report.reached`, one `{ name, status, trace?, step? }` per goal, read from the states the subject was read back to after each command (the state it was reset to is not read back, so a goal that holds only there is not counted). A goal some read-back state held is `reached`, with the `trace` (its place in `traces`; absent without `traces`, where the replayed sequences are explored instead) and the `step` (how many commands in) where it first held; one no read-back state held is `unreached` when the replay ran to its end, so a suite of traces that passes without ever touching the situation a goal names is visible. A replay that failed or is `undetermined`, or a goal that could not be evaluated, leaves an unfound goal `undetermined`, since a later step might have entered it. `report.status` never changes, and a machine that declares no goal gets the same report as before.
 
 
+### Holding a mock to the service it stands in for
+
+`replayMachine` holds code to a model, so what the model gets wrong about a real service passes. Where the service itself can be called, run it once, keep what it did, and hold the mock to that. The machine then only says which commands to try, never what is right:
+
+```ts
+import { coveringSequences, recordRuns, replayRecording } from "@toiroakr/chisel/verification";
+
+const { status, sequences } = coveringSequences(accounts, { maxLength: 50 });        // every command in every state, with few commands
+const recording = await recordRuns(sequences, realService);                         // rarely, with credentials
+writeFileSync("accounts.recording.json", JSON.stringify(recording));
+await replayRecording(JSON.parse(readFileSync("accounts.recording.json", "utf8")), mock); // in every test run
+```
+
+`coveringSequences(machine, { where, maxLength, maxStates })` goes on from the state it is in, where `replayMachine` goes back to a start before each command, so a slow service is called little more than once for each pair of a state and a command, and reset once for each sequence. `status` is `undetermined`, with a `reason`, where a limit cut the search. Every effect succeeds; no fault is injected.
+
+A subject is `reset(state)`, `run(command)` and `read()`, the same for the service and the mock. `recordRuns` keeps what `run` answers, that it threw, and what `read` shows after each command. All of it must be plain data that JSON writes as it is, and values that differ from run to run, such as a generated ID or the time, must be left out or named by the subject.
+
+`replayRecording` lists every difference in `failures`. Where the answers differ and the states agree, it goes on; once the states differ, the rest of that sequence says nothing and is counted in `unreplayed`, so a smaller `maxLength` hides less and costs more resets. That code throws is compared, its message is not. `passed` means that the mock did what the service did when it was recorded: record again to see that the service has changed.
+
+`recordingOf(traces, { state, command })` makes a recording of the traces of a Quint model (`quint run --mbt --out-itf`, read with `fromItf`), so code is held to that model with no machine written a second time. `state` picks out of a trace's state what `read` shows, and `command` reads a step's `action` and `picks`. Such traces hold only the steps the model takes, not the commands it refuses.
+
 ### Rerunning a command after its process died
 
 `replayMachine` needs a machine that holds the same state as the code. Where the only question is whether a command can be run again after it was killed (a deploy, a migration, a sync), that machine would restate the command write by write. `checkRecovery(subject, { start })` needs none: it runs the code itself, and where the uninterrupted run ends is what every rerun is held to.
