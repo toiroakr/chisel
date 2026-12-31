@@ -53,12 +53,17 @@ type Ordered<T> = [T] extends [Comparable] ? Equated<T> : never;
 export interface Chosen<T> extends Built<T>, Equalities<Equated<T>>, Orderings<Ordered<T>> {}
 export type Template<T> = Term<T> | Built<T> | (T extends readonly (infer E)[]
   ? readonly Template<E>[]
-  : T extends object ? { readonly [K in keyof T]: Template<T[K]> } : T);
+  : T extends object ? { readonly [K in keyof T]: Template<T[K]> } : T extends boolean ? T | Rule : T);
 // `choose`, `cond` and `bind` are typed by what they are written for where that is known, so a branch holding a place of the input is read as a template of that type.
 // It is not known where nothing expects a type, nor where the caller's own types are still being inferred, which asks for a type no value has (a field of `never`):
 // the overload then takes one argument more than a call can give, so the call is read by the next one, whatever the types of its arguments, `any` included.
 type FieldsOfNever<T> = T extends readonly unknown[] ? never : T extends object ? { [K in keyof T]-?: [T[K]] extends [never] ? K : never }[keyof T] : never;
 export type WrittenFor<T> = unknown extends T ? [nothingExpectsAType: never] : [T] extends [never] ? [nothingExpectsAType: never] : [FieldsOfNever<T>] extends [never] ? [] : [nothingExpectsAType: never];
+// Marks the overload read when the one typed by what is written for does not fit. TypeScript first tries every overload with a relation under which an object that leaves out
+// an optional field is no value of the type, so an answer leaving one out (`{ state }` for `{ state, commands? }`) passed over the first overload and was read by this one, typed
+// by the places it holds. An argument never has this optional field, so this overload too waits for the second round, in which the first is asked again before it.
+declare const AFTERWARDS: unique symbol;
+export interface Afterwards { readonly [AFTERWARDS]?: never }
 export type Node =
   | { readonly kind: "bind"; readonly name: string; readonly schema: Schema<unknown>; readonly value: unknown; readonly body: unknown }
   | { readonly kind: "map"; readonly name: string; readonly element: Schema<unknown>; readonly output: Schema<unknown>; readonly values: unknown; readonly body: unknown }
@@ -117,7 +122,7 @@ function building<Result>(who: string, build: (fields: ReturnType<typeof spreadi
   finally { spreads.written(); }
 }
 export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => NoInfer<Template<Result>>, ...written: WrittenFor<Result>): Expression<Result>;
-export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result>;
+export function bind<Value, Result>(schema: Schema<Value> & Afterwards, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result>;
 export function bind<Value, Result>(schema: Schema<Value>, value: Template<Value>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result> {
   const name = localName(value);
   return expression({ kind: "bind", name, schema: schema as Schema<unknown>, value, body: building("bind", fields => build(rootTerm<Value>(name, fields("value", "the value it binds", schema)))) });
@@ -523,6 +528,11 @@ export function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), 
   if (built !== value) carrySite?.(value, built);
   return built;
 }
+// Where each kind of node holds a value, in the order they are read.
+const VALUES_IN: Readonly<Record<Node["kind"], readonly string[]>> = {
+  bind: ["value", "body"], map: ["values", "body"], fold: ["values", "initial", "body"], call: ["input"], choose: ["yes", "no"],
+  construct: ["value"], operation: ["left", "right"], temporal: ["left", "right"],
+};
 function rebuiltTemplate(value: unknown, ancestors: Set<unknown>, remaining: { value: number }): unknown {
   if (--remaining.value < 0) throw new Error("Model declaration exceeds 10000 nodes");
   if (typeof value === "function" || typeof value === "symbol") throw new Error("Model expressions cannot contain callbacks or symbols");
@@ -537,17 +547,13 @@ function rebuiltTemplate(value: unknown, ancestors: Set<unknown>, remaining: { v
     if (value && typeof value === "object" && !isDecimal(value) && !isRational(value) && !String(value.constructor?.name).startsWith("Plain") && value.constructor?.name !== "Instant") throw new Error("Unsupported model constant");
     return value;
   }
+  // As `conditionsAsBooleans` reads one: it is not called here, since a bundle that only runs a model has no room for it.
+  if (typeof (value as { $and?: unknown }).$and === "function") return expression({ kind: "choose", condition: value as Rule, yes: true, no: false });
   if (ancestors.has(value)) throw new Error("Model expressions cannot contain cycles");
   const parents = new Set([...ancestors, value]);
   const check = (child: unknown) => checkedTemplate(child, parents, remaining);
   const node = nodeOf(value);
-  if (node?.kind === "bind") return expression({ ...node, value: check(node.value), body: check(node.body) });
-  if (node?.kind === "map") return expression({ ...node, values: check(node.values), body: check(node.body) });
-  if (node?.kind === "fold") return expression({ ...node, values: check(node.values), initial: check(node.initial), body: check(node.body) });
-  if (node?.kind === "call") return expression({ ...node, input: check(node.input) });
-  if (node?.kind === "choose") return expression({ ...node, yes: check(node.yes), no: check(node.no) });
-  if (node?.kind === "construct") return expression({ ...node, value: check(node.value) });
-  if (node?.kind === "operation" || node?.kind === "temporal") return expression({ ...node, left: check(node.left), right: check(node.right) });
+  if (node !== undefined) return expression({ ...node, ...Object.fromEntries(VALUES_IN[node.kind].map(key => [key, check((node as unknown as Record<string, unknown>)[key])])) } as Node);
   return Object.freeze(Array.isArray(value) ? value.map(check) : Object.fromEntries(Object.entries(value as object).map(([key, child]) => [key, check(child)])));
 }
 export const CONSTANT_CASE = Symbol("constant case");

@@ -61,6 +61,8 @@ export { and, or, not, implies, iff, ite, cond, select } from "./combinators.js"
 export { is, oneOf } from "./is.js";
 export type { Facts, Is, Not, OneOf, Pattern } from "./is.js";
 export { fields, at } from "./fields.js";
+export { set } from "./set.js";
+export type { SetOperand, SetOperations, SetSchema, SetTemplate, SetValue } from "./set.js";
 export { compareWith, compareWithAsync, inputsOf } from "./compare.js";
 export type { CompareOptions, CompareAsyncOptions, ComparisonReport, InputsOptions, Mismatch } from "./compare.js";
 export { valuesOf } from "./domain.js";
