@@ -10,6 +10,8 @@ import { deepEqual } from "./equal.js";
 import type { AnySchema } from "./schema.js";
 import { checks, mulberry32 } from "./world.js";
 import { drawStart } from "./initial.js";
+import { commandDraw } from "./command-draw.js";
+import type { TriedCommands } from "./command-draw.js";
 import type { Carrying } from "./carrying.js";
 
 export type SimulationReport<State, Command> = Carrying<SimulationReportFields<State, Command>, "broken", "counterexample">;
@@ -27,6 +29,8 @@ export interface SimulationReportFields<State, Command> {
   // Present when the counterexample was cut down from the walk that found it: how many commands that walk drew and how many remain.
   // `exhausted` says the search for a shorter trace stopped at `shrinkLimit` replays, so a shorter one may exist.
   readonly shrunk?: { readonly from: number; readonly to: number; readonly exhausted?: true };
+  // Only where the command schema holds more than `domainLimit` commands (any id, any amount): what the runs drew of it, since the commands were chosen and not listed.
+  readonly tried?: TriedCommands;
   // One entry per declared goal, absent when the machine declares none. A goal a walk entered is `reached`, with the commands of that walk up to the state
   // (not shrunk); every other goal is `undetermined`, never `unreached`, since sampling cannot show that no run gets there.
   // `observedIn` is how many of the `runs` walks entered the goal in some state, the rate Quint's `--witnesses` reports.
@@ -156,6 +160,13 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   const random = mulberry32(seed);
   const domain = domainOf(specification.machine.command as AnySchema, domainLimit);
   const commands = domain.values as Command[];
+  const chosen = domain.exhaustive || commands.length === 0 ? undefined : commandDraw(specification, random, maxCommands);
+  const tried = () => chosen === undefined ? {} : { tried: chosen.tried() };
+  // A command the machine took in no run was looked at only where it is refused, which a reader of "no violation" would not guess.
+  const neverTaken = () => {
+    const names = chosen === undefined ? [] : Object.entries(chosen.tried().commands).filter(([, count]) => count.accepted === 0).map(([name]) => name);
+    return names.length === 0 ? "" : `; no run had the machine take ${names.join(", ")}`;
+  };
   let incomplete: string | undefined;
   let total = 0;
   // A goal is looked at in every state a walk is in, so the first trace to one is the walk's own shortest.
@@ -205,12 +216,12 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   };
   if (specification.terminal !== undefined && !domain.exhaustive) incomplete = "the command schema is not enumerated in full, so a state no command changes is not looked for";
   const report = (completed: number): SimulationReport<State, Command> => ({
-    status: "undetermined", runs: completed, steps: total, seed, reproduce, ...reachedOf(), ...kept(),
-    reason: incomplete === undefined ? `sampled ${completed} runs, no violation` : `sampled ${completed} runs, no violation, but ${incomplete}`,
+    status: "undetermined", runs: completed, steps: total, seed, reproduce, ...reachedOf(), ...kept(), ...tried(),
+    reason: `sampled ${completed} runs, no violation${incomplete === undefined ? "" : `, but ${incomplete}`}${neverTaken()}`,
   });
   // `commands` are the ones the simulation drew; the steps also hold the commands a machine emitted.
   const broken = (completed: number, start: State, commands: readonly Command[], steps: readonly MachineStep<State, Command>[], reason: string, tapes: readonly (readonly boolean[])[], law?: LawNotes): SimulationReport<State, Command> => {
-    const base: SimulationReport<State, Command> = { status: "broken", runs: completed, steps: total, seed, reason, reproduce, ...reachedOf(), ...kept(), counterexample: { start, commands, steps, reason, ...notesOfLaw(law) } };
+    const base: SimulationReport<State, Command> = { status: "broken", runs: completed, steps: total, seed, reason, reproduce, ...reachedOf(), ...kept(), ...tried(), counterexample: { start, commands, steps, reason, ...notesOfLaw(law) } };
     if (options.shrink === false || commands.length < 2) return base;
     const result = shrunkTrace(specification, start, commands, tapes, steps, reason, maxCommands, shrinkLimit, stuckAt);
     if (result.commands.length === commands.length && !result.exhausted) return base;
@@ -269,6 +280,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       if (refused) return refused;
     }
     let state = start;
+    chosen?.startRun();
     const steps: MachineStep<State, Command>[] = [];
     const drawn: Command[] = [];
     // What each failing effect and death of each drawn command answered, so a replay can take the same choices.
@@ -276,9 +288,15 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     let whole = true;
     // The commands still to draw from in this state, where only an accepted one is a step.
     let left: Command[] | undefined;
+    // Commands chosen one at a time have no end to draw to, so a state where this many in a row are refused ends the run.
+    let refusals = 0;
     for (let step = 0; step < length; step++) {
       let command: Command;
-      if (options.draw === "accepted") {
+      if (chosen !== undefined) {
+        const next = chosen.draw(state);
+        if (next === undefined || refusals === 20) break;
+        command = next;
+      } else if (options.draw === "accepted") {
         left ??= [...commands];
         if (left.length === 0) break;
         const at = Math.floor(random() * left.length);
@@ -316,6 +334,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
         return broken(run + 1, start, drawn, [...steps, ...error.steps as MachineStep<State, Command>[]], error.message, tapes);
       }
       steps.push(...taken);
+      chosen?.note(command, accepted(taken), state);
       // Before the violation is read, so a state that is a goal and also breaks a property still reaches the goal.
       taken.forEach((item, count) => observe(item.after, start, drawn, [...steps.slice(0, steps.length - taken.length), ...taken.slice(0, count + 1)]));
       let found: ReturnType<typeof violationOf>;
@@ -329,8 +348,9 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
       if (found !== undefined) return broken(run + 1, start, drawn, steps, found.reason, tapes, found.law);
       if (stuckAt(state) === true) return broken(run + 1, start, drawn, steps, STUCK, tapes);
       if (options.draw === "accepted") {
-        if (accepted(taken)) left = undefined;
+        if (accepted(taken)) { left = undefined; refusals = 0; }
         else {
+          refusals++;
           drawn.pop();
           tapes.pop();
           steps.length -= taken.length;

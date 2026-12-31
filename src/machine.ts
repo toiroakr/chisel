@@ -66,6 +66,7 @@ export type WrittenUpdate<State, Command> = Template<{
   readonly commands?: readonly Command[];
 } | {
   // The command is refused, for the reason written: the state stays as it was, and nothing is performed or emitted.
+  // Read in the state and the command it refuses, so it may name them: `c.concat("only an open order is paid, and this one is ", state.status)`.
   readonly refused: string;
 }>;
 
@@ -100,7 +101,8 @@ function refusalsOf(name: string, written: unknown, state: unknown): { readonly 
     }
     if (node !== undefined || typeof template !== "object" || template === null || isTerm(template) || !Object.hasOwn(template, "refused")) return { update: template, refusals: null };
     const { refused, ...rest } = template as { refused: unknown };
-    if (typeof refused !== "string" || refused.trim() === "") throw new SpecificationError(`Machine ${name} refuses a command without saying why: write the reason as a text, { refused: "already shipped" }`);
+    if (hasCall(refused)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in the reason it refuses a command for`);
+    if (nodeOf(refused) === undefined && !isTerm(refused) && (typeof refused !== "string" || refused.trim() === "")) throw new SpecificationError(`Machine ${name} refuses a command without saying why: write the reason as a text, { refused: "already shipped" }, or an expression that answers one`);
     if (Object.keys(rest).length > 0) throw new SpecificationError(`Machine ${name} refuses a command (${refused}) and writes ${Object.keys(rest).join(", ")} beside it: a refused command leaves the state as it was and does nothing else`);
     return { update: { state }, refusals: refused };
   };
@@ -230,6 +232,21 @@ export function runMachine<State, Command>(definition: Machine<State, Command>, 
   return next.value;
 }
 
+export type MachineDecision<State, Command> =
+  | { readonly accepted: true; readonly state: State; readonly steps: readonly MachineStep<State, Command>[] }
+  | { readonly accepted: false; readonly reason: string };
+
+// Whether the machine takes a command, for code that asks before it writes: the state to write, or the reason the update refuses the command for.
+// It performs nothing, so a command that performs effects is not answered here: which of them succeed decides the state it ends in.
+export function decideMachine<State, Command>(definition: Machine<State, Command>, state: NoInfer<State>, command: NoInfer<Command>,
+  options: { readonly maxCommands?: number } = {}): MachineDecision<State, Command> {
+  const { state: next, steps } = runMachine(definition, state, command, options);
+  const refused = steps[0]!.refused;
+  if (refused !== undefined) return { accepted: false, reason: refused };
+  if (steps.some(step => step.performed !== undefined && step.performed.length > 0)) throw new SpecificationError(`Machine ${definition.name} performs effects for this command, so the state it ends in depends on them: run it with driveMachine`);
+  return { accepted: true, state: next, steps };
+}
+
 // An effect as `driveMachine` hands it to `perform`: its name, its place among the command's
 // effects, the command, and the state before it and the state it is to leave.
 export interface EffectToPerform<State, Command> {
@@ -341,7 +358,8 @@ function* follow<State, Command>(definition: Machine<State, Command>, state: Sta
       } else next = parsed && fast.same?.(output.state, current) ? current : parse(definition.state, output.state, `Command ${steps.length + 1} next state`);
       // A mutant or a caller may hold an update that no longer refuses where the reasons say, so a step that did something is no refusal.
       const refused = definition.refusals === undefined || performed !== undefined || !(next === current || deepEqual(next, current)) ? null
-        : interpret(definition.refusals, { state: current, command: input }) as string | null;
+        : interpret(definition.refusals, { state: current, command: input });
+      if (refused !== null && (typeof refused !== "string" || refused.trim() === "")) throw new SpecificationError(`Machine ${definition.name} refuses a command for a reason that is no text: ${JSON.stringify(refused)}`);
       steps.push({ command: input, before: current, after: next, ...(refused === null ? {} : { refused }), ...(performed === undefined ? {} : { performed }), ...(died === undefined ? {} : { died }) });
       if (died !== undefined) pending.length = 0;
       if (performed === undefined) emittedCommands = emittedBy();

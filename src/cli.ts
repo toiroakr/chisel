@@ -741,6 +741,12 @@ const modelCheckCommand = defineCommand({
       else for (const report of reports) {
         console.log(`${report.name}: ${report.status} (${report.runs} runs, ${report.steps} steps)`);
         console.log(`  ${report.reason}`);
+        if (report.tried) {
+          console.log("  the commands are more than can be listed, so these were tried:");
+          for (const [command, { accepted, refused }] of Object.entries(report.tried.commands)) console.log(`    ${command}: taken ${accepted} times, changed nothing ${refused} times`);
+          for (const [path, { distinct, least, greatest }] of Object.entries(report.tried.values)) console.log(`    ${path}: ${distinct} different values${least === undefined ? "" : `, ${least} to ${greatest}`}`);
+          for (const [path, length] of Object.entries(report.tried.longest)) console.log(`    ${path}: at most ${length} held`);
+        }
         if (report.shrunk) console.log(`  shrunk from ${report.shrunk.from} to ${report.shrunk.to} commands${report.shrunk.exhausted ? " (stopped at the replay limit, so a shorter trace may exist)" : ""}`);
         if (report.counterexample) {
           console.log(`  ${JSON.stringify(report.counterexample, jsonReplacer)}`);

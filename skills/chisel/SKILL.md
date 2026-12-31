@@ -7,7 +7,7 @@ description: Write, check and replay state machines with @toiroakr/chisel. Use w
 
 Import map (the package root is small on purpose):
 
-- `@toiroakr/chisel/runtime`: `machine`, `runMachine`, `driveMachine`, the schemas (`c.int()`, `c.enum([...])`), `c.choose`.
+- `@toiroakr/chisel/runtime`: `machine`, `runMachine`, `decideMachine`, `driveMachine`, the schemas (`c.int()`, `c.enum([...])`), `c.choose`.
 - `@toiroakr/chisel/verification`: `specifyMachine`, `invariant`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkRecovery`, `proveMachine`, `checkMachineTla`, `fromItf`, `toItf`, `valuesOf`, `runMachineOutcomes`.
 
 ## Write an update
@@ -39,7 +39,7 @@ Related options of `specifyMachine`: `transitions` (properties of a step), `requ
 - `undetermined`: the answer is not known. The report's `reason` says why: a limit cut the search (the CLI flags `--max-states`, `--max-depth` and `--max-memory` (not applied to the `(interleavings)` report), or the `checkMachine` options `domainLimit`, `maxCommands`, `maxOutcomes` and `maxMemory`, in bytes), the command domain is open, or the engine cannot express something. It never means `held`: raise the limit, narrow the domain, or use `proveMachine` for an open one.
 - `mismatch` (`--engine tla` only): the TLA+ translation disagreed with the TypeScript it came from, so neither answer is trusted.
 
-`chisel prove-machine` answers `proved` or `undetermined`. `simulateMachine` (`--simulate`) answers `broken` or `undetermined`, never `held`, since sampling proves nothing.
+`chisel prove-machine` answers `proved` or `undetermined`. `simulateMachine` (`--simulate`) answers `broken` or `undetermined`, never `held`, since sampling proves nothing. Where ids and amounts are open, do not write a second machine over small values: declare it as production runs it, simulate it (it draws from the constants of the update, the state and the places the answer changes) and read `tried` for what was looked at.
 
 ## Replay a machine against code
 

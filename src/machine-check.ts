@@ -1,6 +1,6 @@
 import { externalWrites, type ExternalWrite } from "./external.js";
 import { domainOf } from "./domain.js";
-import { commandConstants } from "./machine-constants.js";
+import { commandConstants, valuesWritten } from "./machine-constants.js";
 import { sampledStarts, withStarts } from "./initial.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
@@ -679,10 +679,12 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   if (maxMemory !== undefined && heapUsed() === undefined) throw new SpecificationError("maxMemory needs process.memoryUsage, which this runtime does not have");
   if (options.fingerprint && specification.liveness.length > 0) throw new SpecificationError(`Machine ${specification.name} declares liveness, which cannot be checked with fingerprint: its graph needs the states themselves`);
   const plain = domainOf(specification.machine.command as AnySchema, domainLimit, [], { signedZero: true });
-  // Numbers the laws name matter only where the commands could not all be listed; adding them to a domain that was exhaustive could only push it past the limit.
+  // The values the laws and the update name matter only where the commands could not all be listed; adding them to a domain that was exhaustive could only push it past the limit.
   const commands = plain.exhaustive ? plain : domainOf(specification.machine.command as AnySchema, domainLimit,
-    commandConstants([...specification.invariants.map(item => item.holds), ...specification.transitions.map(item => item.holds),
-      ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)), { signedZero: true });
+    [...commandConstants([...specification.invariants.map(item => item.holds), ...specification.transitions.map(item => item.holds),
+      ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)),
+      // What the update itself turns on, an amount or an id: a rule that changes at 1,000,000 is met only by a command near it.
+      ...valuesWritten(specification)], { signedZero: true });
   const commandList = commands.values as Command[];
   // A state is kept as its key and the way back to it (parent, command, and which of the command's outcomes), not its history: a state of plain data
   // is only a key in `exactSeen` (its index); any other is kept whole in `looseSeen` to tell two with one JSON text apart by `deepEqual`, as before.

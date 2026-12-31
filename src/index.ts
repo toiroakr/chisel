@@ -200,10 +200,10 @@ export { compose, isComposition } from "./composition.js";
 
 export { explore, invariant, transition, world } from "./world.js";
 export type { Draw, ExploredStep, ExploreReport, ExploreReportFields, Invariant, LawNotes, Operation, Transition, World } from "./world.js";
-export { machine, effect, isMachine, runMachine, driveMachine } from "./machine.js";
+export { machine, effect, isMachine, runMachine, decideMachine, driveMachine } from "./machine.js";
 export { mutant, mutationSite, site } from "./mutation-site.js";
 export type { Site } from "./mutation-site.js";
-export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineExecution, MachineStep, PerformedEffect, WrittenUpdate } from "./machine.js";
+export type { DrivenExecution, Effect, EffectFailure, EffectToPerform, Machine, MachineCommand, MachineDecision, MachineExecution, MachineStep, PerformedEffect, WrittenUpdate } from "./machine.js";
 export type { Composition } from "./composition.js";
 
 export { decode, encode } from "./codec.js";
