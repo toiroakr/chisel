@@ -1,5 +1,16 @@
 # @toiroakr/chisel
 
+## 0.9.40
+
+### Patch Changes
+
+- d51c330: `$eq` and `$ne` are typed on lists, records, objects and sums (`state.lines.$eq([])`, `state.doc.$eq({ is: "none" })`), and refuse a value that holds a place, which was never read. A condition written in a case of a match, a bind or a choice that a law answers is read as the boolean it holds as, where `checkMachine` used to stop with "An invariant answers a boolean".
+- d51c330: `checkMachine` is much faster on a machine with many commands. The update is read once for each command, so a command that leaves the state as it is, or leads to a state already found, costs a few comparisons, and the invariants are read once for each state. The first 1,500 states of a model with 402 commands took 29 seconds and take 2.
+- d51c330: Add `coveringSequences`, `recordRuns`, `replayRecording` and `recordingOf` to `@toiroakr/chisel/verification`: run few command sequences against a real service once, keep what it did as JSON, and hold a mock to it.
+- d51c330: A machine's update can refuse a command and say why, `{ refused: "only an open order is paid" }`, in place of a state. The state stays, and the step `runMachine` and `driveMachine` return carries `refused`, which tells it from a command accepted without changing anything. `replayMachine` holds the code to throwing where the machine refuses, or hands the reason to `answers`.
+- d51c330: `simulateMachine` takes `traces: n` (`model-check --simulate --traces n`), which keeps the first `n` runs that broke nothing as inputs for a test, and `draw: "accepted"` (`--draw accepted`), which leaves commands the machine refuses out of the runs. `--out-itf` and `--mbt` now work with `--simulate`.
+- d51c330: A value a builder is handed spreads the fields its schema declares: the case `c.matchValue` settled (with its discriminant), what `c.bind` binds, the element and accumulator of `c.map` and `c.fold`, and an element picked with `$at`. It used to bring nothing without a word. A value with no fixed fields (a sum, a list, a record, a value that may be left out) is refused where it is spread.
+
 ## 0.9.39
 
 ### Patch Changes
