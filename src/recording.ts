@@ -3,6 +3,7 @@
 import { SpecificationError } from "./behavior.js";
 import type { Carrying } from "./carrying.js";
 import { domainOf } from "./domain.js";
+import { commandSchemaOf, startingMachine, withinBounds } from "./machine-bounds.js";
 import { deepEqual } from "./equal.js";
 import { EvaluationLimit } from "./exact.js";
 import { startsOf } from "./initial.js";
@@ -43,14 +44,15 @@ export function coveringSequences<State, Command>(target: Machine<State, Command
   readonly domainLimit?: number;
 } = {}): CoveringSequences<State, Command> {
   if (!isMachine(target) && !isMachineSpecification(target)) throw new SpecificationError("coveringSequences takes a machine or its specification");
-  const machine = (isMachineSpecification(target) ? target.machine : target) as Machine<State, Command>;
+  const specification = (isMachineSpecification(target) ? target : { machine: target }) as Pick<MachineSpecification<State, Command>, "machine" | "bounds">;
+  const machine = specification.machine;
   if (options.where !== undefined && typeof options.where !== "function") throw new SpecificationError("where must be a function of a step ({ state, command }) that answers a boolean");
   const maxLength = options.maxLength === undefined ? Infinity : positiveLimit(options.maxLength, 1, "maxLength");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCommands = positiveLimit(options.maxCommands, 1000, "maxCommands");
   const domainLimit = positiveLimit(options.domainLimit, 10000, "domainLimit");
-  const domain = domainOf(machine.command as AnySchema, domainLimit, [], { signedZero: true });
-  const starts = startsOf(machine, domainLimit, { signedZero: true });
+  const domain = domainOf(commandSchemaOf(specification), domainLimit, [], { signedZero: true });
+  const starts = startsOf(startingMachine(specification), domainLimit, { signedZero: true });
   if (starts.status === "too many") return { status: "undetermined", reason: starts.reason, states: 0, steps: 0, commands: 0, sequences: [] };
   let reason = domain.exhaustive ? undefined : `Command schema could not be exhaustively enumerated within domainLimit (${domainLimit})`;
 
@@ -71,6 +73,7 @@ export function coveringSequences<State, Command>(target: Machine<State, Command
   const roots = [...new Set(starts.states.map(placeOf).filter(index => index !== undefined))];
   for (let index = 0; index < places.length; index++) {
     const { state, out } = places[index]!;
+    if (!withinBounds(specification, state)) continue;
     for (const command of domain.values as readonly Command[]) {
       if (options.where !== undefined) {
         const taken: unknown = options.where({ state: copyOf(state), command: copyOf(command) });

@@ -73,6 +73,7 @@ export function verificationEvidence(sources: Readonly<Record<string, Verificati
         const scope = [r.states + " states", r.transitions + " transitions"];
         if (r.faults === false) scope.push("effect failures and process deaths excluded");
         if (r.leftOut !== undefined) scope.push(r.leftOut + " steps left out");
+        if (r.beyondBounds !== undefined) scope.push("declared bounds only, " + r.beyondBounds + " steps led out of them");
         if (r.sample) scope.push("sample of " + r.sample.starts + " starts with seed " + r.sample.seed);
         if (r.mutants) scope.push(r.mutants.filter(m => m.status === "gap" && !m.accepted).length + " open gaps",
           r.mutants.filter(m => m.status === "undetermined").length + " undetermined", (r.mutantsOmitted ?? 0) + " omitted");
@@ -89,7 +90,8 @@ export function verificationEvidence(sources: Readonly<Record<string, Verificati
       case "replay": {
         const r = source.report;
         record(r.status, r.replayed + (r.resetTo === "state" ? " individual commands from modeled states (preceding command sequences not replayed), calibration " : " sequences, calibration ") + (r.calibration?.status ?? "not run") +
-          (r.leftOut === undefined ? "" : ", " + r.leftOut + " steps left out"));
+          (r.leftOut === undefined ? "" : ", " + r.leftOut + " steps left out") +
+          (r.beyondBounds === undefined ? "" : ", declared bounds only, " + r.beyondBounds + " steps led out of them"));
         break;
       }
       case "protocol": {

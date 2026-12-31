@@ -842,6 +842,7 @@ const modelCheckCommand = defineCommand({
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
       }
       if ("faults" in report && report.faults === false) console.log(`  no effect was failed and no process died (--no-faults)${report.status === "held" ? ", so held says nothing of a run where one does" : ""}`);
+      if ("beyondBounds" in report && report.beyondBounds !== undefined) console.log(`  only the declared bounds were searched: ${report.beyondBounds} steps led out of them and were not gone on from`);
       const listed = "counterexamples" in report ? report.counterexamples as readonly LawNotes[] | undefined : undefined;
       if (listed) console.log(`  ${listed.length} counterexample${listed.length === 1 ? "" : "s"}, the shortest for ${args.counterexamples === "each-law" ? "each law broken" : "each state that breaks a law"}:`);
       for (const found of listed ?? ("counterexample" in report && report.counterexample ? [report.counterexample as LawNotes] : [])) {

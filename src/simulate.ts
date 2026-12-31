@@ -1,4 +1,5 @@
 import { domainOf } from "./domain.js";
+import { commandSchemaOf, startingMachine } from "./machine-bounds.js";
 import { EvaluationLimit } from "./exact.js";
 import { MachineFailure, MachineLimitError, positiveLimit, runMachine } from "./machine.js";
 import type { MachineStep } from "./machine.js";
@@ -154,7 +155,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     ? taken.some(step => step.performed !== undefined && step.performed.length > 0 || step.died !== undefined || !deepEqual(step.before, step.after)) : taken[0]?.refused === undefined;
   const reproduce = `Use seed=${typeof given === "string" ? JSON.stringify(given) : seed} to reproduce`;
   const random = mulberry32(seed);
-  const domain = domainOf(specification.machine.command as AnySchema, domainLimit);
+  const domain = domainOf(commandSchemaOf(specification), domainLimit);
   const commands = domain.values as Command[];
   let incomplete: string | undefined;
   let total = 0;
@@ -248,7 +249,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   if (commands.length === 0) {
     incomplete = "the command schema has no value to draw";
     if (specification.machine.initialFrom !== undefined) {
-      const startDraw = drawStart(specification.machine, random);
+      const startDraw = drawStart(startingMachine(specification), random);
       for (let run = 0; run < runs; run++) {
         currentRun = run;
         const refused = startChecked(startDraw(), run + 1);
@@ -258,7 +259,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
     return report(specification.machine.initialFrom === undefined ? 0 : runs);
   }
   const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)] as T;
-  const startDraw = specification.machine.initialFrom === undefined ? undefined : drawStart(specification.machine, random);
+  const startDraw = specification.machine.initialFrom === undefined ? undefined : drawStart(startingMachine(specification), random);
   for (let run = 0; run < runs; run++) {
     currentRun = run;
     const start = startDraw === undefined ? pick(specification.machine.initial) : startDraw();

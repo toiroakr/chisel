@@ -58,7 +58,7 @@ export const textOf = (holds: unknown): string => {
   try { return describeRule(holds as Rule); } catch { return "a model expression"; }
 };
 
-const restricted = (report: MachineReport<unknown, unknown>): boolean => report.faults === false || (report.leftOut ?? 0) > 0;
+const restricted = (report: MachineReport<unknown, unknown>): boolean => report.faults === false || (report.leftOut ?? 0) > 0 || report.beyondBounds !== undefined;
 
 function evidenceOf(report: MachineReport<unknown, unknown>): Exclude<Evidence, "refuted"> {
   if (report.status !== "held") return report.status === "undetermined" && report.sample !== undefined ? "sampled" : "unestablished";
@@ -72,6 +72,7 @@ function scopeOf(report: MachineReport<unknown, unknown>): string[] {
   if (report.reason !== undefined) lines.push(report.reason);
   if (report.faults === false) lines.push("effect failures and process deaths were excluded from the search");
   if (report.leftOut !== undefined) lines.push(`${report.leftOut} steps were left out by where`);
+  if (report.beyondBounds !== undefined) lines.push(`only the declared bounds were searched: ${report.beyondBounds} steps led out of them and were not gone on from`);
   if (report.fingerprint !== undefined) lines.push(`states were kept as ${report.fingerprint.bits}-bit hashes: the chance that a state was skipped by a collision is at most ${report.fingerprint.collisionBound}`);
   if (report.groups !== undefined) lines.push(`the starts fell into ${report.groups.count} groups, each searched on its own (the largest reached ${report.groups.largest} states)`);
   if (report.symmetry !== undefined) lines.push(`states stand for their orbit under the declared symmetry (${report.symmetry.permutations} permutations tried on each state); the declaration was sampled, not proved, so the result holds if it is true of the machine`);

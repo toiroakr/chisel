@@ -7,7 +7,7 @@ description: Write, check and replay state machines with @toiroakr/chisel. Use w
 
 Import map (the package root is small on purpose):
 
-- `@toiroakr/chisel/runtime`: `machine`, `runMachine`, `driveMachine`, the schemas (`c.int()`, `c.enum([...])`), `c.choose`.
+- `@toiroakr/chisel/runtime`: `machine`, `runMachine`, `decideMachine`, `driveMachine`, the schemas (`c.int()`, `c.enum([...])`), `c.choose`.
 - `@toiroakr/chisel/verification`: `specifyMachine`, `invariant`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkRecovery`, `proveMachine`, `checkMachineTla`, `fromItf`, `toItf`, `valuesOf`, `runMachineOutcomes`.
 
 ## Write an update
