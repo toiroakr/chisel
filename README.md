@@ -1001,21 +1001,6 @@ A subject is `reset(state)`, `run(command)` and `read()`, the same for the servi
 
 `recordingOf(traces, { state, command })` makes a recording of the traces of a Quint model (`quint run --mbt --out-itf`, read with `fromItf`), so code is held to that model with no machine written a second time. `state` picks out of a trace's state what `read` shows, and `command` reads a step's `action` and `picks`. Such traces hold only the steps the model takes, not the commands it refuses.
 
-Quint draws those runs at random, so steps that need several others first are seldom in them. `quintSequences(file, options)` from `@toiroakr/chisel/quint` explores the model instead and answers few runs that take every step it has, as the same ITF documents:
-
-```ts
-import { quintSequences } from "@toiroakr/chisel/quint";
-import { fromItf, recordingOf, replayRecording } from "@toiroakr/chisel/verification";
-
-const { status, reason, traces } = await quintSequences("shop.qnt", { ignore: ["log"], maxLength: 50 });
-const recording = recordingOf(traces.map(trace => fromItf(trace)), { state, command });
-await replayRecording(recording, subject);
-```
-
-`cover: "every command"` takes each action with each of its picks once, in whatever state, which is far fewer steps and enough for a first check. `ignore` names variables that do not tell two steps apart, such as a log kept for the invariants. `init`, `step` and `main` are those of `quint run`. `status` is `undetermined`, with a `reason`, where `maxStates` (10000), `maxTries` (200000 runs of `step`, one for each way its choices can go) or `maxPicks` (1000, the largest set a `nondet` picks from) cut the search, or where a `nondet` picks from an infinite set. A model whose `step` picks from wide sets takes minutes: lower `maxTries` to get what was found by then. The invariants of the model are not checked: that is `quint verify`.
-
-It needs Node.js and the `@informalsystems/quint` package of your project (`quint` names its directory where the working directory does not resolve it). Quint has no public interface for this, so it drives the inside of Quint's simulator and refuses any version but 0.35.
-
 ### Rerunning a command after its process died
 
 `replayMachine` needs a machine that holds the same state as the code. Where the only question is whether a command can be run again after it was killed (a deploy, a migration, a sync), that machine would restate the command write by write. `checkRecovery(subject, { start })` needs none: it runs the code itself, and where the uninterrupted run ends is what every rerun is held to.
