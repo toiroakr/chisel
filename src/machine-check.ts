@@ -21,6 +21,7 @@ import { mutatedMachine, mutationsOf, sitesOf } from "./mutate.js";
 import { declarationsOfReplacement } from "./mutation-site.js";
 import { Nodes, collisionBound, fingerprint, stateKeys } from "./state-key.js";
 import { installFastPaths } from "./machine-fast.js";
+import { compiledSteps, lawOf } from "./machine-step.js";
 import { simulateMachine } from "./simulate.js";
 import { withAssumptions } from "./machine-refine.js";
 import type { Assumption, AssumptionReport } from "./machine-refine.js";
@@ -416,6 +417,9 @@ interface Violation {
   readonly broke: string;
   readonly at: readonly unknown[];
 }
+
+// How many states, written with their fields in an order of their own, a search remembers beside the states themselves.
+const WRITTEN_LIMIT = 1_000_000;
 
 const NO_VIOLATION: readonly Violation[] = [];
 
@@ -859,6 +863,40 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
       if (over) break;
     }
   }
+  // Most steps of a search leave the state as it is or lead to a state it has found already, and all there is to ask of those is the transition laws and the
+  // command's precondition: each is told by the compiled step alone. `undefined` where the step is to be run and read in full: a new state, a law that breaks.
+  const stateSchema = specification.machine.state as AnySchema;
+  const quick = symmetries !== undefined || project !== undefined || options.fingerprint === true || liveness || specification.columns.length > 0 ? undefined : compiledSteps(specification.machine, commandList);
+  const quickLaws = specification.transitions.map(item => item.each === undefined ? lawOf(item.holds, { before: stateSchema, after: stateSchema }) : undefined);
+  const quickRequires = quick === undefined ? [] : commandList.map(command => {
+    const tag = tagOf(specification.machine.command as never, command);
+    const condition = tag === undefined ? undefined : specification.requires[tag];
+    return condition === undefined ? undefined : lawOf(condition, { state: stateSchema, command: specification.machine.command as AnySchema }) ?? (() => undefined);
+  });
+  // A state as an update writes it may name its fields in another order than the schema, so the key it has is remembered beside the state it was read as.
+  const written = new Map<string, number>();
+  const settledAt = (current: State, index: number, commandIndex: number): number | undefined => {
+    const next = quick?.(current, commandIndex);
+    if (next === undefined) return undefined;
+    let to = index;
+    if (!Object.is(next, current)) {
+      const { key, plain } = keys.of(next);
+      const known = plain ? exactSeen.get(key) ?? written.get(key) : undefined;
+      if (known === undefined) return undefined;
+      to = known;
+    }
+    const required = quickRequires[commandIndex];
+    if (required !== undefined && required(current, commandList[commandIndex]) !== (to !== index)) return undefined;
+    if (to !== index) for (const law of quickLaws) if (law?.(current, next) !== true) return undefined;
+    return to;
+  };
+  const rememberWritten = (current: State, commandIndex: number, state: State, to: number) => {
+    if (quick === undefined || written.size >= WRITTEN_LIMIT) return;
+    const next = quick(current, commandIndex);
+    if (next === undefined) return;
+    const { key, plain } = keys.of(next);
+    if (plain && !exactSeen.has(key) && !written.has(key) && deepEqual(next, state)) written.set(key, to);
+  };
   for (let index = 0; !over && index < queue.length; index++) {
     if (index % 256 === 0) {
       const over = memoryStop(index);
@@ -890,6 +928,16 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     let omitted = false;
     for (const [commandIndex, command] of commandList.entries()) {
       if (!leftIn(current, command)) continue;
+      const settled = settledAt(current, index, commandIndex);
+      if (settled !== undefined) {
+        transitions++;
+        if (settled !== index && moves === false) moves = true;
+        if (transitions % 1024 === 0) {
+          const over = memoryStop(index);
+          if (over !== undefined) { incomplete ??= over; stopped = true; omitted = true; break; }
+        }
+        continue;
+      }
       for (const [outcomeIndex, outcome] of selectedOutcomes(specification.machine, current, command, { ...limits, parsed: true }, faults).entries()) {
         transitions++;
         // One state with many commands and outcomes can queue enough states to fill the heap before the next state is reached, so the bound is read here too.
@@ -963,7 +1011,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         if (unchanged) { edge(index); continue; }
         const identity = keyOf(next);
         const known = indexOf(next, identity);
-        if (known !== undefined) { edge(known); continue; }
+        if (known !== undefined) { rememberWritten(current, commandIndex, next, known); edge(known); continue; }
         if (queue.depth(index) === maxDepth) {
           incomplete ??= `No violation within ${maxDepth} commands; states remain beyond that depth`;
           omitted = true;
@@ -978,6 +1026,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         remember(next, identity);
         const stored = kept(next, identity);
         queue.push(stored.stored, { depth: queue.depth(index) + 1, root: queue.root(index), parent: index, command: commandIndex, outcome: outcomeIndex, ...stored.key === undefined ? {} : { key: stored.key } });
+        rememberWritten(current, commandIndex, next, queue.length - 1);
         edge(queue.length - 1);
       }
       if (stopped) break;

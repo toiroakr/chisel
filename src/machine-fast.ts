@@ -80,6 +80,20 @@ function remembering(run: Held): Held {
     return answer = result;
   };
 }
+// A comparison of two values as `compares` answers it: it holds where either side is absent.
+export function compared(operator: Extract<Rule, { kind: "compare" }>["operator"], a: unknown, b: unknown): boolean {
+  if (a === undefined || b === undefined) return true;
+  const order = typeof a === "number" && typeof b === "number" ? a - b : typeof a === "string" && typeof b === "string" ? orderOf(a, b) : ordering(a, b);
+  const alike = order === 0 || (Number.isNaN(order) && typeof a === "object" && typeof b === "object" && deepEqual(a, b));
+  switch (operator) {
+    case "<": return order < 0;
+    case "<=": return order <= 0;
+    case ">": return order > 0;
+    case ">=": return order >= 0;
+    case "==": return alike;
+    case "!=": return !alike;
+  }
+}
 function heldBy(rule: Rule): Held {
   switch (rule.kind) {
     case "and": {
@@ -97,20 +111,7 @@ function heldBy(rule: Rule): Held {
     case "compare": {
       const left = operandReader(rule.left), right = operandReader(rule.right);
       const operator = rule.operator;
-      return value => {
-        const a = left(value), b = right(value);
-        if (a === undefined || b === undefined) return true;
-        const order = typeof a === "number" && typeof b === "number" ? a - b : typeof a === "string" && typeof b === "string" ? orderOf(a, b) : ordering(a, b);
-        const alike = order === 0 || (Number.isNaN(order) && typeof a === "object" && typeof b === "object" && deepEqual(a, b));
-        switch (operator) {
-          case "<": return order < 0;
-          case "<=": return order <= 0;
-          case ">": return order > 0;
-          case ">=": return order >= 0;
-          case "==": return alike;
-          case "!=": return !alike;
-        }
-      };
+      return value => compared(operator, left(value), right(value));
     }
     default:
       return value => holds(rule, value, () => undefined);
@@ -260,7 +261,7 @@ function asciiOnly(text: string): boolean {
   for (let index = 0; index < text.length; index++) if (text.charCodeAt(index) > 127) return false;
   return true;
 }
-function orderOf(left: string, right: string): number {
+export function orderOf(left: string, right: string): number {
   if (left === right) return 0;
   if (!asciiOnly(left) || !asciiOnly(right)) return compareText(left, right);
   const length = Math.min(left.length, right.length);
