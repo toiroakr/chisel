@@ -1,4 +1,5 @@
 import { isPromiseLike, snapshotValue } from "./data.js";
+import { spreading } from "./spread.js";
 import { fast } from "./fast.js";
 import type { Decimal } from "decimal.js";
 import { Rational, isRational, fractionOf, decimalOf, EvaluationLimit, OutOfRoom, roundedAt } from "./exact.js";
@@ -109,18 +110,24 @@ export function describeOperand(value: unknown): string {
   if (node !== undefined) return "…";
   return typeof value === "string" ? JSON.stringify(value) : atom(value) ? String(value) : "…";
 }
+// Runs a builder whose arguments spread as the objects their schemas declare, and refuses a spread of anything else until it has answered.
+function building<Result>(who: string, build: (fields: ReturnType<typeof spreading>["of"]) => Result): Result {
+  const spreads = spreading(who);
+  try { return build(spreads.of); }
+  finally { spreads.written(); }
+}
 export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => NoInfer<Template<Result>>, ...written: WrittenFor<Result>): Expression<Result>;
 export function bind<Value, Result>(schema: Schema<Value>, value: NoInfer<Template<Value>>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result>;
 export function bind<Value, Result>(schema: Schema<Value>, value: Template<Value>, build: (value: TermOf<Value>) => Template<Result>): Expression<Result> {
   const name = localName(value);
-  return expression({ kind: "bind", name, schema: schema as Schema<unknown>, value, body: build(rootTerm<Value>(name)) });
+  return expression({ kind: "bind", name, schema: schema as Schema<unknown>, value, body: building("bind", fields => build(rootTerm<Value>(name, fields("value", "the value it binds", schema)))) });
 }
 export function matchValue<S extends AnyVariantsSchema, Result>(schema: S, value: NoInfer<Template<Infer<S>>>, cases: { readonly [Tag in Tags<S>]: (value: TermOf<VariantOf<S, Tag>>) => Template<Result> }): Expression<Result> {
   const tags = schema.variantTags as readonly Tags<S>[];
   if (tags.length === 0 || Object.keys(cases).length !== tags.length || tags.some(tag => !Object.hasOwn(cases, tag) || typeof cases[tag] !== "function")) throw new Error("matchValue requires exactly one body for every variant");
   const name = localName(value);
   const handlers = cases as unknown as Readonly<Record<string, (value: TermOf<unknown>) => unknown>>;
-  const bodies = tags.map(tag => handlers[tag]!(rootTerm(name)));
+  const bodies = tags.map(tag => building("matchValue", fields => handlers[tag]!(rootTerm(name, fields(tag, `the case ${tag}`, schema, tag)))));
   let body: unknown = bodies.at(-1);
   for (let index = tags.length - 2; index >= 0; index--) body = expression({ kind: "choose", condition: { kind: "compare", left: positionTerm([name, schema.discriminant], "value"), operator: "==", right: tags[index] }, yes: bodies[index], no: body });
   return expression({ kind: "bind", name, schema, value, body });
@@ -160,7 +167,7 @@ export function map<Element, Result>(element: Schema<Element>, output: Schema<Re
     return bind(array(element), values as never, list => steppedBy(build, body => map(element, output, list as never, body as never)) as Template<readonly Result[]>);
   }
   const name = localName(values, "element");
-  return expression({ kind: "map", name, element: element as Schema<unknown>, output: output as Schema<unknown>, values, body: build(rootTerm<Element>(name)) });
+  return expression({ kind: "map", name, element: element as Schema<unknown>, output: output as Schema<unknown>, values, body: building("map", fields => build(rootTerm<Element>(name, fields("element", "the element", element)))) });
 }
 export function fold<Element, Accumulator>(element: Schema<Element>, output: Schema<Accumulator>, values: Template<readonly NoInfer<Element>[]>, initial: NoInfer<Template<Accumulator>>, build: ((accumulator: TermOf<Accumulator>, value: TermOf<Element>) => NoInfer<Template<Accumulator>>) | Template<StepValue<[NoInfer<Accumulator>, NoInfer<Element>], NoInfer<Accumulator>>>): Expression<Accumulator> {
   if (typeof build !== "function") {
@@ -168,7 +175,7 @@ export function fold<Element, Accumulator>(element: Schema<Element>, output: Sch
       bind(output, initial as never, seed => steppedBy(build, body => fold(element, output, list as never, seed as never, body as never)) as Template<Accumulator>));
   }
   const name = localName(values, "element"), accumulator = localName(undefined, "accumulator");
-  return expression({ kind: "fold", name, accumulator, element: element as Schema<unknown>, output: output as Schema<unknown>, values, initial, body: build(rootTerm<Accumulator>(accumulator), rootTerm<Element>(name)) });
+  return expression({ kind: "fold", name, accumulator, element: element as Schema<unknown>, output: output as Schema<unknown>, values, initial, body: building("fold", fields => build(rootTerm<Accumulator>(accumulator, fields("accumulator", "the accumulator", output)), rootTerm<Element>(name, fields("element", "the element", element)))) });
 }
 export function isAnswer(local: string): boolean {
   return local.startsWith(`${LOCAL}call:`);

@@ -50,7 +50,7 @@ export function partsOfMeasure(measure: Measure): { readonly transforms: readonl
 export const atHooks: {
   term?: (data: AtTermData) => Term<unknown>;
   read?: (data: AtTermData, value: unknown) => unknown;
-  pick?: (path: readonly string[], measure: Measure, index: unknown) => Term<unknown>;
+  pick?: (path: readonly string[], measure: Measure, index: unknown, spread?: (below: readonly string[]) => readonly string[]) => Term<unknown>;
   primitive?: () => never;
   paths?: (data: AtTermData) => readonly (readonly string[])[];
   moved?: (data: AtTermData, move: (path: readonly string[]) => readonly string[]) => Term<unknown>;
@@ -393,8 +393,16 @@ export function withDeps(input: unknown, deps: unknown): unknown {
 }
 
 // `spread` lists the fields `{ ...term }` brings for the term at a path below the root (none for the root itself), or throws the refusal a value with no fixed fields gives: a term holds no value, so it cannot name its fields itself.
-export function rootTerm<T>(key: string, spread?: (below: readonly string[]) => readonly string[]): TermOf<T> {
-  return termAt([key], "value", spread) as TermOf<T>;
+export function rootTerm<T>(key: string, spread?: (below: readonly string[]) => readonly string[], below: readonly string[] = []): TermOf<T> {
+  return termAt([key, ...below], "value", spread) as TermOf<T>;
+}
+export function spreadTraps(read: (key: string) => unknown, names: () => readonly string[]): ProxyHandler<Term<unknown>> {
+  return {
+    ownKeys: () => [...names()],
+    getOwnPropertyDescriptor: (_target, key) => typeof key === "string" && names().includes(key)
+      ? { value: read(key), enumerable: true, configurable: true, writable: true }
+      : undefined,
+  };
 }
 
 export function termPaths(rule: Rule): readonly (readonly string[])[] {
@@ -974,7 +982,7 @@ function termAt(path: readonly string[], measure: Measure, spread?: (below: read
         case "any":
           return (each: (element: TermOf<unknown>) => unknown) => quantified(name, self, each);
         case "at":
-          return (index: unknown) => atHooks.pick!(path, measure, termOperand("at", index));
+          return (index: unknown) => atHooks.pick!(path, measure, termOperand("at", index), spread);
         case "includes":
         case "startsWith":
         case "endsWith":
@@ -986,13 +994,7 @@ function termAt(path: readonly string[], measure: Measure, spread?: (below: read
       }
     },
     has: (_target, key) => key === TERM,
-    ...spread === undefined ? {} : {
-      ownKeys: () => [...spread(path.slice(1))],
-      getOwnPropertyDescriptor: (_target: Term<unknown>, key: string | symbol) =>
-        typeof key === "string" && spread(path.slice(1)).includes(key)
-          ? { value: termAt([...path, key], "value", spread), enumerable: true, configurable: true, writable: true }
-          : undefined,
-    },
+    ...spread === undefined ? {} : spreadTraps(key => termAt([...path, key], "value", spread), () => spread(path.slice(1))),
   });
   return self;
 }

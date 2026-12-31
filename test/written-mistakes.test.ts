@@ -293,3 +293,43 @@ it("validates a shared rule graph once per object while still rejecting cycles",
   cyclic.rule = cyclic as c.Rule;
   expect(() => c.and(cyclic as c.Rule)).toThrow("and takes a condition");
 });
+
+describe("a spread of a value a builder is handed", () => {
+  const Line = c.object({ item: c.string(), count: c.int() });
+  const Doc = c.variants("is", { none: c.object({}), some: c.object({ line: Line, lines: c.array(Line), sum: c.variants("t", { x: c.object({}) }) }) });
+  const State = c.object({ doc: Doc, at: c.int().min(0).max(1), line: Line });
+  type S = c.Infer<typeof State>;
+  const line = { item: "a", count: 1 };
+  const start: S = { doc: { is: "some", line, lines: [line, { item: "b", count: 2 }], sum: { t: "x" } }, at: 1, line };
+  const run = (update: (state: c.TermOf<S>) => unknown, from = start) =>
+    c.runMachine(c.machine("handed", { state: State, command: c.enum(["go"] as const), initial: [from], update: update as never }), from, "go").state;
+
+  it("brings the fields of a matched case, its discriminant with them", () => {
+    const update = (state: c.TermOf<S>) => c.matchValue<typeof Doc, unknown>(Doc, state.doc, {
+      none: none => ({ state: { ...state, at: 0, doc: { ...none } } }),
+      some: some => ({ state: { ...state, doc: { ...some, line: { ...some.line, count: 5 } } } }),
+    });
+    expect(run(update)).toStrictEqual({ ...start, doc: { ...start.doc, line: { item: "a", count: 5 } } });
+    expect(run(update, { ...start, doc: { is: "none" } })).toStrictEqual({ ...start, at: 0, doc: { is: "none" } });
+  });
+
+  it("brings the fields of a bound value, an element, an accumulator and an element picked by an index", () => {
+    expect(run(state => ({ state: { ...state, line: c.bind(Line, state.line, bound => ({ ...bound, count: 7 })) } })).line).toStrictEqual({ item: "a", count: 7 });
+    const some = (then: (doc: any) => unknown) => (state: c.TermOf<S>) => c.matchValue<typeof Doc, unknown>(Doc, state.doc, { none: () => ({ state }), some: doc => ({ state: { ...state, ...then(doc) as object } }) });
+    expect((run(some(doc => ({ doc: { ...doc, lines: c.map(Line, Line, doc.lines, each => ({ ...each, count: 0 })) } }))).doc as any).lines).toStrictEqual([{ item: "a", count: 0 }, { item: "b", count: 0 }]);
+    expect(run(some(doc => ({ line: c.fold(Line, Line, doc.lines, line, (sum, each) => ({ ...sum, count: c.arithmetic("add", sum.count, each.count) })) }))).line).toStrictEqual({ item: "a", count: 4 });
+    expect(run(some(doc => ({ line: { ...doc.lines.$at(0), count: 9 } }))).line).toStrictEqual({ item: "a", count: 9 });
+    expect(run(state => c.matchValue<typeof Doc, unknown>(Doc, state.doc, { none: () => ({ state }), some: doc => ({ state: { ...state, line: { ...doc.lines.$at(state.at as never), count: 9 } } }) })).line).toStrictEqual({ item: "b", count: 9 });
+  });
+
+  it("is refused where the value has no fixed fields, and names no field once written", () => {
+    const some = (then: (doc: any) => unknown) => () => run(state => c.matchValue<typeof Doc, unknown>(Doc, state.doc, { none: () => ({ state }), some: doc => ({ state: { ...state, line: then(doc) } }) }));
+    expect(some(doc => ({ ...doc.sum }))).toThrow("matchValue spreads some.sum, but it is a sum, whose fields depend on the case: a spread brings only the fields an object declares, so write out what it should hold");
+    expect(some(doc => ({ ...doc.lines }))).toThrow("matchValue spreads some.lines, but it is a list");
+    expect(some(doc => ({ ...doc.lines.$at(0).item }))).toThrow("matchValue spreads some.lines[0].item, but it is not an object");
+    expect(() => run(state => ({ state: c.bind(Doc, state.doc, doc => ({ ...doc })) }))).toThrow("bind spreads the value it binds, which is a sum or not an object");
+    let kept: object = {};
+    run(state => ({ state: { ...state, line: c.matchValue(Doc, state.doc, { none: () => state.line, some: doc => { kept = doc.lines; return doc.line; } }) } }));
+    expect(Object.keys(kept)).toStrictEqual([]);
+  });
+});

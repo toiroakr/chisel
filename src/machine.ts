@@ -7,6 +7,7 @@ import { childrenOf, conditionsAsBooleans, interpret, nodeOf } from "./model.js"
 import type { Template } from "./model.js";
 import { fast } from "./fast.js";
 import { registerAt } from "./at-term.js";
+import { spreading } from "./spread.js";
 import { copyOf, rootTerm } from "./rule.js";
 import type { Rule, TermOf } from "./rule.js";
 import type { Schema } from "./schema.js";
@@ -79,36 +80,6 @@ export interface Machine<State, Command> {
   readonly update: MachineCommand<State, Command>;
 }
 
-// What `{ ...state }` and `{ ...state.inner }` bring into an update: the fields the object there declares, so every analysis reads the update as if each were written out.
-// Anything else has no fixed fields to bring, and a spread of it is refused where it is written.
-type Spread = { readonly kind?: string; readonly shape?: Readonly<Record<string, Spread>> };
-const UNSPREAD: Readonly<Record<string, string>> = {
-  variants: "a sum, whose fields depend on the case", record: "a record, whose keys are not fixed", optional: "a value that may be left out", array: "a list",
-};
-function fieldsOf(name: string, root: "state" | "command", schema: Schema<unknown>, below: readonly string[]): readonly string[] {
-  const whole = below.length === 0;
-  let at = schema as Spread;
-  const place = (depth: number) => [root, ...below.slice(0, depth)].join(".");
-  const refuse = (why: string): never => {
-    throw new SpecificationError(`Machine ${name} spreads ${place(below.length)}, but ${why}: a spread brings only the fields an object declares, so write out what it should hold`);
-  };
-  for (const [depth, key] of below.entries()) {
-    if (at.kind !== "object" || at.shape === undefined) return refuse(`${place(depth)} is ${UNSPREAD[at.kind ?? ""] ?? "not an object"}`);
-    if (!Object.hasOwn(at.shape, key)) return refuse(`${place(depth)} declares no field ${key}`);
-    at = at.shape[key]!;
-  }
-  if (at.kind !== "object" || at.shape === undefined) {
-    if (whole) throw new SpecificationError(`Machine ${name} spreads its ${root}, which is a sum or not an object: the fields of a sum depend on the case, so write each field out`);
-    return refuse(`it is ${UNSPREAD[at.kind ?? ""] ?? "not an object"}`);
-  }
-  const keys = Object.keys(at.shape);
-  const operator = keys.find(key => key.startsWith("$"));
-  if (operator !== undefined) {
-    throw new SpecificationError(`Machine ${name} spreads ${whole ? `its ${root}` : place(below.length)}, which has a field named ${operator}: a key starting with $ reads the term operator of that name, so spreading cannot copy the field; write each field out`);
-  }
-  return keys;
-}
-
 // The state and the command are the ones the schemas declare, never what the starts or the update happen to write. TypeScript reads a callback's result against
 // its expected type as that type stands, so `update` and `derive` are typed through a conditional type, which is resolved to the schemas' types before the callback is read:
 // `{ status: "paid" }` is then a value of an enum field and not a `string`.
@@ -134,17 +105,9 @@ export function machine<State, Command>(name: string, definition: {
   if ((definition.initial === undefined) === (definition.initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
   if (definition.initial?.length === 0) throw new SpecificationError(`Machine ${name} starts from no state`);
   const initial = (definition.initial ?? []).map((value, index) => parse(definition.state, value, `Initial state ${index + 1}`));
-  // A spread is refused while the machine is written; a term read afterwards (printed, compared) names no field instead of throwing.
-  let written = false;
-  const spreading = (root: "state" | "command", schema: Schema<unknown>) => (below: readonly string[]): readonly string[] => {
-    try {
-      return fieldsOf(name, root, schema, below);
-    } catch (error) {
-      if (written) return [];
-      throw error;
-    }
-  };
-  const update = conditionsAsBooleans(definition.update(rootTerm<State>("state", spreading("state", definition.state)), rootTerm<Command>("command", spreading("command", definition.command))), copiedEffectRecord) as MachineCommand<State, Command>;
+  const spreads = spreading(`Machine ${name}`);
+  const stateFields = spreads.of("state", "its state", definition.state);
+  const update = conditionsAsBooleans(definition.update(rootTerm<State>("state", stateFields), rootTerm<Command>("command", spreads.of("command", "its command", definition.command))), copiedEffectRecord) as MachineCommand<State, Command>;
   if (!update || (!nodeOf(update) && !Object.hasOwn(update, "state") && !Object.hasOwn(update, "effects"))) throw new SpecificationError(`Machine ${name} must return a state`);
   if (hasCall(update)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in a transition`);
   const from = definition.initialFrom;
@@ -152,9 +115,9 @@ export function machine<State, Command>(name: string, definition: {
   if (from?.where !== undefined && where === undefined) throw new SpecificationError(`Machine ${name} initialFrom.where must return a condition`);
   const derive = from?.derive === undefined ? undefined : Object.fromEntries(Object.entries(from.derive).map(([key, build]) => {
     if (!Object.hasOwn((from.schema as { shape?: object }).shape ?? {}, key)) throw new SpecificationError(`Machine ${name} initialFrom.derive names ${key}, which the schema does not declare as a field`);
-    return [key, (build as (drawn: unknown) => unknown)(rootTerm<State>("state", spreading("state", from.schema)))];
+    return [key, (build as (drawn: unknown) => unknown)(rootTerm<State>("state", spreads.of("state", "its state", from.schema)))];
   }));
-  written = true;
+  spreads.written();
   if (derive !== undefined && Object.keys(derive).length === 0) throw new SpecificationError(`Machine ${name} initialFrom.derive names no field`);
   return { kind: "machine", name, ...definition.description === undefined ? {} : { description: definition.description }, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where }, ...derive === undefined ? {} : { derive } } }, update };
 }
