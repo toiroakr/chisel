@@ -612,24 +612,37 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
   // the rest must then be empty) as rare as those values are. A choice no value was found for in HELD_ATTEMPTS is drawn again.
   const allowance = Math.min(LOCAL_BUDGET_MAX, Math.max(LOCAL_BUDGET_MIN, LOCAL_BUDGET_PER_OBJECT * invariantNodes(schema)));
   let budget = allowance;
-  const equations = new Map<AnySchema, ReturnType<typeof equatedPaths>>();
+  // What redrawing the values of one schema reads: the constants worth writing, and how many attempts a choice that found nothing is still given.
+  const redraws = new Map<AnySchema, { readonly equated: ReturnType<typeof equatedPaths>; readonly patience: Map<string, number> }>();
+  function redrawn(current: AnySchema, invariants: readonly Rule[]) {
+    const known = redraws.get(current);
+    if (known !== undefined) return known;
+    const choices = choiceFields(current);
+    const made = { equated: equatedPaths(invariants).filter(([path]) => path.length > 1 || !choices.includes(path[0]!)), patience: new Map<string, number>() };
+    redraws.set(current, made);
+    return made;
+  }
   function draw(current: AnySchema): unknown {
     const invariants = (current as { invariants?: readonly Rule[] }).invariants ?? [];
     let value = drawn(current);
     if (invariants.length === 0) return value;
-    let equated = equations.get(current);
-    if (equated === undefined) {
-      const choices = choiceFields(current);
-      equations.set(current, equated = equatedPaths(invariants).filter(([path]) => path.length > 1 || !choices.includes(path[0]!)));
-    }
+    const { equated, patience } = redrawn(current, invariants);
     let held = choiceIn(current, value);
-    for (let attempt = 1, since = 0; attempt < LOCAL_ATTEMPTS && budget > 0 && !current.parse(value).success; attempt++) {
+    // A redraw under a held choice is counted by the budget alone, so choices with no value do not use up the attempts at another choice.
+    for (let attempt = 1, since = 0; attempt < LOCAL_ATTEMPTS && budget > 0 && !current.parse(value).success;) {
       budget--;
-      if (++since === HELD_ATTEMPTS || held !== undefined && refusedAlone(invariants, held)) held = undefined;
+      if (held !== undefined) {
+        const choice = JSON.stringify(held);
+        const left = patience.get(choice) ?? HELD_ATTEMPTS;
+        // The next value of this schema waits half as long for a choice that found nothing, so a list of many does not spend the budget on a choice that goes with no value.
+        if (++since >= left) patience.set(choice, Math.max(1, left >> 1));
+        if (since >= left || refusedAlone(invariants, held)) held = undefined;
+      }
       value = drawn(current, held);
-      if (held === undefined) { held = choiceIn(current, value); since = 0; }
+      if (held === undefined) { held = choiceIn(current, value); since = 0; attempt++; }
       if (random() < 0.5) for (const [path, constants] of equated) place(value, path, pick(constants));
     }
+    if (held !== undefined && patience.size > 0) patience.delete(JSON.stringify(held));
     return value;
   }
   function drawn(current: AnySchema, held: Readonly<Record<string, unknown>> = {}): unknown {
@@ -698,7 +711,9 @@ function choiceIn(current: AnySchema, value: unknown): Readonly<Record<string, u
   const fields = choiceFields(current);
   if (fields.length === 0 || typeof value !== "object" || value === null) return undefined;
   if (current.kind === "object" && fields.length === Object.keys((current as ObjectSchema<ObjectShape>).shape).length) return undefined;
-  return Object.fromEntries(fields.map(key => [key, (value as Record<string, unknown>)[key]]));
+  const choice = Object.fromEntries(fields.map(key => [key, (value as Record<string, unknown>)[key]]));
+  // A case may declare its discriminant itself, and then the field drawn for it is not always the name of a case.
+  return current.kind === "variants" && !(current as AnyVariantsSchema).variantTags.includes(choice[fields[0]!] as string) ? undefined : choice;
 }
 
 // Whether an invariant that reads the choice and nothing else refuses it, so that no value goes with it.

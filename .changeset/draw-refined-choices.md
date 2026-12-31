@@ -2,4 +2,4 @@
 "@toiroakr/chisel": patch
 ---
 
-A start drawn from a schema with an invariant takes each value of its boolean and enum fields, or each case of a sum, about as often as the schema without the invariant does, instead of as often as the rest of the value happens to go with it. A seed draws other starts than before.
+A start drawn from a schema with an invariant is drawn again under the same values of its boolean and enum fields, or the same case of a sum, for a bounded number of attempts, so an invariant that leaves a choice few values makes it much less rare than before. A seed draws other starts than before.

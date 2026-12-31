@@ -87,10 +87,10 @@ export interface AtTermData {
 
 export type TermData = PositionTermData | LinearTermData | AtTermData;
 
-// A class to the types alone, for its private member: `{ ...state, paid: 3 }` spreads the fields of a term and not that member, so what is written is an object
+// A class to the types alone, for its private member, whose name no field of a state can have: `{ ...state, paid: 3 }` spreads the fields of a term and not that member, so what is written is an object
 // whose fields are each held to their type, and not still a term.
 declare class Placed<T> {
-  private readonly place;
+  #term: never;
   readonly [TERM]: TermData;
   readonly __value?: { bivariant(value: T): void }["bivariant"];
 }

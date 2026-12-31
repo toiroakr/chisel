@@ -41,4 +41,11 @@ describe("a draw of a refined object", () => {
     expect(share(flags, value => value.a)).toBeGreaterThan(0.28);
     expect(share(flags, value => value.a)).toBeLessThan(0.39);
   });
+
+  it("draws a long list whose elements each have a choice no value goes with, and one whose cases declare their discriminant", () => {
+    const Slot = c.object({ flag: c.boolean(), n: c.int().min(0).max(5) }).refine(v => c.or(v.flag.$eq(false), v.n.$gt(5)));
+    for (const length of [200, 2000]) expect(drawsOf(c.array(Slot).length(length), 1)[0]).toHaveLength(length);
+    const own = drawsOf(c.variants("is", { a: c.object({ is: c.enum(["a", "bogus"]), n: c.int().min(0).max(5) }) }).refine(v => v.n.$gt(0)), 100);
+    expect(own.every(value => value !== undefined && value.n > 0)).toBe(true);
+  });
 });

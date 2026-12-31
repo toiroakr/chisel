@@ -76,4 +76,12 @@ describe("a helper that returns one branch of an update", () => {
     const plain = (state: S): c.Template<{ state: State }> => c.bind(c.int(), 1, n => ({ state: { ...state, n, big: 3 } }));
     expect([wrong, stray, emitting, plain]).toHaveLength(4);
   });
+
+  it("reads a field by its own type whatever it is named", () => {
+    const read = (state: c.TermOf<{ place: string }>) => {
+      // @ts-expect-error a string is not compared with a number
+      return state.place.$eq(123);
+    };
+    expect(read).toBeTypeOf("function");
+  });
 });
