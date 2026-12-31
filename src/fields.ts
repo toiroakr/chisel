@@ -11,18 +11,18 @@ export type { LooseTerm } from "./rule.js";
 export function fields<const Keys extends readonly string[], T>(keys: Keys, schema: Schema<T>): Schema<number extends Keys["length"] ? Partial<Record<Keys[number], T>> : Record<Keys[number], T>>;
 export function fields(shape: Readonly<Record<string, Schema<unknown>>>): Schema<Record<string, unknown>>;
 export function fields(shapeOrKeys: Readonly<Record<string, Schema<unknown>>> | readonly string[], schema?: Schema<unknown>): Schema<Record<string, unknown>> {
-  const shape = Array.isArray(shapeOrKeys) ? sharedShape(shapeOrKeys as readonly string[], schema!) : shapeOrKeys as Record<string, Schema<unknown>>;
+  const shape = Array.isArray(shapeOrKeys) ? sharedShape("fields", shapeOrKeys as readonly string[], schema!) : shapeOrKeys as Record<string, Schema<unknown>>;
   if (Object.hasOwn(shape, "__proto__")) throw new Error("fields: __proto__ cannot be the name of a field");
   return object(shape as ObjectShape) as unknown as Schema<Record<string, unknown>>;
 }
 
 // A name that is an operator of a term (`$length`) is refused here: the typed form promises `state.tables.$length.here` reads, and the term reads that key as the operator.
-function sharedShape(keys: readonly string[], schema: Schema<unknown>): Record<string, Schema<unknown>> {
+export function sharedShape(to: string, keys: readonly string[], schema: Schema<unknown>): Record<string, Schema<unknown>> {
   const shape: Record<string, Schema<unknown>> = {};
   for (const key of keys) {
-    if (key === "__proto__") throw new Error("fields: __proto__ cannot be the name of a field");
-    if (typeof (positionTerm([], "value") as unknown as Record<string, unknown>)[key] === "function") throw new Error(`fields: ${key} is an operator of a term, not a field name`);
-    if (Object.hasOwn(shape, key)) throw new Error(`fields: ${key} is named twice`);
+    if (key === "__proto__") throw new Error(`${to}: __proto__ cannot be the name of a field`);
+    if (typeof (positionTerm([], "value") as unknown as Record<string, unknown>)[key] === "function") throw new Error(`${to}: ${key} is an operator of a term, not a field name`);
+    if (Object.hasOwn(shape, key)) throw new Error(`${to}: ${key} is named twice`);
     shape[key] = schema;
   }
   return shape;
