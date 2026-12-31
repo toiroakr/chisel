@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import * as c from "../src/index.js";
+import * as v from "../src/verification.js";
+import { each, effect, fields, keep, machine, same, set, specify } from "../src/plain.js";
+import type { Given, Whole } from "../src/plain.js";
+
+const State = c.object({ status: c.enum(["open", "paid", "shipped"]), count: c.int().min(0).max(3), note: c.object({ by: c.enum(["a", "b"]) }).optional() });
+const Command = c.variants("type", { add: c.object({}), pay: c.object({ by: c.enum(["a", "b"]) }), ship: c.object({}) });
+type State = c.Infer<typeof State>;
+const start = { status: "open", count: 0 } as const;
+
+const plain = (limit = 3) => machine("order", {
+  state: State, command: Command, initial: [start],
+  update: (state, command) => {
+    switch (command.type) {
+      case "add": return state.status === "open" && state.count < limit ? { state: { ...state, count: state.count + 1 } } : { refused: "not open, or full" };
+      case "pay": return state.status === "open" && state.count > 0 ? { state: { ...state, status: "paid", note: { by: command.by } } } : { state };
+      case "ship": return state.status === "paid" ? { effects: [effect("send", { ...state, status: "shipped" })] } : { state };
+    }
+  },
+});
+const terms = c.machine("order", {
+  state: State, command: Command, initial: [start],
+  update: ((state: any, command: any) => c.cond<any>([
+    [command.type.$eq("add"), c.choose(c.and(state.status.$eq("open"), state.count.$lt(3)), { state: { ...state, count: c.arithmetic("add", state.count, 1) } }, { refused: "not open, or full" })],
+    [c.and(command.type.$eq("pay"), state.status.$eq("open"), state.count.$gt(0)), { state: { status: "paid", count: state.count, note: { by: command.by } } }],
+    [c.and(command.type.$eq("ship"), state.status.$eq("paid")), { effects: [c.effect("send", { ...state, status: "shipped" })] }],
+  ], { state })) as never,
+});
+
+describe("a machine written with values", () => {
+  it("reaches the states the same machine written with terms reaches", () => {
+    const options = { invariants: [v.invariant<c.Infer<typeof State>>("paid has items", state => c.or(state.status.$eq("open"), state.count.$gt(0)))] };
+    const a = v.checkMachine(specify(plain(), { invariants: { "paid has items": state => state.status === "open" || state.count > 0 } }));
+    const b = v.checkMachine(v.specifyMachine(terms, options));
+    expect([a.status, a.states, a.transitions]).toStrictEqual([b.status, b.states, b.transitions]);
+    expect(a.status).toBe("held");
+  });
+
+  it("answers the shortest run to a broken law, and the reason a command is refused for", () => {
+    const report = v.checkMachine(specify(plain(), { invariants: { "at most two": state => state.count <= 2 } }));
+    expect(report.status === "broken" && report.counterexample.commands).toStrictEqual([{ type: "add" }, { type: "add" }, { type: "add" }]);
+    expect(c.decideMachine(plain(), { status: "paid", count: 1 }, { type: "add" })).toStrictEqual({ accepted: false, reason: "not open, or full" });
+  });
+
+  it("holds a transition to what changed, and a terminal state", () => {
+    const only = specify(plain(), { transitions: { "never fewer": (before, after) => after.count >= before.count }, terminal: state => state.status === "shipped" });
+    expect(v.checkMachine(only).status).toBe("held");
+  });
+
+  it("holds commands to their preconditions, and finds the states that must be reached", () => {
+    const only = (count: number) => specify(plain(), {
+      reaches: { "is shipped": state => state.status === "shipped", "four of them": state => state.count === 4 },
+      requires: { pay: (state, command) => state.status === "open" && state.count > count && (command.by === "a" || command.by === "b") },
+    });
+    const report = v.checkMachine(only(0));
+    expect(report.reached?.map(goal => [goal.name, goal.status])).toStrictEqual([["is shipped", "reached"], ["four of them", "unreached"]]);
+    const early = v.checkMachine(only(1));
+    expect(early.status === "broken" && early.counterexample.commands).toStrictEqual([{ type: "add" }, { type: "pay", by: "a" }]);
+    // @ts-expect-error no such command
+    expect(() => specify(plain(), { requires: { cancel: () => true } })).toThrow("declares no command cancel");
+  });
+
+  it("runs, is simulated, replayed and interleaved as any machine", async () => {
+    const spec = specify(plain(), { invariants: { "paid has items": state => state.status === "open" || state.count > 0 } });
+    expect(v.simulateMachine(spec, { runs: 20 }).status).toBe("undetermined");
+    let held: State = start;
+    const replayed = await v.replayMachine(spec, { reset: state => { held = state; }, read: () => held,
+      run: command => { const decided = c.runMachine(plain(), held, command); if (decided.steps[0]!.refused !== undefined) throw new Error("refused"); held = decided.state; } }, { faults: false });
+    expect(replayed.status).toBe("passed");
+    expect(v.checkInterleavings(spec, { copies: [{ type: "add" }, { type: "pay", by: "a" }] }).status).toBe("held");
+  });
+
+  it("refuses a law that answers no boolean, and a state changed in place", () => {
+    expect(() => v.checkMachine(specify(plain(), { invariants: { odd: ((state: { note?: { by: string } }) => state.note?.by) as never } }))).toThrow("Invariant odd answers undefined, not true or false");
+    const changing = machine("in place", { state: State, command: Command, initial: [start], update: state => { (state as { count: number }).count = 2; return { state }; } });
+    const report = v.checkMachine(specify(changing, { invariants: { any: () => true } }));
+    expect(report.status).toBe("broken");
+    expect(report.status === "broken" && report.counterexample.reason).toContain("read only property 'count'");
+  });
+
+  it("draws the start from a schema of its own", () => {
+    const drawn = machine("drawn", { state: State, command: Command,
+      initialFrom: { schema: c.object({ size: c.int().min(0).max(5) }), where: ({ size }) => size > 1 && size < 4, state: ({ size }) => ({ status: "open", count: size }) },
+      update: state => ({ state }) });
+    const report = v.checkMachine(specify(drawn, {}));
+    expect([report.status, report.states]).toStrictEqual(["held", 2]);
+    const refused = machine("refused", { state: State, command: Command, initialFrom: { schema: c.object({ size: c.int().min(4).max(5) }), state: ({ size }) => ({ status: "open", count: size }) }, update: state => ({ state }) });
+    expect(() => v.checkMachine(specify(refused, {}))).toThrow("Machine refused makes a start its state refuses: $.count");
+  });
+
+  it("reads a field that may be left out as one", () => {
+    const Tables = fields(["A", "B"], c.object({ n: c.int() }).optional());
+    const none: c.Infer<typeof Tables> = {};
+    expect(Tables.parse(each(["A", "B"], name => name === "A" ? { n: 1 } : undefined))).toStrictEqual({ success: true, value: { A: { n: 1 } } });
+    expect(Tables.parse(none).success).toBe(true);
+  });
+
+  it("is refused by what reads a model, and never read as one that holds nothing", async () => {
+    const spec = specify(plain(), { invariants: { any: state => state.count >= 0 } });
+    expect(() => v.toTla(spec)).toThrow("does not support native");
+    for (const backend of ["auto", "smt", "lean"] as const) expect(await v.proveMachine(spec, { backend } as { backend: "lean" })).toMatchObject({ status: "undetermined", reason: expect.stringContaining("nothing in it to prove") });
+    expect(() => v.checkMachine(spec, { mutate: true })).toThrow("nothing in it to mutate");
+    const sliced = v.checkMachine(spec, { slice: true } as never) as { slice?: { dropped: readonly string[] } };
+    expect(sliced.slice?.dropped ?? []).toStrictEqual([]);
+    const whole = v.checkMachine(spec), space = v.checkMachine(spec, { stateSpace: true });
+    expect(space.states).toBe(whole.states);
+    expect(space.stateSpace?.advice ?? []).toStrictEqual([]);
+  });
+});
+
+describe("set and each over values", () => {
+  it("answer booleans", () => {
+    const Names = set(["X", "Y"]);
+    expect(Names.isSubset(Names.of("X"), Names.of("X", "Y"))).toBe(true);
+    expect(Names.isSubset(Names.of("X", "Y"), Names.of("X"))).toBe(false);
+    expect(Names.members(Names.union(Names.of("X"), Names.of("Y")))).toStrictEqual(["X", "Y"]);
+    expect(same(each(["a", "b"], name => name), { a: "a", b: "b" })).toBe(true);
+  });
+
+  it("refuses a next state written from scratch that leaves a field out", () => {
+    const write = (state: Given<State>) => {
+      const whole: Whole<Given<State>> = { ...keep(state, ["note"]), status: "paid", count: state.count };
+      // @ts-expect-error count is neither kept nor written
+      const required: Given<State> = { ...keep(state, ["note"]), status: "paid" };
+      // @ts-expect-error note may be absent, and is neither kept nor written
+      const optional: Whole<Given<State>> = { ...keep(state, ["count"]), status: "paid" };
+      // @ts-expect-error a state has no such field
+      keep(state, ["total"]);
+      return [whole, required, optional];
+    };
+    expect(write({ status: "open", count: 1, note: { by: "a" } })).toStrictEqual([
+      { status: "paid", count: 1, note: { by: "a" } }, { status: "paid", note: { by: "a" } }, { status: "paid", count: 1 },
+    ]);
+    expect(write({ status: "open", count: 1 })[0]).toStrictEqual({ status: "paid", count: 1 });
+  });
+});

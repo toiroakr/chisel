@@ -24,6 +24,7 @@ Install with `npm install @toiroakr/chisel` (Node.js 22.22, 24.15, 26 or newer, 
 | `@toiroakr/chisel/full` | the method-based library with `check`, `generate`, `verify`, `test`, decimals, Temporal, dependencies and codecs | specifications and tests; it also takes declarations made with the root |
 | `@toiroakr/chisel/runtime` | the method-based runtime of 0.2.x: machines, decimals, Temporal, dependencies, `decode`/`encode` | production code that needs what the root lacks |
 | `@toiroakr/chisel/verification` | machine verification: `specifyMachine`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, `checkRecovery`, the TLA+ translation (`toTla`, `checkMachineTla`, `checkInterleavingsTla`, `proveMachine`), ITF (`toItf`, `fromItf`) and the Lean proofs (`proveEquivalent`, `proveProperty`) | verification modules, outside the production graph; `/full` no longer re-exports them |
+| `@toiroakr/chisel/plain` | `machine` and `specify` taking ordinary functions of the values (`===`, `&&`, `?:`) instead of terms | verification modules whose machine is run and never read; see [a machine written with ordinary functions](#a-machine-written-with-ordinary-functions) |
 | `@toiroakr/chisel/decimal` | side-effect import that loads decimal.js and lets the root compare `Decimal` values | production code holding decimals |
 | `@toiroakr/chisel/temporal` | side-effect import that lets the root compare Temporal values (`Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `ZonedDateTime`, `Duration`); it needs no `Temporal` global until a value exists | production code holding Temporal values |
 | `@toiroakr/chisel/checks` | side-effect import that runs the declaration checks | a test setup file, so a bad declaration still throws where it is written |
@@ -757,6 +758,58 @@ A command without effects has no point to die at, and a command that stopped by 
 `checkMachine(specification, { faults: false })` runs each command only with every effect succeeding and the process alive, as `replayMachine` does with the same option. It answers whether the laws hold while nothing fails, which tells a law the plain logic breaks from one only a failure breaks, with no second machine whose commands are written as one step. The report then holds `faults: false`, since `held` says nothing of a run where an effect fails; without the option the report is as before. `chisel model-check <file> --no-faults` does the same.
 
 `runMachineOutcomes(machine, state, command, { crashes })` (from `@toiroakr/chisel/verification`) lists every way one command can end, as the checks explore them: the run where every effect succeeds first, then each run where an effect failed (and, with `crashes: true`, each where the process died), as `{ result }` with the state and the `steps` saying what each `performed`, or `{ error }` where the machine fails on the command. It is the oracle for a harness of your own: what the code may be left in after a command, whatever failed.
+
+### A machine written with ordinary functions
+
+`@toiroakr/chisel/plain` takes the update and the laws as functions of the values themselves. A condition is `===`, `&&` and `?:`, a value that may be absent is an optional field, and TypeScript narrows both:
+
+```ts
+import * as c from "@toiroakr/chisel/runtime";
+import { checkMachine } from "@toiroakr/chisel/verification";
+import { effect, keep, machine, specify } from "@toiroakr/chisel/plain";
+import type { Given, Whole } from "@toiroakr/chisel/plain";
+
+const State = c.object({
+  status: c.enum(["open", "paid", "shipped"]),
+  count: c.int().min(0).max(3),
+  note: c.object({ by: c.enum(["a", "b"]) }).optional(),
+});
+const Command = c.variants("type", { add: c.object({}), pay: c.object({ by: c.enum(["a", "b"]) }), ship: c.object({}) });
+
+const order = machine("order", {
+  state: State, command: Command, initial: [{ status: "open", count: 0 }],
+  update: (state, command) => {
+    switch (command.type) {
+      case "add": return state.status === "open" && state.count < 3 ? { state: { ...state, count: state.count + 1 } } : { refused: "not open, or full" };
+      case "pay": return state.status === "open" && state.count > 0 ? { state: { ...state, status: "paid", note: { by: command.by } } } : { state };
+      case "ship": return state.status === "paid" ? { effects: [effect("send", { ...state, status: "shipped" })] } : { state };
+    }
+  },
+});
+export const specification = specify(order, {
+  invariants: { "paid has items": state => state.status === "open" || state.count > 0 },
+  transitions: { "never fewer": (before, after) => after.count >= before.count },
+  reaches: { "is shipped": state => state.status === "shipped" },
+  requires: { pay: state => state.status === "open" && state.count > 0 },
+  terminal: state => state.status === "shipped",
+});
+checkMachine(specification, { faults: false });
+```
+
+What `machine` answers is a machine and what `specify` answers a specification, so whatever *runs* one takes it: `runMachine`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkInterleavings` and `chisel model-check`. The functions are never read, so whatever reads a model does not: `proveMachine` is `undetermined`, the TLA+ translation and `mutate` refuse the machine, `stateSpace` gives no advice about it, and `simulateMachine` cannot draw the constants the update compares with, so a rule that turns at exactly 123,457 is likely missed there. Write such a machine with terms.
+
+A state handed to a function is frozen, so changing it in place throws, and a law answering anything but `true` or `false` (a `&&` that ended in `undefined`) is an error, not a law that holds. The functions must answer the same for the same values: one that reads the clock or a variable that changes makes the check mean nothing. `liveness`, `conditions` and the notes of a law take terms, as in `specifyMachine`; the other options of `specifyMachine` are passed on as they are.
+
+`{ ...state, step }` carries every other field over without a word, so a field an update forgets to clear still type-checks. To have each field accounted for, write the next state from scratch, in a function returning `Whole<State>`: `keep(state, names)` takes over the fields it names, and a field neither kept nor written, an optional one included, does not compile.
+
+```ts
+const paid = (state: Given<c.Infer<typeof State>>, by: "a" | "b"): Whole<Given<c.Infer<typeof State>>> =>
+  ({ ...keep(state, ["count"]), status: "paid", note: { by } }); // without `note`, a type error
+```
+
+`initialFrom: { schema, where, state }` draws the starts from a schema of their own: `where` says which draws are taken and `state` makes the start of one. `set(names)` is `c.set` whose operations answer at once, `fields(names, schema)` is `c.fields` whose entries may be left out where `schema` is optional, `each(names, name => value)` builds an object with one value for each name, and `same(a, b)` compares two values by what they hold, which `===` does not.
+
+The entry reaches the checks, so keep it out of production code; a machine that production runs is written with `/runtime`.
 
 ### Saying why a law exists and what it does not claim
 

@@ -79,7 +79,9 @@ export interface Machine<State, Command> {
   // The listed starts; empty for a machine that gives `initialFrom` instead.
   readonly initial: readonly State[];
   // A start drawn from a schema, kept as the condition the starts must meet (`where`, written over a term of the state).
-  readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: unknown; readonly derive?: Readonly<Record<string, unknown>> };
+  readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: unknown; readonly derive?: Readonly<Record<string, unknown>>;
+    // The state made of a drawn value of `schema`, which is then no state itself (`plain.ts`); undefined where the drawn value is no start.
+    readonly build?: unknown };
   readonly update: MachineCommand<State, Command>;
   // The choices of `update` with the reason written where it refuses the command and null elsewhere; absent where it refuses none. `update` itself leaves the state as it was there.
   readonly refusals?: unknown;

@@ -2,6 +2,7 @@ import { externalWrites, type ExternalWrite } from "./external.js";
 import { domainOf } from "./domain.js";
 import { commandConstants, valuesWritten } from "./machine-constants.js";
 import { sampledStarts, withStarts } from "./initial.js";
+import { nodeOf } from "./model.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
 import { MachineFailure, MachineLimitError, isMachine, positiveLimit } from "./machine.js";
@@ -300,6 +301,8 @@ function rejectAsymmetricLaws<State, Command>(machine: Machine<State, Command>, 
   }
 }
 
+// Written with `@toiroakr/chisel/plain`: functions of values, which are run and never read.
+export const isPlain = (specification: { readonly machine: { readonly update: unknown } }): boolean => nodeOf(specification.machine.update)?.kind === "native";
 export function isMachineSpecification(value: unknown): value is MachineSpecification<unknown, unknown> {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Partial<MachineSpecification<unknown, unknown>>;
@@ -584,6 +587,7 @@ function search<State, Command>(specification: MachineSpecification<State, Comma
   if ("reason" in listed) return { status: "undetermined", states: 0, transitions: 0, reason: listed.reason, ...specification.reaches.length === 0 ? {} : { reached: specification.reaches.map(goal => ({ name: goal.name, ...notesOfLaw(goal), status: "undetermined" as const })) } };
   const declared = specification.machine;
   specification = listed.specification;
+  if (options.mutate && isPlain(specification)) throw new SpecificationError(`Machine ${specification.name} is written as a function of values, which is run and never read, so there is nothing in it to mutate`);
   if (options.mutate) {
     const { mutate: _mutate, maxMutants, ...rest } = options;
     return withMutants(specification, checkMachine(specification, rest), rest, positiveLimit(maxMutants, 100, "maxMutants"));

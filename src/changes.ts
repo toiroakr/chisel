@@ -123,6 +123,8 @@ function labelled(template: unknown, at: string): { readonly paths: readonly (re
       return { paths: [[node.input, `the argument of the call in ${at}`]] };
     case "construct":
       return { paths: [[node.value, at]] };
+    case "native":
+      return { paths: [] };
     case "operation":
     case "temporal":
       return { paths: [[node.left, `the left of the ${node.operator} in ${at}`], [node.right, `the right of the ${node.operator} in ${at}`]] };

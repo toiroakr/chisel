@@ -599,7 +599,8 @@ const MAX_LENGTH = 8;
 // with), integers also between them, arrays and records at any length their
 // bounds allow up to MAX_LENGTH past the lower one, and keeps the first draw
 // the whole schema takes.
-export function sampler(schema: AnySchema, constants: readonly unknown[], random: () => number): () => unknown {
+// `absent` is how often an optional value is left out.
+export function sampler(schema: AnySchema, constants: readonly unknown[], random: () => number, absent = 0.2): () => unknown {
   const pick = <V>(values: readonly V[]): V => values[Math.floor(random() * values.length)]!;
   const lengthIn = (current: AnySchema) => {
     const { lower } = integralBounds(current, "length");
@@ -663,7 +664,7 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
         return taggedFields(sum.discriminant, tag, draw(sum.variants[tag]!) as object);
       }
       case "optional":
-        return random() < 0.2 ? undefined : draw((current as OptionalSchema<unknown>).schema);
+        return random() < absent ? undefined : draw((current as OptionalSchema<unknown>).schema);
       case "array": {
         const element = (current as ArraySchema<unknown>).element;
         return Array.from({ length: lengthIn(current) }, () => draw(element));

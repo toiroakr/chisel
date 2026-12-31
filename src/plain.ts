@@ -1,0 +1,138 @@
+// A machine written with values instead of terms: `update`, its laws and what a start is computed from are ordinary functions, so conditions are `&&`, `===` and `?:`,
+// a value that may be absent is an optional field, and TypeScript narrows it. The functions are run and never read, so what runs a machine takes one (`checkMachine`,
+// `simulateMachine`, `runMachine`, `replayMachine`), and what reads one (a proof, a translation, a mutant) refuses it.
+import { SpecificationError } from "./behavior.js";
+import { deepEqual } from "./equal.js";
+import { effect as writtenEffect, machine as written } from "./machine.js";
+import type { Effect, Machine } from "./machine.js";
+import { specifyMachine } from "./machine-check.js";
+import type { MachineSpecification, Reach } from "./machine-check.js";
+import { expressionOf } from "./model.js";
+import type { Schema } from "./schema.js";
+import { fields as writtenFields } from "./fields.js";
+import { set as writtenSet } from "./set.js";
+import type { Invariant, Transition } from "./world.js";
+
+type Deep<T> = T extends string | number | bigint | boolean | null | undefined | ((...args: never[]) => unknown) ? T
+  : T extends readonly (infer E)[] ? readonly Deep<E>[] : T extends object ? { readonly [K in keyof T]: Deep<T[K]> } : T;
+export type Given<T> = Deep<T>;
+
+export type Update<State, Command> =
+  | { readonly state: Given<State>; readonly commands?: readonly Given<Command>[] }
+  | { readonly effects: readonly Effect<Given<State>>[]; readonly commands?: readonly Given<Command>[] }
+  | { readonly refused: string };
+
+export const effect = <State>(name: string, state: State, options: { readonly failure?: NoInfer<State>; readonly ifUnchanged?: boolean; readonly writes?: readonly string[] } = {}): Effect<State> =>
+  writtenEffect(name, state as never, options as never) as unknown as Effect<State>;
+
+// A state handed to a function is the one the search keeps, so changing it in place would change what was reached.
+function frozen<T>(value: T): T {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return value;
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  if (prototype !== Object.prototype && prototype !== null && !Array.isArray(value)) return value;
+  Object.values(value).forEach(frozen);
+  return Object.freeze(value);
+}
+
+const native = (run: (scope: never) => unknown) => expressionOf<never>({ kind: "native", run });
+// An answer that is no boolean (a `&&` that ended in a value or in undefined) is a mistake in the law, not a law that holds.
+const answered = (label: string, value: unknown): boolean => {
+  if (typeof value !== "boolean") throw new SpecificationError(`${label} answers ${value === undefined ? "undefined" : typeof value === "function" ? "a function" : JSON.stringify(value)}, not true or false`);
+  return value;
+};
+
+// As in `machine.ts`: resolved to the schemas' types before what the functions answer is read, so `{ at: "Start" }` is a value of a sum and not a `string`.
+type Settled<State, Written> = unknown extends State ? Written : Written;
+export function machine<State, Command, Drawn = State>(name: string, definition: {
+  readonly description?: string;
+  readonly state: Schema<State>;
+  readonly command: Schema<Command>;
+  readonly initial?: readonly NoInfer<State>[];
+  // The starts: what is drawn (or listed whole, where it is few enough), which of it is taken, and the state made of it.
+  readonly initialFrom?: {
+    readonly schema: Schema<Drawn>;
+    readonly where?: (drawn: Given<NoInfer<Drawn>>) => boolean;
+    readonly state: Settled<State, (drawn: Given<NoInfer<Drawn>>) => Given<State>>;
+  };
+  readonly update: Settled<State, (state: Given<State>, command: Given<Command>) => Update<NoInfer<State>, NoInfer<Command>>>;
+}): Machine<State, Command> {
+  const { update, initialFrom, initial, ...rest } = definition;
+  if ((initial === undefined) === (initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
+  type Scope = { readonly state: State; readonly command: Command };
+  const run = ({ state, command }: Scope) => update(frozen(state) as Given<State>, frozen(command) as Given<Command>);
+  const refusal = (answer: unknown): unknown => typeof answer === "object" && answer !== null && Object.hasOwn(answer, "refused") ? (answer as { refused: unknown }).refused : null;
+  // `machine` checks a list of starts; the drawn ones are put in after it, being no states.
+  const made = written(name, {
+    ...rest,
+    ...(initialFrom === undefined ? { initial } : { initialFrom: { schema: definition.state } }),
+    update: () => native((scope: Scope) => { const answer = run(scope); return refusal(answer) === null ? answer : { state: scope.state }; }),
+  } as never) as Machine<State, Command>;
+  return {
+    ...made,
+    refusals: native((scope: Scope) => refusal(run(scope))),
+    ...(initialFrom === undefined ? {} : { initialFrom: { schema: initialFrom.schema as never, build: native(({ state: drawn }: { state: never }) => {
+      const given = frozen(drawn);
+      return initialFrom.where === undefined || answered(`${name} initialFrom.where`, initialFrom.where(given)) ? initialFrom.state(given) : undefined;
+    }) } }),
+  };
+}
+
+// The command of each case, by the literal that names it.
+type NameOf<Command> = { [Key in keyof Command]-?: Command[Key] extends string ? (string extends Command[Key] ? never : Key) : never }[keyof Command];
+type Case<Command, Tag, Key = NameOf<Command>> = Command extends unknown ? Key extends keyof Command ? Tag extends Command[Key] ? Command : never : never : never;
+type Rest<State, Command> = Omit<NonNullable<Parameters<typeof specifyMachine<State, Command>>[1]>, "invariants" | "transitions" | "terminal" | "reaches" | "requires">;
+export function specify<State, Command>(definition: Machine<State, Command>, laws: Rest<State, Command> & {
+  readonly invariants?: Readonly<Record<string, (state: Given<State>) => boolean>>;
+  readonly transitions?: Readonly<Record<string, (before: Given<State>, after: Given<State>) => boolean>>;
+  // States some run must reach.
+  readonly reaches?: Readonly<Record<string, (state: Given<State>) => boolean>>;
+  readonly terminal?: (state: Given<State>) => boolean;
+  // The states and commands in which a command is meant to change the state.
+  readonly requires?: { readonly [Tag in Command[NameOf<Command>] & string]?: (state: Given<State>, command: Given<Case<Command, Tag>>) => boolean };
+}): MachineSpecification<State, Command> {
+  const { invariants = {}, transitions = {}, reaches = {}, requires = {}, terminal, ...rest } = laws;
+  const ofState = (label: string, holds: (state: Given<State>) => boolean) => native(state => answered(label, holds(frozen(state))));
+  return specifyMachine(definition, {
+    ...rest,
+    invariants: Object.entries(invariants).map(([name, holds]): Invariant => ({ kind: "invariant", name, holds: ofState(`Invariant ${name}`, holds) })),
+    transitions: Object.entries(transitions).map(([name, holds]): Transition => ({ kind: "transition", name, holds: native(({ before, after }: { before: never; after: never }) => answered(`Transition ${name}`, holds(frozen(before), frozen(after)))) })),
+    reaches: Object.entries(reaches).map(([name, holds]): Reach => ({ kind: "reach", name, holds: ofState(`Goal ${name}`, holds) })),
+    requires: Object.fromEntries(Object.entries(requires as Readonly<Record<string, (state: never, command: never) => boolean>>).map(([tag, holds]) =>
+      [tag, () => native(({ state, command }: { state: never; command: never }) => answered(`Precondition of ${tag}`, holds(frozen(state), frozen(command))))])),
+    ...(terminal === undefined ? {} : { terminal: () => ofState("terminal", terminal) }),
+  } as never);
+}
+
+// Whether two values hold the same, as the search tells two states apart.
+export const same = (left: unknown, right: unknown): boolean => deepEqual(left, right);
+
+export type Members<Name extends string> = Readonly<Record<Name, boolean>>;
+// `c.set` over the values themselves: the same value and the same operations, each answered at once.
+export function set<const Name extends string>(names: readonly [Name, ...Name[]]) {
+  const each = (holds: (name: Name) => boolean) => Object.fromEntries(names.map(name => [name, holds(name)])) as Members<Name>;
+  return Object.assign(writtenSet(names) as unknown as Schema<Record<Name, boolean>>, {
+    of: (...held: readonly Name[]) => each(name => held.includes(name)),
+    where: each,
+    members: (set: Members<Name>) => names.filter(name => set[name]),
+    union: (...sets: readonly Members<Name>[]) => each(name => sets.some(set => set[name])),
+    intersection: (...sets: readonly Members<Name>[]) => each(name => sets.every(set => set[name])),
+    difference: (from: Members<Name>, taken: Members<Name>) => each(name => from[name] && !taken[name]),
+    isEmpty: (set: Members<Name>) => !names.some(name => set[name]),
+    isSubset: (part: Members<Name>, whole: Members<Name>) => names.every(name => !part[name] || whole[name]),
+  });
+}
+
+// `c.fields`, whose fields are optional where the schema they share is.
+export const fields = <const Name extends string, T>(names: readonly Name[], schema: Schema<T>) =>
+  writtenFields(names, schema) as unknown as Schema<undefined extends T ? { [K in Name]?: Exclude<T, undefined> } : Record<Name, T>>;
+
+// An object with one value for each name, `{ A: build("A"), B: build("B") }`.
+export const each = <const Name extends string, Value>(names: readonly Name[], build: (name: Name) => Value): Record<Name, Value> =>
+  Object.fromEntries(names.map(name => [name, build(name)])) as Record<Name, Value>;
+
+// A type whose optional fields must be written too, as `undefined` where there is none, so leaving one out does not type-check.
+export type Whole<T> = { readonly [K in keyof Required<T>]: T[K] };
+// The next state written from scratch: `{ ...keep(state, ["history"]), step, tables }` holds only the fields it names, so a field neither kept nor written does not type-check,
+// where `{ ...state, step }` carries it over without a word.
+export const keep = <T extends object, const Name extends keyof T>(from: T, names: readonly Name[]): Whole<Pick<T, Name>> =>
+  Object.fromEntries(names.filter(name => Object.hasOwn(from, name)).map(name => [name, from[name]])) as unknown as Whole<Pick<T, Name>>;

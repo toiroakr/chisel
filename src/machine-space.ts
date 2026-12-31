@@ -186,7 +186,7 @@ export function spaceTracker<State, Command>(specification: SpaceInput<State, Co
     const laid = readsOf(laws);
     const updated = specification.interleavings === undefined ? updateReads(specification.machine.update) : undefined;
     const initial = specification.machine.initialFrom;
-    const derived = initial === undefined ? [] : [initial.where, ...Object.values(initial.derive ?? {})].filter(value => value !== undefined);
+    const derived = initial === undefined ? [] : [initial.where, initial.build, ...Object.values(initial.derive ?? {})].filter(value => value !== undefined);
     const started = readsOf(derived.map(value => ({ label: "the starts", value, roots: "state-command" as const })));
     const eachRead = specification.transitions.flatMap(item => item.each === undefined ? [] : [item.each.path[0]!]);
     const constants = new Set(constantFields(specification.machine as Machine<unknown, unknown>, names));
