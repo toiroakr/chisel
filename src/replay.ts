@@ -87,6 +87,8 @@ export interface ReplayedStep<State, Command> {
 export interface AnsweredStep<State, Command> extends ReplayedStep<State, Command> {
   readonly next: State;
   readonly faults: readonly ReplayFault<Command>[];
+  // The reason the machine refuses the command, where its update writes one (`{ refused: "…" }`).
+  readonly refused?: string;
 }
 
 // A state of a trace the subject was reset to with one value changed, and read back equal to the state the trace holds,
@@ -119,6 +121,7 @@ export interface ReplayReach {
   readonly step?: number;
 }
 
+type Told<State, Command> = Pick<Node<State, Command>, "mayThrow" | "breaks"> & { readonly refused?: string };
 const same = (a: unknown, b: unknown) => deepEqual(a, b);
 const DROPPED = Symbol("dropped");
 
@@ -164,6 +167,8 @@ interface Node<State, Command> {
   readonly command?: Command;
   readonly faults: readonly ReplayFault<Command>[];
   readonly mayThrow: boolean;
+  // The reason the machine refuses the replayed command, which the code must then refuse too.
+  readonly refused?: string;
   // The commands of the run that change the state although their `requires` is false there, as a reason words them.
   readonly breaks: readonly string[];
   // How many commands lead to it.
@@ -347,11 +352,14 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
       const answered: unknown = await subject.read();
       const read = machine.state.parse(answered);
       const answer = options.answers === undefined || threw !== undefined ? undefined
-        : { expected: kept(await options.answers({ state: copyOf(before), command: copyOf(item.command!), next: copyOf(item.state), faults: copyOf(item.faults) })), actual: actualAnswer };
+        : { expected: kept(await options.answers({ state: copyOf(before), command: copyOf(item.command!), next: copyOf(item.state), faults: copyOf(item.faults), ...(item.refused === undefined ? {} : { refused: item.refused }) })), actual: actualAnswer };
       const step: ReplayStep<State, Command> = { command: item.command!, faults: item.faults, expected: item.state,
         ...(read.success ? { actual: read.value } : { read: kept(answered) }), ...(threw === undefined ? {} : { threw }), ...(answer === undefined ? {} : { answer }) };
       steps.push(step);
       if (read.success) observe(read.value, direct ? item.depth : steps.length);
+      if (threw === undefined && item.refused !== undefined && options.answers === undefined) {
+        return fail(`${from}${labelOf(item.command!)} did not throw although the machine refuses it (${item.refused})`);
+      }
       if (threw !== undefined && !item.mayThrow) return fail(`${from}${labelOf(item.command!)} threw ${show(threw)} although the machine runs it`);
       if (!read.success) return fail(`${after()} the subject reads a state the machine does not allow, ${cut(shown(answered), ANSWER_SHOWN)}: ${read.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
       if (!deepEqual(item.state, read.value)) {
@@ -374,15 +382,16 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
 
   // Whether the code may throw in a run (a `requires` is false in the state before a command, or `mayThrow` allows one), and the commands
   // with a false `requires` that the machine changes the state on all the same.
-  const refusedIn = (steps: readonly MachineStep<State, Command>[]): Pick<Node<State, Command>, "mayThrow" | "breaks"> => {
+  const refusedIn = (steps: readonly MachineStep<State, Command>[]): Told<State, Command> => {
     const unmet = steps.filter(step => {
       const precondition = specification.requires[caseOf(step.command) as string];
       return precondition !== undefined && !checks(precondition, { state: step.before, command: step.command });
     });
     const permitted = options.mayThrow === undefined ? []
       : steps.map(step => asked("mayThrow", { state: step.before, command: step.command }));
-    return { breaks: unmet.filter(step => !deepEqual(step.before, step.after)).map(step => labelOf(step.command)),
-      mayThrow: unmet.length > 0 || permitted.includes(true) };
+    const refused = steps[0]?.refused;
+    return { ...(refused === undefined ? {} : { refused }), breaks: unmet.filter(step => !deepEqual(step.before, step.after)).map(step => labelOf(step.command)),
+      mayThrow: unmet.length > 0 || permitted.includes(true) || steps.some(step => step.refused !== undefined) };
   };
 
   // Puts the subject in each state of a trace with one value changed and requires the state it reads back to differ from the
@@ -500,7 +509,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
         }
         const faults = faultsOf(outcome.result.steps);
         if (faults.length > 0 && !injectFaults) continue;
-        let refused: Pick<Node<State, Command>, "mayThrow" | "breaks">;
+        let refused: Told<State, Command>;
         try { refused = refusedIn(outcome.result.steps); }
         catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
@@ -509,7 +518,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
         }
         if (replayed === maxReplays) return ended(`Reached maxReplays (${maxReplays}) before replaying every sequence`);
         replayed++;
-        const next: Node<State, Command> = { state: outcome.result.state, start: path.start, parent: index, command, faults, breaks: refused.breaks, mayThrow: faults.length > 0 || refused.mayThrow, depth: path.depth + 1 };
+        const next: Node<State, Command> = { state: outcome.result.state, start: path.start, parent: index, command, faults, ...refused, mayThrow: faults.length > 0 || refused.mayThrow, depth: path.depth + 1 };
         const failure = direct ? await replay(path.state, [next]) : await replay(path.start, chainTo(index, next));
         if (failure !== undefined) {
           failures.push(failure);

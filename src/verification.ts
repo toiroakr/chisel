@@ -39,6 +39,8 @@ export { toItf, fromItf } from "./itf.js";
 export { itfTraceOfTla } from "./tla-itf.js";
 export type { TlaItfTrace, TlaTraceStep } from "./tla-itf.js";
 export type { ItfDocument, ItfOptions, ItfTraceLike } from "./itf.js";
+export { coveringSequences, recordRuns, recordingOf, replayRecording } from "./recording.js";
+export type { CommandSequence, CoveringSequences, RecordedRun, RecordedStep, Recording, RecordingDifference, RecordingReport, RecordingReportFields, RecordingSubject } from "./recording.js";
 export { replayMachine } from "./replay.js";
 export { checkRecovery } from "./recovery.js";
 export type { RecoverySubject, RecoveryStop, RecoveryFailure, RecoveryReport, RecoveryReportFields } from "./recovery.js";

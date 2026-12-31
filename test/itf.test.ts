@@ -165,7 +165,7 @@ describe("ITF trace export", () => {
       expect(driven.states.length).toBe(5);
       expect(String((await runCommand(cli, ["model-check", file, "--out-itf", join(directory, "n.json"), "--mbt"], { captureLogs: true })).error)).toContain("must be an object");
       const refused = await runCommand(cli, ["model-check", file, "--simulate", "--out-itf", join(directory, "s.json"), "--mbt"], { captureLogs: true });
-      expect(String(refused.error)).toContain("outside --simulate");
+      expect(String(refused.error)).toContain("must be an object");
       const shop = fileURLToPath(new URL("fixtures/interleave-shop.spec.ts", import.meta.url));
       const interleaved = join(directory, "shop.itf.json");
       await runCommand(cli, ["model-check", shop, "--name", "unguarded shop", "--out-itf", interleaved], { captureLogs: true });

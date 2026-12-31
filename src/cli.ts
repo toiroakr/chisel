@@ -619,6 +619,7 @@ const diagramCommand = defineCommand({
   },
 });
 
+type WrittenTrace = { name: string; trace: ItfTraceLike; schema?: AnySchema | undefined; held?: boolean };
 const modelCheckCommand = defineCommand({
   name: "model-check",
   description: "Check every reachable state over a finite command domain",
@@ -642,7 +643,9 @@ const modelCheckCommand = defineCommand({
     steps: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, the commands in one run (default 20)" }),
     validationLimit: arg(z.coerce.number().int().positive().optional(), { description: "With --engine tla, the most (state, command) pairs the translation is compared with TypeScript on (default 20000; a spread over more is sampled)" }),
     mbt: arg(z.boolean().default(false), { description: "With --out-itf on the chisel engine, write mbt::actionTaken and mbt::nondetPicks into each state, as quint run --mbt does" }),
-    outItf: arg(z.string().optional(), { description: "Write each counterexample as an ITF trace to this file (several: the machine name goes before the extension)" }),
+    outItf: arg(z.string().optional(), { description: "Write each counterexample, and with --traces each run kept, as an ITF trace to this file (several: a counter and the machine name go before the extension)" }),
+    traces: arg(z.coerce.number().int().positive().optional(), { description: "With --simulate, keep this many runs that broke nothing, for a test to replay: in the --json report, and as files with --out-itf" }),
+    draw: arg(z.enum(["any", "accepted"]).optional(), { description: "With --simulate, accepted draws another command where the machine refuses one, so a run holds only commands it takes (default any)" }),
     outSequence: arg(z.string().optional(), { description: "Write each counterexample as a Mermaid sequence diagram to this file (several: the machine name goes before the extension)" }),
     maxSteps: arg(z.coerce.number().int().positive().optional(), { description: "With --out-sequence, the most steps of a counterexample to draw (default 60)" }),
     mutate: arg(z.boolean().default(false), { description: "With --engine chisel, also change each guard of the machine one at a time and report the changes no invariant, transition or contract rejects (gap), apart from those that change nothing reachable (equivalent) and those a limit left undecided; a gap fails the run" }),
@@ -664,8 +667,8 @@ const modelCheckCommand = defineCommand({
     if (args.engine === "tla" && args.maxDepth !== undefined) {
       throw new Error("--max-depth is not used with --engine tla");
     }
-    if (args.mbt && (args.outItf === undefined || args.engine === "tla" || args.simulate || (args.seed !== undefined && args.sampleStarts === undefined))) {
-      throw new Error("--mbt is only used with --out-itf on the chisel engine outside --simulate (a TLC trace is written with the mbt variables already)");
+    if (args.mbt && (args.outItf === undefined || args.engine === "tla")) {
+      throw new Error("--mbt is only used with --out-itf on the chisel engine (a TLC trace is written with the mbt variables already)");
     }
     if (args.engine !== "tla" && args.validationLimit !== undefined) {
       throw new Error("--validation-limit is only used with --engine tla");
@@ -683,6 +686,7 @@ const modelCheckCommand = defineCommand({
     if (args.accepted !== undefined && !args.mutate) throw new Error("--accepted is only used with --mutate");
     if (args.mutate && (simulating || args.engine !== "chisel")) throw new Error(`--mutate is only used with --engine chisel, without ${simulating ? "--simulate" : "--engine tla"}`);
     if (!simulating && (args.runs !== undefined || args.steps !== undefined)) throw new Error(args.sampleStarts !== undefined ? "--runs and --steps are not used with --sample-starts" : "--runs and --steps are only used with --simulate or --seed");
+    if (!simulating && (args.traces !== undefined || args.draw !== undefined)) throw new Error("--traces and --draw are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
     const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
@@ -708,13 +712,30 @@ const modelCheckCommand = defineCommand({
         await writeFile(drawn.length === 1 ? args.outSequence : `${args.outSequence.slice(0, args.outSequence.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`, text);
       }
     };
+    const writeItf = async (traces: readonly WrittenTrace[]) => {
+      if (args.outItf === undefined) return;
+      const interleaved = args.mbt ? traces.find(item => item.name.endsWith(" (interleavings)")) : undefined;
+      if (interleaved !== undefined) throw new Error(`--mbt: ${interleaved.name} has steps that are a read or a write of one command, not whole commands, so mbt::actionTaken cannot name them and nothing was written`);
+      const extension = extname(args.outItf);
+      const documents = traces.map(({ name, trace, schema, held }, index) => ({
+        file: traces.length === 1 ? args.outItf! : `${args.outItf!.slice(0, args.outItf!.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`,
+        text: `${JSON.stringify(toItf(trace, { source: name, status: held ? "ok" : "violation", ...(schema === undefined ? {} : { schema }), ...(args.mbt ? { mbt: { command: machines.find(item => item.name === name || `${item.name} (interleavings)` === name)!.machine.command as AnySchema } } : {}) }), null, 2)}\n`,
+      }));
+      for (const { file, text } of documents) await writeFile(file, text);
+    };
     if (simulating) {
       const interleaved = machines.find(declaration => declaration.interleavings !== undefined);
       if (interleaved) throw new Error(`--simulate does not check the interleavings of ${interleaved.name}; use model-check without it`);
       const reports = machines.map(declaration => ({ name: declaration.name, ...simulateMachine(declaration, {
         ...(args.seed === undefined ? {} : { seed: args.seed }), ...(args.runs === undefined ? {} : { runs: args.runs }),
         ...(args.steps === undefined ? {} : { steps: args.steps }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
-        ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }) }) }));
+        ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
+        ...(args.traces === undefined ? {} : { traces: args.traces }), ...(args.draw === undefined ? {} : { draw: args.draw }) }) }));
+      await writeItf(reports.flatMap((report, index): WrittenTrace[] => {
+        const written = { name: report.name, schema: machines[index]!.machine.state as AnySchema };
+        return [...report.counterexample === undefined ? [] : [{ ...written, trace: report.counterexample as ItfTraceLike }],
+          ...(report.traces ?? []).map(trace => ({ ...written, trace: trace as ItfTraceLike, held: true }))];
+      }));
       await writeSequences(reports);
       if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
       else for (const report of reports) {
@@ -785,7 +806,7 @@ const modelCheckCommand = defineCommand({
     const reports = args.jobs > 1 ? await machines.reduce<Promise<Awaited<ReturnType<typeof checkOne>>[]>>(async (done, declaration) => [...await done, await checkOne(declaration)], Promise.resolve([])).then(list => list.flat())
       : (await Promise.all(machines.map(checkOne))).flat();
     if (args.outItf !== undefined) {
-      const broken: { name: string; trace: ItfTraceLike; schema?: AnySchema | undefined }[] = [];
+      const broken: WrittenTrace[] = [];
       for (const report of reports) {
         if ("counterexample" in report && report.counterexample) broken.push({ name: report.name, trace: report.counterexample as ItfTraceLike, schema: machines.find(item => item.name === report.name || `${item.name} (interleavings)` === report.name)?.machine.state as AnySchema | undefined });
         else if (args.engine === "tla" && report.status === "broken") {
@@ -796,14 +817,7 @@ const modelCheckCommand = defineCommand({
           broken.push({ name: report.name, trace: replayed.trace, schema: declaration.machine.state as AnySchema });
         }
       }
-      const interleaved = args.mbt ? broken.find(item => item.name.endsWith(" (interleavings)")) : undefined;
-      if (interleaved !== undefined) throw new Error(`--mbt: ${interleaved.name} has steps that are a read or a write of one command, not whole commands, so mbt::actionTaken cannot name them and nothing was written`);
-      const extension = extname(args.outItf);
-      const documents = broken.map(({ name, trace, schema }, index) => ({
-        file: broken.length === 1 ? args.outItf! : `${args.outItf!.slice(0, args.outItf!.length - extension.length)}.${index}.${name.replace(/[^\w.-]+/g, "_")}${extension}`,
-        text: `${JSON.stringify(toItf(trace, { source: name, status: "violation", ...(schema === undefined ? {} : { schema }), ...(args.mbt ? { mbt: { command: machines.find(item => item.name === name || `${item.name} (interleavings)` === name)!.machine.command as AnySchema } } : {}) }), null, 2)}\n`,
-      }));
-      for (const { file, text } of documents) await writeFile(file, text);
+      await writeItf(broken);
     }
     await writeSequences(reports);
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));

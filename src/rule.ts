@@ -50,7 +50,7 @@ export function partsOfMeasure(measure: Measure): { readonly transforms: readonl
 export const atHooks: {
   term?: (data: AtTermData) => Term<unknown>;
   read?: (data: AtTermData, value: unknown) => unknown;
-  pick?: (path: readonly string[], measure: Measure, index: unknown) => Term<unknown>;
+  pick?: (path: readonly string[], measure: Measure, index: unknown, spread?: (below: readonly string[]) => readonly string[]) => Term<unknown>;
   primitive?: () => never;
   paths?: (data: AtTermData) => readonly (readonly string[])[];
   moved?: (data: AtTermData, move: (path: readonly string[]) => readonly string[]) => Term<unknown>;
@@ -218,13 +218,13 @@ export type TermOf<T> = Term<T> &
       : [T] extends [string]
         ? Ordered<T> & Measured & Transformable & Related
         : [T] extends [readonly (infer E)[]]
-          ? Measured & Quantified<E>
+          ? Measured & Quantified<E> & Equatable<T>
           : [T] extends [object]
             ? string extends keyof T
               ? unknown extends T[string & keyof T]
                 ? LooseTerm & { readonly [key: string]: LooseTerm }
-                : Measured & Keyed & { readonly [key: string]: TermOf<Exclude<T[string & keyof T], undefined>> }
-              : Fields<T>
+                : Measured & Keyed & Equatable<T> & { readonly [key: string]: TermOf<Exclude<T[string & keyof T], undefined>> }
+              : Fields<T> & Equatable<T>
             : unknown);
 
 export type InvariantRule<T> = { bivariant(self: TermOf<T>): Rule }["bivariant"];
@@ -393,8 +393,16 @@ export function withDeps(input: unknown, deps: unknown): unknown {
 }
 
 // `spread` lists the fields `{ ...term }` brings for the term at a path below the root (none for the root itself), or throws the refusal a value with no fixed fields gives: a term holds no value, so it cannot name its fields itself.
-export function rootTerm<T>(key: string, spread?: (below: readonly string[]) => readonly string[]): TermOf<T> {
-  return termAt([key], "value", spread) as TermOf<T>;
+export function rootTerm<T>(key: string, spread?: (below: readonly string[]) => readonly string[], below: readonly string[] = []): TermOf<T> {
+  return termAt([key, ...below], "value", spread) as TermOf<T>;
+}
+export function spreadTraps(read: (key: string) => unknown, names: () => readonly string[]): ProxyHandler<Term<unknown>> {
+  return {
+    ownKeys: () => [...names()],
+    getOwnPropertyDescriptor: (_target, key) => typeof key === "string" && names().includes(key)
+      ? { value: read(key), enumerable: true, configurable: true, writable: true }
+      : undefined,
+  };
 }
 
 export function termPaths(rule: Rule): readonly (readonly string[])[] {
@@ -925,7 +933,17 @@ function termOperand(name: string, value: unknown): unknown {
   if (isExpression(value)) throw new Error(`$${name} takes a place or a written value. Use c.bind to name what the expression answers`);
   return value;
 }
+// Whether a list or an object written as a value holds a place or an expression somewhere: it is compared as it stands, so what stands in it would never be read.
+function holdsPlace(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  if (isTerm(value) || isExpression(value)) return true;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return (Array.isArray(value) || prototype === Object.prototype || prototype === null) && Object.values(value).some(holdsPlace);
+}
 export function comparedTo(operator: Operator, self: Term<unknown>, other: unknown): Rule & Condition {
+  if (!isTerm(other) && !isExpression(other) && holdsPlace(other)) {
+    throw new Error(`${describeTerm(self)} is compared with ${Array.isArray(other) ? "a list" : "an object"} that holds a place, which is not read there: compare each part with its own $eq, or compare two places`);
+  }
   return expressionHooks.compared !== undefined && isExpression(other)
     ? expressionHooks.compared(operator, self, other)
     : compare(operator, self, other);
@@ -974,7 +992,7 @@ function termAt(path: readonly string[], measure: Measure, spread?: (below: read
         case "any":
           return (each: (element: TermOf<unknown>) => unknown) => quantified(name, self, each);
         case "at":
-          return (index: unknown) => atHooks.pick!(path, measure, termOperand("at", index));
+          return (index: unknown) => atHooks.pick!(path, measure, termOperand("at", index), spread);
         case "includes":
         case "startsWith":
         case "endsWith":
@@ -986,13 +1004,7 @@ function termAt(path: readonly string[], measure: Measure, spread?: (below: read
       }
     },
     has: (_target, key) => key === TERM,
-    ...spread === undefined ? {} : {
-      ownKeys: () => [...spread(path.slice(1))],
-      getOwnPropertyDescriptor: (_target: Term<unknown>, key: string | symbol) =>
-        typeof key === "string" && spread(path.slice(1)).includes(key)
-          ? { value: termAt([...path, key], "value", spread), enumerable: true, configurable: true, writable: true }
-          : undefined,
-    },
+    ...spread === undefined ? {} : spreadTraps(key => termAt([...path, key], "value", spread), () => spread(path.slice(1))),
   });
   return self;
 }

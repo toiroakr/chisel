@@ -3,11 +3,13 @@
 // the code that runs. Completeness requires a finite command domain.
 import { SpecificationError } from "./behavior.js";
 import { EvaluationLimit } from "./exact.js";
-import { childrenOf, conditionsAsBooleans, interpret, nodeOf } from "./model.js";
+import { childrenOf, conditionsAsBooleans, expressionOf, interpret, nodeOf } from "./model.js";
 import type { Template } from "./model.js";
 import { fast } from "./fast.js";
 import { registerAt } from "./at-term.js";
-import { copyOf, rootTerm } from "./rule.js";
+import { spreading } from "./spread.js";
+import { copyOf, isTerm, rootTerm } from "./rule.js";
+import { deepEqual } from "./equal.js";
 import type { Rule, TermOf } from "./rule.js";
 import type { Schema } from "./schema.js";
 
@@ -64,6 +66,9 @@ export type WrittenUpdate<State, Command> = MachineCommand<State, Command> | Tem
 } | {
   readonly effects: readonly Effect<WithConditions<State>>[];
   readonly commands?: readonly WithConditions<Command>[];
+} | {
+  // The command is refused, for the reason written: the state stays as it was, and nothing is performed or emitted.
+  readonly refused: string;
 }>;
 
 export interface Machine<State, Command> {
@@ -77,36 +82,31 @@ export interface Machine<State, Command> {
   // A start drawn from a schema, kept as the condition the starts must meet (`where`, written over a term of the state).
   readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: unknown; readonly derive?: Readonly<Record<string, unknown>> };
   readonly update: MachineCommand<State, Command>;
+  // The choices of `update` with the reason written where it refuses the command and null elsewhere; absent where it refuses none. `update` itself leaves the state as it was there.
+  readonly refusals?: unknown;
 }
 
-// What `{ ...state }` and `{ ...state.inner }` bring into an update: the fields the object there declares, so every analysis reads the update as if each were written out.
-// Anything else has no fixed fields to bring, and a spread of it is refused where it is written.
-type Spread = { readonly kind?: string; readonly shape?: Readonly<Record<string, Spread>> };
-const UNSPREAD: Readonly<Record<string, string>> = {
-  variants: "a sum, whose fields depend on the case", record: "a record, whose keys are not fixed", optional: "a value that may be left out", array: "a list",
-};
-function fieldsOf(name: string, root: "state" | "command", schema: Schema<unknown>, below: readonly string[]): readonly string[] {
-  const whole = below.length === 0;
-  let at = schema as Spread;
-  const place = (depth: number) => [root, ...below.slice(0, depth)].join(".");
-  const refuse = (why: string): never => {
-    throw new SpecificationError(`Machine ${name} spreads ${place(below.length)}, but ${why}: a spread brings only the fields an object declares, so write out what it should hold`);
+// An update refuses a command by writing `{ refused: "why" }` in place of a state. Every analysis reads `update`, where that is a command that leaves the state as it was; the reasons stand apart, in the same choices.
+function refusalsOf(name: string, written: unknown, state: unknown): { readonly update: unknown; readonly refusals: unknown } {
+  const read = (template: unknown): { readonly update: unknown; readonly refusals: unknown } => {
+    const node = nodeOf(template);
+    if (node?.kind === "choose") {
+      const yes = read(node.yes), no = read(node.no);
+      if (yes.refusals === null && no.refusals === null) return { update: template, refusals: null };
+      return { update: expressionOf({ ...node, yes: yes.update, no: no.update }), refusals: expressionOf({ ...node, yes: yes.refusals, no: no.refusals }) };
+    }
+    if (node?.kind === "bind") {
+      const body = read(node.body);
+      if (body.refusals === null) return { update: template, refusals: null };
+      return { update: expressionOf({ ...node, body: body.update }), refusals: expressionOf({ ...node, body: body.refusals }) };
+    }
+    if (node !== undefined || typeof template !== "object" || template === null || isTerm(template) || !Object.hasOwn(template, "refused")) return { update: template, refusals: null };
+    const { refused, ...rest } = template as { refused: unknown };
+    if (typeof refused !== "string" || refused.trim() === "") throw new SpecificationError(`Machine ${name} refuses a command without saying why: write the reason as a text, { refused: "already shipped" }`);
+    if (Object.keys(rest).length > 0) throw new SpecificationError(`Machine ${name} refuses a command (${refused}) and writes ${Object.keys(rest).join(", ")} beside it: a refused command leaves the state as it was and does nothing else`);
+    return { update: { state }, refusals: refused };
   };
-  for (const [depth, key] of below.entries()) {
-    if (at.kind !== "object" || at.shape === undefined) return refuse(`${place(depth)} is ${UNSPREAD[at.kind ?? ""] ?? "not an object"}`);
-    if (!Object.hasOwn(at.shape, key)) return refuse(`${place(depth)} declares no field ${key}`);
-    at = at.shape[key]!;
-  }
-  if (at.kind !== "object" || at.shape === undefined) {
-    if (whole) throw new SpecificationError(`Machine ${name} spreads its ${root}, which is a sum or not an object: the fields of a sum depend on the case, so write each field out`);
-    return refuse(`it is ${UNSPREAD[at.kind ?? ""] ?? "not an object"}`);
-  }
-  const keys = Object.keys(at.shape);
-  const operator = keys.find(key => key.startsWith("$"));
-  if (operator !== undefined) {
-    throw new SpecificationError(`Machine ${name} spreads ${whole ? `its ${root}` : place(below.length)}, which has a field named ${operator}: a key starting with $ reads the term operator of that name, so spreading cannot copy the field; write each field out`);
-  }
-  return keys;
+  return read(written);
 }
 
 // The state and the command are the ones the schemas declare, never what the starts or the update happen to write. TypeScript reads a callback's result against
@@ -134,17 +134,9 @@ export function machine<State, Command>(name: string, definition: {
   if ((definition.initial === undefined) === (definition.initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
   if (definition.initial?.length === 0) throw new SpecificationError(`Machine ${name} starts from no state`);
   const initial = (definition.initial ?? []).map((value, index) => parse(definition.state, value, `Initial state ${index + 1}`));
-  // A spread is refused while the machine is written; a term read afterwards (printed, compared) names no field instead of throwing.
-  let written = false;
-  const spreading = (root: "state" | "command", schema: Schema<unknown>) => (below: readonly string[]): readonly string[] => {
-    try {
-      return fieldsOf(name, root, schema, below);
-    } catch (error) {
-      if (written) return [];
-      throw error;
-    }
-  };
-  const update = conditionsAsBooleans(definition.update(rootTerm<State>("state", spreading("state", definition.state)), rootTerm<Command>("command", spreading("command", definition.command))), copiedEffectRecord) as MachineCommand<State, Command>;
+  const spreads = spreading(`Machine ${name}`);
+  const stateFields = spreads.of("state", "its state", definition.state);
+  const { update, refusals } = refusalsOf(name, conditionsAsBooleans(definition.update(rootTerm<State>("state", stateFields), rootTerm<Command>("command", spreads.of("command", "its command", definition.command))), copiedEffectRecord), rootTerm<State>("state")) as { readonly update: MachineCommand<State, Command>; readonly refusals: unknown };
   if (!update || (!nodeOf(update) && !Object.hasOwn(update, "state") && !Object.hasOwn(update, "effects"))) throw new SpecificationError(`Machine ${name} must return a state`);
   if (hasCall(update)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in a transition`);
   const from = definition.initialFrom;
@@ -152,11 +144,11 @@ export function machine<State, Command>(name: string, definition: {
   if (from?.where !== undefined && where === undefined) throw new SpecificationError(`Machine ${name} initialFrom.where must return a condition`);
   const derive = from?.derive === undefined ? undefined : Object.fromEntries(Object.entries(from.derive).map(([key, build]) => {
     if (!Object.hasOwn((from.schema as { shape?: object }).shape ?? {}, key)) throw new SpecificationError(`Machine ${name} initialFrom.derive names ${key}, which the schema does not declare as a field`);
-    return [key, (build as (drawn: unknown) => unknown)(rootTerm<State>("state", spreading("state", from.schema)))];
+    return [key, (build as (drawn: unknown) => unknown)(rootTerm<State>("state", spreads.of("state", "its state", from.schema)))];
   }));
-  written = true;
+  spreads.written();
   if (derive !== undefined && Object.keys(derive).length === 0) throw new SpecificationError(`Machine ${name} initialFrom.derive names no field`);
-  return { kind: "machine", name, ...definition.description === undefined ? {} : { description: definition.description }, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where }, ...derive === undefined ? {} : { derive } } }, update };
+  return { kind: "machine", name, ...definition.description === undefined ? {} : { description: definition.description }, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where }, ...derive === undefined ? {} : { derive } } }, update, ...refusals === null ? {} : { refusals } };
 }
 
 export function isMachine(value: unknown): value is Machine<unknown, unknown> {
@@ -191,6 +183,8 @@ export interface MachineStep<State, Command> {
   readonly performed?: readonly PerformedEffect[];
   // Present when the process died in the command, after this many of its effects.
   readonly died?: { readonly after: number };
+  // Present when the update refused the command, with the reason it wrote: `after` is then `before`.
+  readonly refused?: string;
 }
 
 export interface MachineExecution<State, Command> {
@@ -347,7 +341,10 @@ function* follow<State, Command>(definition: Machine<State, Command>, state: Sta
         }
         if (!stopped && declaredEffects.length > 0 && (yield { kind: "dies", completed: declaredEffects.length, command: input }) === true) { died = { after: declaredEffects.length }; stopped = true; }
       } else next = parsed && fast.same?.(output.state, current) ? current : parse(definition.state, output.state, `Command ${steps.length + 1} next state`);
-      steps.push({ command: input, before: current, after: next, ...(performed === undefined ? {} : { performed }), ...(died === undefined ? {} : { died }) });
+      // A mutant or a caller may hold an update that no longer refuses where the reasons say, so a step that did something is no refusal.
+      const refused = definition.refusals === undefined || performed !== undefined || !(next === current || deepEqual(next, current)) ? null
+        : interpret(definition.refusals, { state: current, command: input }) as string | null;
+      steps.push({ command: input, before: current, after: next, ...(refused === null ? {} : { refused }), ...(performed === undefined ? {} : { performed }), ...(died === undefined ? {} : { died }) });
       if (died !== undefined) pending.length = 0;
       if (performed === undefined) emittedCommands = emittedBy();
       const observedCommands = (died === undefined ? observed : []).map((value: unknown) => parse(definition.command, value, "Emitted command"));
