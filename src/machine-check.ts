@@ -5,7 +5,7 @@ import { sampledStarts, withStarts } from "./initial.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
 import { MachineFailure, MachineLimitError, isMachine, positiveLimit } from "./machine.js";
-import type { Machine, MachineExecution, MachineStep } from "./machine.js";
+import type { MachineOutcome, Machine, MachineExecution, MachineStep } from "./machine.js";
 import { selectedOutcomes } from "./machine-outcomes.js";
 import { findLasso } from "./liveness.js";
 import type { Edge } from "./liveness.js";
@@ -13,7 +13,7 @@ import { registerAt } from "./at-term.js";
 import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
 import { isVariantsSchema, tagOf } from "./schema.js";
-import type { AnySchema } from "./schema.js";
+import type { AnySchema, Schema } from "./schema.js";
 import { checks, copyOf, isRuleOnly, lawBody, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
 import type { Invariant, Law, LawNotes, Transition } from "./world.js";
 import { SpecificationError } from "./behavior.js";
@@ -427,7 +427,7 @@ const NO_VIOLATION: readonly Violation[] = [];
 
 // The laws the steps break, in the order `violationOf` reads them: the first only, or every one. The invariants of `judged`, the state a search is expanding, were read when it was found
 // (or as a start), so a command that leaves it as it is, as most commands of a wide schema do, does not read them again.
-function violationsOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[], every: boolean, limited?: (reason: string) => void, judged?: { readonly state: State }): readonly Violation[] {
+function violationsOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[], every: boolean, limited?: (reason: string) => void, judged?: { readonly state: State }, asks: (condition: unknown, state: unknown) => boolean = checks): readonly Violation[] {
   let found: Violation[] | undefined;
   const unread = Symbol("unread law");
   const read = <T>(law: () => T): T | typeof unread => {
@@ -446,7 +446,7 @@ function violationsOf<State, Command>(specification: MachineSpecification<State,
         : `${tag ?? (typeof step.command === "string" ? step.command : "the command")} died ${step.died.after === 0 ? "before its first effect" : `after effect ${step.died.after} (${step.performed![step.died.after - 1]!.name})`}`;
       const after = (reason: string) => cause === undefined ? reason : `${reason} after ${cause}`;
       if (judged === undefined || !deepEqual(step.after, judged.state)) for (const invariant of specification.invariants) {
-        const held = read(() => checks(invariant.holds, step.after));
+        const held = read(() => asks(invariant.holds, step.after));
         if (held === unread || held) continue;
         (found ??= []).push({ reason: after(`Invariant ${invariant.name} failed`), law: invariant, broke: `invariant ${invariant.name}`, at: [step.after] });
         if (!every) return found;
@@ -759,12 +759,20 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     told.set(key, [...others, at]);
     collected.push(found());
   };
+  // An invariant or a goal that works out values, read once into a program (`lawOf`): it is asked of every state found. Where that does not read it, or a run of it
+  // has no answer, it is read as it is written, which also says why it has none. A plain rule is held by a program already, and a search with columns reads every law as written.
+  const laws = new Map<unknown, ReturnType<typeof lawOf>>();
+  const asks = (condition: unknown, state: unknown): boolean => {
+    if (specification.columns.length > 0 || isRuleOnly(condition)) return checks(condition, state);
+    if (!laws.has(condition)) laws.set(condition, lawOf(condition, {}, specification.machine.state as AnySchema));
+    return laws.get(condition)?.(state) ?? checks(condition, state);
+  };
   const goals = specification.reaches.map(goal => ({ goal, found: undefined as MachineTrace<State, Command> | undefined, unread: false }));
   // A state is looked at as it is first found, so the first trace to a goal is a shortest one.
   const observe = (state: State, start: State, how: () => { commands: readonly Command[]; steps: readonly MachineStep<State, Command>[] }) => {
     for (const goal of goals) {
       if (goal.found) continue;
-      try { if (checks(goal.goal.holds, state)) goal.found = { start, ...how(), reason: `Reached ${goal.goal.name}` }; }
+      try { if (asks(goal.goal.holds, state)) goal.found = { start, ...how(), reason: `Reached ${goal.goal.name}` }; }
       catch (error) {
         if (!(error instanceof EvaluationLimit)) throw error;
         goal.unread = true;
@@ -786,7 +794,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     if (collecting) {
       for (const invariant of specification.invariants) {
         try {
-          if (!checks(invariant.holds, start)) collect(`invariant ${invariant.name}`, [start], () => ({ start, commands: [], steps: [], reason: `Initial state violates ${invariant.name}`, ...notesOfLaw(invariant) }));
+          if (!asks(invariant.holds, start)) collect(`invariant ${invariant.name}`, [start], () => ({ start, commands: [], steps: [], reason: `Initial state violates ${invariant.name}`, ...notesOfLaw(invariant) }));
         } catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;
@@ -796,7 +804,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
       if (over) break;
     } else {
       let broken: Invariant | undefined;
-      try { broken = specification.invariants.find(invariant => !checks(invariant.holds, start)); }
+      try { broken = specification.invariants.find(invariant => !asks(invariant.holds, start)); }
       catch (error) {
         if (!(error instanceof EvaluationLimit)) throw error;
         incomplete ??= error.message;
@@ -879,8 +887,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   });
   // A state as an update writes it may name its fields in another order than the schema, so the key it has is remembered beside the state it was read as.
   const written = new Map<string, number>();
-  const settledAt = (current: State, index: number, commandIndex: number): number | undefined => {
-    const next = quick?.(current, commandIndex);
+  const settledAt = (next: unknown, current: State, index: number, commandIndex: number): number | undefined => {
     if (next === undefined) return undefined;
     let to = index;
     if (!Object.is(next, current)) {
@@ -894,10 +901,18 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     if (to !== index) for (const law of quickLaws) if (law?.(current, next) !== true) return undefined;
     return to;
   };
-  const rememberWritten = (current: State, commandIndex: number, state: State, to: number) => {
-    if (quick === undefined || written.size >= WRITTEN_LIMIT) return;
-    const next = quick(current, commandIndex);
-    if (next === undefined) return;
+  // A schema of the caller's own may throw, which the run reports.
+  const parsedWith = <T>(schema: Schema<T>, value: unknown) => { try { return schema.parse(value); } catch { return undefined; } };
+  const parsedCommands = quick === undefined ? [] : commandList.map(command => parsedWith(specification.machine.command as Schema<Command>, command));
+  // The run of a command the compiled step reads whole: it leaves another state and nothing else (no effect, no command emitted), so it has the one outcome.
+  const ranAs = (next: unknown, current: State, commandIndex: number): MachineOutcome<State, Command>[] | undefined => {
+    if (next === undefined || Object.is(next, current)) return undefined;
+    const command = parsedCommands[commandIndex], after = parsedWith(specification.machine.state, next);
+    if (!command?.success || !after?.success || deepEqual(after.value, current)) return undefined;
+    return [{ result: { state: after.value, steps: [{ command: command.value, before: current, after: after.value }] } }];
+  };
+  const rememberWritten = (next: unknown, state: State, to: number) => {
+    if (next === undefined || written.size >= WRITTEN_LIMIT) return;
     const { key, plain } = keys.of(next);
     if (plain && !exactSeen.has(key) && !written.has(key) && deepEqual(next, state)) written.set(key, to);
   };
@@ -932,7 +947,8 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     let omitted = false;
     for (const [commandIndex, command] of commandList.entries()) {
       if (!leftIn(current, command)) continue;
-      const settled = settledAt(current, index, commandIndex);
+      const wrote = quick?.(current, commandIndex);
+      const settled = settledAt(wrote, current, index, commandIndex);
       if (settled !== undefined) {
         transitions++;
         if (settled !== index && moves === false) moves = true;
@@ -942,7 +958,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         }
         continue;
       }
-      for (const [outcomeIndex, outcome] of selectedOutcomes(specification.machine, current, command, { ...limits, parsed: true }, faults).entries()) {
+      for (const [outcomeIndex, outcome] of (ranAs(wrote, current, commandIndex) ?? selectedOutcomes(specification.machine, current, command, { ...limits, parsed: true }, faults)).entries()) {
         transitions++;
         // One state with many commands and outcomes can queue enough states to fill the heap before the next state is reached, so the bound is read here too.
         if (transitions % 1024 === 0) {
@@ -954,7 +970,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         const steps: readonly MachineStep<State, Command>[] = result?.steps ??
           (failure instanceof MachineFailure || failure instanceof MachineLimitError ? failure.steps as MachineStep<State, Command>[] : []);
         let violations: readonly Violation[];
-        try { violations = violationsOf(specification, steps, collecting, reason => { incomplete ??= reason; moves = undefined; }, { state: current }); }
+        try { violations = violationsOf(specification, steps, collecting, reason => { incomplete ??= reason; moves = undefined; }, { state: current }, asks); }
         catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;
@@ -1015,7 +1031,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         if (unchanged) { edge(index); continue; }
         const identity = keyOf(next);
         const known = indexOf(next, identity);
-        if (known !== undefined) { rememberWritten(current, commandIndex, next, known); edge(known); continue; }
+        if (known !== undefined) { rememberWritten(wrote, next, known); edge(known); continue; }
         if (queue.depth(index) === maxDepth) {
           incomplete ??= `No violation within ${maxDepth} commands; states remain beyond that depth`;
           omitted = true;
@@ -1030,7 +1046,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         remember(next, identity);
         const stored = kept(next, identity);
         queue.push(stored.stored, { depth: queue.depth(index) + 1, root: queue.root(index), parent: index, command: commandIndex, outcome: outcomeIndex, ...stored.key === undefined ? {} : { key: stored.key } });
-        rememberWritten(current, commandIndex, next, queue.length - 1);
+        rememberWritten(wrote, next, queue.length - 1);
         edge(queue.length - 1);
       }
       if (stopped) break;
