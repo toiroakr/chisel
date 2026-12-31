@@ -25,6 +25,7 @@ Install with `npm install @toiroakr/chisel` (Node.js 22.22, 24.15, 26 or newer, 
 | `@toiroakr/chisel/runtime` | the method-based runtime of 0.2.x: machines, decimals, Temporal, dependencies, `decode`/`encode` | production code that needs what the root lacks |
 | `@toiroakr/chisel/verification` | machine verification: `specifyMachine`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, `checkRecovery`, the TLA+ translation (`toTla`, `checkMachineTla`, `checkInterleavingsTla`, `proveMachine`), ITF (`toItf`, `fromItf`) and the Lean proofs (`proveEquivalent`, `proveProperty`) | verification modules, outside the production graph; `/full` no longer re-exports them |
 | `@toiroakr/chisel/plain` | `machine` and `specify` taking ordinary functions of the values (`===`, `&&`, `?:`) instead of terms | verification modules whose machine is run and never read; see [a machine written with ordinary functions](#a-machine-written-with-ordinary-functions) |
+| `@toiroakr/chisel/source`, `@toiroakr/chisel/lift` | the Vite and Vitest plugin that gives functions their source, and `terms` and `mutants`, which read it; they need Vite 8 | proving, translating or mutating a machine written with `/plain` |
 | `@toiroakr/chisel/decimal` | side-effect import that loads decimal.js and lets the root compare `Decimal` values | production code holding decimals |
 | `@toiroakr/chisel/temporal` | side-effect import that lets the root compare Temporal values (`Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `ZonedDateTime`, `Duration`); it needs no `Temporal` global until a value exists | production code holding Temporal values |
 | `@toiroakr/chisel/checks` | side-effect import that runs the declaration checks | a test setup file, so a bad declaration still throws where it is written |
@@ -796,7 +797,7 @@ export const specification = specify(order, {
 checkMachine(specification, { faults: false });
 ```
 
-What `machine` answers is a machine and what `specify` answers a specification, so whatever *runs* one takes it: `runMachine`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkInterleavings` and `chisel model-check`. The functions are never read, so whatever reads a model does not: `proveMachine` is `undetermined`, the TLA+ translation and `mutate` refuse the machine, `stateSpace` gives no advice about it, and `simulateMachine` cannot draw the constants the update compares with, so a rule that turns at exactly 123,457 is likely missed there. Write such a machine with terms.
+What `machine` answers is a machine and what `specify` answers a specification, so whatever *runs* one takes it: `runMachine`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkInterleavings` and `chisel model-check`. The functions are never read as they stand, so whatever reads a model does not: `proveMachine` is `undetermined`, the TLA+ translation and `mutate` refuse the machine, `stateSpace` gives no advice about it, and `simulateMachine` cannot draw the constants the update compares with, so a rule that turns at exactly 123,457 is likely missed there. [`terms`](#reading-those-functions-as-terms) reads the source of the functions and gives these back.
 
 A state handed to a function is frozen, so changing it in place throws, and a law answering anything but `true` or `false` (a `&&` that ended in `undefined`) is an error, not a law that holds. The functions must answer the same for the same values: one that reads the clock or a variable that changes makes the check mean nothing. `liveness`, `conditions` and the notes of a law take terms, as in `specifyMachine`; the other options of `specifyMachine` are passed on as they are.
 
@@ -810,6 +811,37 @@ const paid = (state: Given<c.Infer<typeof State>>, by: "a" | "b"): Whole<Given<c
 `initialFrom: { schema, where, state }` draws the starts from a schema of their own: `where` says which draws are taken and `state` makes the start of one. `set(names)` is `c.set` whose operations answer at once, `fields(names, schema)` is `c.fields` whose entries may be left out where `schema` is optional, `each(names, name => value)` builds an object with one value for each name, and `same(a, b)` compares two values by what they hold, a field written as `undefined` being one left out, which `===` does not.
 
 The entry reaches the checks, so keep it out of production code; a machine that production runs is written with `/runtime`.
+
+### Reading those functions as terms
+
+`terms(specification)` from `@toiroakr/chisel/lift` reads the source of a machine written with `/plain` and answers the same specification written with terms, which the proofs, the TLA+ translation and the simulation's choice of constants read. The source comes from a plugin of Vite, so run it in Vitest:
+
+```ts
+// vitest.config.ts
+import { source } from "@toiroakr/chisel/source";
+export default defineConfig({ plugins: [source()] });
+```
+
+```ts
+import { mutants, terms } from "@toiroakr/chisel/lift";
+
+const { specification: read, assumes } = terms(specification);
+await proveMachine(read, { backend: "lean" }); // every obligation of the order above is proved
+simulateMachine(read, { runs: 1000 }); // draws the constants the update compares with
+
+for (const { description, specification: changed } of mutants(specification)) {
+  if (checkMachine(changed).status !== "broken") console.log(`no law notices: ${description}`);
+  // order.ts:12: > becomes >= in `state.count > 0`
+}
+```
+
+The plugin notes the functions of every file that imports `/plain`; a file of helpers the machine calls is named in `source({ include: ["helpers.ts"] })`. The functions run as they were written.
+
+`terms` follows each function over a state that stands for any state, taking both sides of a condition that turns on it. Constants, helpers, tables and lists of the program are what the program holds, so `if`, `switch`, `?.`, `??`, destructuring, spreads, `for … of` over a written list and the callbacks of `map`, `some`, `every`, `find` and `reduce` are read. What it does not read it refuses, saying the file and the line, and never guesses: a variable or a list changed in place, a loop, `map` or `filter` over a list the state holds, a comparison of a product of two values of the state, a regular expression, the length of a text, `===` between two objects (write `same`), and a function whose source it does not see, given a value of the state. Before it answers, it runs what it read beside the functions on 200 drawn runs and throws where the two differ; that guards against a mistake of the reader and proves nothing.
+
+An error a function throws is the one thing the terms do not say. `assumes` lists the conditions under which none is thrown (`{ in, holds, condition }`, by the function and as text), and what is proved or checked of the terms holds where they do. `checkMachine` on the specification as written still stops at such an error.
+
+`mutants` makes one mistake at a time in the source of the update and the helpers it calls (an operator exchanged, a condition negated, a constant moved by one) and words it by its line. Each backend reads of these terms what it reads of a machine written with terms, so `checkMachineTla` still refuses `terminal`, and a rule on an optional field inside another one may be beyond Lean. Use `mutants` in place of `mutate`, which on the terms counts one mistake of the source many times.
 
 ### Saying why a law exists and what it does not claim
 

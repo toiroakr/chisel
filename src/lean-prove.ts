@@ -51,6 +51,8 @@ interface Scope {
   readonly constants: Set<string>;
   // What a state or a command must meet after a step is proved, not assumed: an invariant the translation cannot read is then refused, not left out.
   strict?: boolean;
+  // The fields that may be left out on the way to what a comparison reads, each with the name that stands for what it holds: the comparison is claimed of a value that is there, as `compares` holds of an absent one.
+  through?: { readonly name: string; readonly optional: string }[] | undefined;
 }
 
 const OPERATORS: Readonly<Record<string, string>> = { "<": "<", "<=": "≤", ">": ">", ">=": "≥", "==": "=", "!=": "≠" };
@@ -166,13 +168,21 @@ function bindingAt(path: readonly string[], scope: Scope): Binding {
     current = { text: variable(first), schema: field };
     rest = path.slice(1);
   }
+  const held = (): void => {
+    if (current.schema.kind !== "optional" || scope.through === undefined) return;
+    const name = fresh("w", scope);
+    scope.through.push({ name, optional: current.text });
+    current = { text: name, schema: current.schema.schema as AnySchema };
+  };
   for (const key of rest) {
+    held();
     const fields = fieldsOf(current.schema);
     if (fields === undefined) return refuse(`the place ${path.join(".")}`);
     const index = fields.findIndex(field => field.name === key);
     if (index < 0) return refuse(`the field ${key}, which the schema does not have`);
     current = { text: project(current.text, index, fields.length), schema: fields[index]!.schema };
   }
+  if (current.schema.kind === "optional" && kindOf(current.schema.schema as AnySchema) !== "other") held();
   return current;
 }
 
@@ -217,6 +227,14 @@ function withLocal<T>(name: string, binding: Binding, scope: Scope, run: () => T
 }
 
 function proposition(rule: Rule, scope: Scope): string {
+  if (rule.kind !== "compare") return claimed(rule, scope);
+  const outer = scope.through, through = scope.through = [];
+  try {
+    const text = claimed(rule, scope);
+    return (through as { name: string; optional: string }[]).reduceRight((inner, { name, optional }) => `(∀ ${name}, ${optional} = some ${name} → ${inner})`, text);
+  } finally { scope.through = outer; }
+}
+function claimed(rule: Rule, scope: Scope): string {
   switch (rule.kind) {
     case "compare": {
       // A plain number a decimal is compared with is the exact decimal it is written as (`0.5`), which is no integer.
@@ -294,6 +312,11 @@ function proposition(rule: Rule, scope: Scope): string {
         }
         case "hasKey": {
           const keys = place(termData(rule.subject).kind === "position" ? (termData(rule.subject) as { path: readonly string[] }).path : refuse("hasKey on an expression"), "value", scope);
+          if (keys.schema.kind === "object" && typeof rule.other === "string") {
+            const fields = fieldsOf(keys.schema)!, index = fields.findIndex(field => field.name === rule.other);
+            if (index < 0) return "False";
+            return fields[index]!.schema.kind === "optional" ? `(${project(keys.text, index, fields.length)}.isSome = true)` : "True";
+          }
           if (keys.schema.kind !== "record") return refuse("hasKey on something that is not a record");
           if (other.kind !== "string") return refuse("hasKey of a key that is not text");
           return `(${other.text} ∈ List.map Prod.fst ${keys.text})`;

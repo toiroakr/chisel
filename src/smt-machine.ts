@@ -395,6 +395,14 @@ class Lowering {
         if (!numeric(a) || !["<", "<=", ">", ">="].includes(rule.operator)) return refuse();
         return implies(both, call(rule.operator, a.text, b.text));
       }
+      // Whether an object holds a field that may be left out. As a comparison does, it holds of an object that is absent.
+      case "relation": {
+        if (rule.relation !== "hasKey" || typeof rule.other !== "string" || !isTerm(rule.subject)) return refuse();
+        const subject = this.expression(rule.subject, scope);
+        if (subject.kind === "absent") return "true";
+        if (subject.kind !== "object") return refuse();
+        return implies(present(subject), present(subject.fields.get(rule.other) ?? absent));
+      }
       default: return refuse();
     }
   }

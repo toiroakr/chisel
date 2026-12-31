@@ -39,6 +39,14 @@
       "types": "./dist/plain.d.ts",
       "import": "./dist/plain.js"
     },
+    "./source": {
+      "types": "./dist/source.d.ts",
+      "import": "./dist/source.js"
+    },
+    "./lift": {
+      "types": "./dist/lift.d.ts",
+      "import": "./dist/lift.js"
+    },
     "./verification": {
       "types": "./dist/verification.d.ts",
       "import": "./dist/verification.js"
@@ -132,9 +140,13 @@
     "url": "git+https://github.com/toiroakr/chisel.git"
   },
   "peerDependencies": {
+    "vite": ">=8",
     "vitest": ">=5"
   },
   "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    },
     "vitest": {
       "optional": true
     }

@@ -426,7 +426,7 @@ function stepIdentity(step: Step): unknown {
 }
 // The identity of a rule as one string, told apart by the paths it reads rather than by how it is
 // written, since the key "a.b" is written as the path a.b is.
-function identityKey(rule: Rule): string {
+export function identityKey(rule: Rule): string {
   return JSON.stringify(ruleIdentity(rule), (_, value: unknown) => typeof value === "bigint" ? `${value}n` : value);
 }
 
