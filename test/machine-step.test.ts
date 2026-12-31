@@ -43,7 +43,10 @@ const both = (specification: ReturnType<typeof specifyMachine<State, Command>>, 
 describe("the compiled steps of a search", () => {
   const goals = [reach<State>("planned", active), reach<State>("never", state => state.total.$gt(3))];
   const grows = transition<State>("an active document stays", (before, after) => c.implies(active(before), active(after)));
-  it.each([
+  // One test for each way of searching: all of them in one test took about as long as a test may on a busy machine.
+  const searches = [{}, { maxStates: 40 }, { maxDepth: 2 }, { counterexamples: "each law" }, { counterexamples: "each state", maxCounterexamples: 5 }, { faults: false }, { where: ({ command }: any) => command.op !== "drop" }]
+    .map(options => ({ search: Object.entries(options).map(([key, value]) => typeof value === "function" ? key : `${key}: ${value}`).join(", ") || "no options", options }));
+  describe.each([
     ["held", specifyMachine(shop(), { invariants: [invariant<State>("bounded", state => state.total.$lte(3))], transitions: [grows], reaches: goals })],
     ["a broken invariant", specifyMachine(shop(), { invariants: [invariant<State>("small", state => state.total.$lt(3))] })],
     ["a broken transition", specifyMachine(shop(), { transitions: [transition<State>("never less", (before, after) => after.total.$gte(before.total))] })],
@@ -52,12 +55,11 @@ describe("the compiled steps of a search", () => {
     ["a state the schema refuses", specifyMachine(shop({ past: true }), {})],
     ["a stuck state", specifyMachine(shop(), { terminal: state => state.on.$eq(true) })],
   ])("report as the run of every step does: %s", (_name, specification) => {
-    for (const options of [{}, { maxStates: 40 }, { maxDepth: 2 }, { counterexamples: "each law" }, { counterexamples: "each state", maxCounterexamples: 5 }, { faults: false }, { where: ({ command }: any) => command.op !== "drop" }]) {
+    it.each(searches)("$search", ({ options }) => {
       const { compiled, run } = both(specification as never, options as never);
       expect(compiled).toStrictEqual(run);
-    }
-  // The held one searches the whole machine fourteen times, more than the default 5 s leaves room for on a busy CI runner.
-  }, 30_000);
+    });
+  });
 
   it("answer each command of each state as runMachine does, before the state is parsed", () => {
     const machine = shop(), commands = domainOf(Command as never, 1000).values as Command[], step = compiledSteps(machine, commands);

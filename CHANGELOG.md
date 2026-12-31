@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.9.41
+
+### Patch Changes
+
+- 396cc5b: A condition can be written where a template holds a boolean (`{ ...state, late: state.day.$gt(state.due) }`), in `c.bind`, `model` and `initialFrom.derive` as in an update, and a helper that answers `c.WrittenUpdate` can answer a `c.bind`. A spread of a place with a field of the wrong type, which `c.bind` used to accept, no longer compiles.
+- 396cc5b: A start drawn from a schema with an invariant is drawn again under the same values of its boolean and enum fields, or the same case of a sum, for a bounded number of attempts, so an invariant that leaves a choice few values makes it much less rare than before. A seed draws other starts than before.
+- 396cc5b: `c.set(["read", "write"])` is a set of a few known names, with `of`, `union`, `intersection`, `difference`, `where`, `has`, `isEmpty`, `isSubset`, `isSame`, `every` and `some`. Its value is an object with a boolean for each name.
+
 ## 0.9.40
 
 ### Patch Changes
