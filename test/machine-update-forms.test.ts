@@ -191,6 +191,7 @@ describe("what a spread refuses and what an effect literal takes", () => {
     const Odd = c.object({ $length: c.int(), n: c.int() });
     expect(() => c.machine("odd", {
       state: Odd, command: c.enum(["go"] as const), initial: [{ $length: 1, n: 1 }],
+      // @ts-expect-error a spread brings no field that a term reads as an operator
       update: state => ({ state: { ...state, n: 1 } }),
     })).toThrow(/\$length/);
   });

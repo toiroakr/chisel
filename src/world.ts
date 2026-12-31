@@ -17,7 +17,7 @@ import { conditionsAsBooleans, interpret, nodeOf } from "./model.js";
 import type { Expression } from "./model.js";
 import type { Condition, Rule, Term, TermOf } from "./rule.js";
 import { registerAt } from "./at-term.js";
-import { copyOf, holds, isDecimal, rootTerm, selfTerm } from "./rule.js";
+import { copyOf, holds, isDecimal, isTerm, pathsRead, rootTerm, selfTerm, termData } from "./rule.js";
 export { copyOf };
 import { object } from "./schema.js";
 import { externalsIn, positiveLimit } from "./specification.js";
@@ -587,6 +587,7 @@ function stateIn(result: unknown, field: string, before: unknown): unknown {
 
 const ATTEMPTS = 200;
 const LOCAL_ATTEMPTS = 100;
+const HELD_ATTEMPTS = 32;
 const LOCAL_BUDGET_PER_OBJECT = 200;
 const LOCAL_BUDGET_MIN = 1000;
 const LOCAL_BUDGET_MAX = 20_000;
@@ -607,23 +608,49 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
   const leaves = new Map<AnySchema, readonly unknown[]>();
   // A value that carries an invariant is drawn again where it stands until it keeps it, so many of them in one state do not make the whole draw rare.
   // The redraws of one draw of the whole schema share a budget: nested values each retrying on their own would multiply, and an invariant no value keeps would then take minutes to give up.
+  // What a redraw keeps is the choice the value turns on, its case or its enum and boolean fields: drawing that again too leaves a choice few values go with (`there: false`, where
+  // the rest must then be empty) as rare as those values are. A choice no value was found for in HELD_ATTEMPTS is drawn again.
   const allowance = Math.min(LOCAL_BUDGET_MAX, Math.max(LOCAL_BUDGET_MIN, LOCAL_BUDGET_PER_OBJECT * invariantNodes(schema)));
   let budget = allowance;
+  // What redrawing the values of one schema reads: the constants worth writing, and how many attempts a choice that found nothing is still given.
+  const redraws = new Map<AnySchema, { readonly equated: ReturnType<typeof equatedPaths>; readonly patience: Map<string, number> }>();
+  function redrawn(current: AnySchema, invariants: readonly Rule[]) {
+    const known = redraws.get(current);
+    if (known !== undefined) return known;
+    const choices = choiceFields(current);
+    const made = { equated: equatedPaths(invariants).filter(([path]) => path.length > 1 || !choices.includes(path[0]!)), patience: new Map<string, number>() };
+    redraws.set(current, made);
+    return made;
+  }
   function draw(current: AnySchema): unknown {
-    const kept = (current as { invariants?: readonly unknown[] }).invariants?.length;
+    const invariants = (current as { invariants?: readonly Rule[] }).invariants ?? [];
     let value = drawn(current);
-    for (let attempt = 1; kept && attempt < LOCAL_ATTEMPTS && budget > 0 && !current.parse(value).success; attempt++) {
+    if (invariants.length === 0) return value;
+    const { equated, patience } = redrawn(current, invariants);
+    let held = choiceIn(current, value);
+    // A redraw under a held choice is counted by the budget alone, so choices with no value do not use up the attempts at another choice.
+    for (let attempt = 1, since = 0; attempt < LOCAL_ATTEMPTS && budget > 0 && !current.parse(value).success;) {
       budget--;
-      value = drawn(current);
+      if (held !== undefined) {
+        const choice = JSON.stringify(held);
+        const left = patience.get(choice) ?? HELD_ATTEMPTS;
+        // The next value of this schema waits half as long for a choice that found nothing, so a list of many does not spend the budget on a choice that goes with no value.
+        if (++since >= left) patience.set(choice, Math.max(1, left >> 1));
+        if (since >= left || refusedAlone(invariants, held)) held = undefined;
+      }
+      value = drawn(current, held);
+      if (held === undefined) { held = choiceIn(current, value); since = 0; attempt++; }
+      if (random() < 0.5) for (const [path, constants] of equated) place(value, path, pick(constants));
     }
+    if (held !== undefined && patience.size > 0) patience.delete(JSON.stringify(held));
     return value;
   }
-  function drawn(current: AnySchema): unknown {
+  function drawn(current: AnySchema, held: Readonly<Record<string, unknown>> = {}): unknown {
     switch (current.kind) {
       case "object": {
         const value: Record<string, unknown> = {};
         for (const [key, field] of Object.entries((current as ObjectSchema<ObjectShape>).shape)) {
-          const drawn = draw(field);
+          const drawn = Object.hasOwn(held, key) ? held[key] : draw(field);
           if (drawn !== undefined) value[key] = drawn;
         }
         return value;
@@ -632,7 +659,7 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
         const sum = current as AnyVariantsSchema;
         // A sum with no case holds no value.
         if (sum.variantTags.length === 0) return undefined;
-        const tag = pick(sum.variantTags);
+        const tag = Object.hasOwn(held, sum.discriminant) ? held[sum.discriminant] as string : pick(sum.variantTags);
         return taggedFields(sum.discriminant, tag, draw(sum.variants[tag]!) as object);
       }
       case "optional":
@@ -667,6 +694,56 @@ export function sampler(schema: AnySchema, constants: readonly unknown[], random
     }
     return undefined;
   };
+}
+
+const FINITE = new Set(["boolean", "enum"]);
+
+// What a value turns on: the case of a sum, or the boolean and enum fields of an object.
+function choiceFields(current: AnySchema): readonly string[] {
+  if (current.kind === "variants") return [(current as AnyVariantsSchema).discriminant];
+  if (current.kind !== "object") return [];
+  return Object.entries((current as ObjectSchema<ObjectShape>).shape)
+    .filter(([, field]) => FINITE.has((field.kind === "optional" ? (field as OptionalSchema<unknown>).schema as AnySchema : field).kind)).map(([key]) => key);
+}
+
+// An object of such fields alone has nothing to draw again beside them.
+function choiceIn(current: AnySchema, value: unknown): Readonly<Record<string, unknown>> | undefined {
+  const fields = choiceFields(current);
+  if (fields.length === 0 || typeof value !== "object" || value === null) return undefined;
+  if (current.kind === "object" && fields.length === Object.keys((current as ObjectSchema<ObjectShape>).shape).length) return undefined;
+  const choice = Object.fromEntries(fields.map(key => [key, (value as Record<string, unknown>)[key]]));
+  // A case may declare its discriminant itself, and then the field drawn for it is not always the name of a case.
+  return current.kind === "variants" && !(current as AnyVariantsSchema).variantTags.includes(choice[fields[0]!] as string) ? undefined : choice;
+}
+
+// Whether an invariant that reads the choice and nothing else refuses it, so that no value goes with it.
+const refusedAlone = (invariants: readonly Rule[], held: Readonly<Record<string, unknown>>): boolean => invariants.some(rule =>
+  pathsRead(rule).every(path => path.length === 1 && Object.hasOwn(held, path[0]!)) && !holds(rule, held));
+
+// The places the invariants compare with a value by `==`, with those values: the ones a redraw is worth writing there, since a draw seldom hits them all at once.
+function equatedPaths(invariants: readonly Rule[]): readonly (readonly [readonly string[], readonly unknown[]])[] {
+  const found = new Map<string, [readonly string[], unknown[]]>();
+  function read(rule: Rule): void {
+    if (rule.kind === "and" || rule.kind === "or") return rule.rules.forEach(read);
+    if (rule.kind === "not") return read(rule.rule);
+    if (rule.kind !== "compare" || rule.operator !== "==" || isTerm(rule.left) === isTerm(rule.right)) return;
+    const [term, constant] = isTerm(rule.left) ? [rule.left, rule.right] : [rule.right as Term<unknown>, rule.left];
+    const data = termData(term);
+    if (data.kind !== "position" || data.measure !== "value" || data.path.length === 0) return;
+    const key = JSON.stringify(data.path);
+    const entry = found.get(key) ?? [data.path, []];
+    found.set(key, entry);
+    entry[1].push(constant);
+  }
+  invariants.forEach(read);
+  return [...found.values()];
+}
+
+// Writes a copy of a constant into a drawn value, where the objects above the place are there.
+function place(value: unknown, path: readonly string[], constant: unknown): void {
+  let holder = value;
+  for (const key of path.slice(0, -1)) holder = typeof holder === "object" && holder !== null && Object.hasOwn(holder, key) ? (holder as Record<string, unknown>)[key] : undefined;
+  if (typeof holder === "object" && holder !== null && !Array.isArray(holder) && Object.hasOwn(holder, path.at(-1)!)) (holder as Record<string, unknown>)[path.at(-1)!] = copyOf(constant);
 }
 
 // How many places of a draw carry an invariant at most (one schema used in forty

@@ -9,7 +9,7 @@ import type { Symmetries, Symmetry } from "./machine-symmetry.js";
 import { MachineLimitError, positiveLimit, runMachineOutcomes } from "./machine.js";
 import type { Machine, MachineStep } from "./machine.js";
 import type { MachineReport, MachineSpecification } from "./machine-check.js";
-import { interpret } from "./model.js";
+import { conditionsAsBooleans, interpret } from "./model.js";
 import type { Template } from "./model.js";
 import { registerAt } from "./at-term.js";
 import { rootTerm } from "./rule.js";
@@ -50,7 +50,7 @@ export function abstracts<Detailed, DetailedCommand, Coarse, CoarseCommand>(name
   coarse: Machine<Coarse, CoarseCommand> | MachineSpecification<Coarse, CoarseCommand>,
   options: { readonly map: (state: TermOf<Detailed>) => Template<NoInfer<Coarse>> }): Abstraction<Detailed, DetailedCommand, Coarse, CoarseCommand> {
   registerAt();
-  const map = options.map(rootTerm<Detailed>("state"));
+  const map = conditionsAsBooleans(options.map(rootTerm<Detailed>("state")));
   if (map === undefined) throw new SpecificationError(`Abstraction ${name} must map the state to a coarse state`);
   const terminal = (coarse as Partial<MachineSpecification<Coarse, CoarseCommand>>).terminal;
   const crashes = { detailed: (detailed as Partial<MachineSpecification<Detailed, DetailedCommand>>).crashes === true, coarse: (coarse as Partial<MachineSpecification<Coarse, CoarseCommand>>).crashes === true };

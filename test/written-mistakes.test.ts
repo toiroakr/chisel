@@ -222,6 +222,7 @@ describe("a spread of an object the state holds", () => {
     const Odd = c.object({ inner: c.object({ $length: c.int(), n: c.int() }) });
     expect(() => c.machine("odd", {
       state: Odd, command: Go, initial: [{ inner: { $length: 1, n: 1 } }],
+      // @ts-expect-error a spread brings no field that a term reads as an operator
       update: state => ({ state: { inner: { ...state.inner, n: 2 } } }),
     })).toThrow("Machine odd spreads state.inner, which has a field named $length");
   });
