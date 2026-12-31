@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as chisel from "../src/index.js";
 import { checkMachine, invariant, reach, specifyMachine } from "../src/verification.js";
 import { lawOf } from "../src/machine-step.js";
-import { fits } from "../src/machine-types.js";
+import { eitherOf, fits } from "../src/machine-types.js";
 import { interpret } from "../src/model.js";
 import { checks } from "../src/world.js";
 
@@ -51,16 +51,14 @@ describe("walks of a compiled law", () => {
     }
   });
 
-  it("run out of the budget on the element the general reading does", () => {
+  // The longest list of each id the budget is enough for: an id settled by a later choice takes more steps for each row.
+  it.each([[0, 49997], [1, 19998], [2, 33331]])("run out of the budget on the element the general reading does, over rows of id %i", (id, longest) => {
     const law = invariant<any>("law", (s: any) => c.bind(c.int(), c.fold(Row, c.int(), s.rows, 0, (n: any, row: any) => c.choose(row.id.$eq(0), n, c.choose(row.id.$eq(1), c.arithmetic("add", n, 1), n))), (n: any) => n.$gte(0))).holds;
     const compiled = lawOf(law, {}, State)!;
-    const of = (length: number, id: number) => ({ ...states[0]!, rows: Array.from({ length }, () => ({ id, amount: q(0) })) });
-    for (const id of [0, 1, 2]) {
-      const held = (length: number) => { try { return checks(law, of(length, id)); } catch { return undefined; } };
-      let low = 1, high = 100000;
-      while (high - low > 1) { const middle = (low + high) >> 1; if (held(middle) === undefined) high = middle; else low = middle; }
-      expect([compiled(of(low, id)), compiled(of(high, id))]).toStrictEqual([true, undefined]);
-    }
+    const of = (length: number) => ({ ...states[0]!, rows: Array.from({ length }, () => ({ id, amount: q(0) })) });
+    const held = (length: number) => { try { return checks(law, of(length)); } catch { return undefined; } };
+    expect([held(longest), held(longest + 1)]).toStrictEqual([true, undefined]);
+    expect([compiled(of(longest)), compiled(of(longest + 1))]).toStrictEqual([true, undefined]);
   });
 
   it("report a violation and a goal a walk finds", () => {
@@ -108,4 +106,18 @@ describe("whether a schema answers every value of a type as it is", () => {
     expect(fits(given as any, target as any)).toBe(answer);
   });
   function Capped() { return c.array(c.int()).max(2); }
+});
+
+describe("the type of one of many values", () => {
+  it("keeps each distinct type once, and zero apart from negative zero", () => {
+    const schema = chisel.int(), tags = ["a"];
+    expect(eitherOf([{ value: 0 }, { value: -0 }, { value: 0 }, { value: "0" }, { schema }, { schema }, { schema, tags }])).toStrictEqual({ either: [{ value: 0 }, { value: -0 }, { value: "0" }, { schema }, { schema, tags }] });
+    expect(eitherOf([{ value: 1 }, { either: [{ value: 1 }] }])).toStrictEqual({ value: 1 });
+    expect(eitherOf([{ value: 1 }, undefined])).toBeUndefined();
+  });
+
+  // Comparing each value with every other takes minutes here.
+  it("reads a long list once through", () => {
+    expect((eitherOf(Array.from({ length: 200000 }, (_, value) => ({ value }))) as any).either.length).toBe(200000);
+  });
 });

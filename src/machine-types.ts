@@ -17,12 +17,27 @@ export type Type =
 type Shaped = AnySchema & { readonly invariants?: readonly unknown[]; readonly shape?: ObjectShape; readonly variants?: Readonly<Record<string, AnySchema>>; readonly variantTags?: readonly string[];
   readonly discriminant?: string; readonly element?: AnySchema; readonly values?: readonly string[]; readonly scale?: number; readonly value?: unknown };
 
+// Read once through, since a list written in a model may hold many thousands of values: each distinct value, schema and type is kept once.
 export function eitherOf(types: readonly (Type | undefined)[]): Type | undefined {
-  if (types.some(type => type === undefined)) return undefined;
-  const found: Type[] = [];
-  for (const type of types.flatMap(item => "either" in item! ? item.either : [item!])) if (!found.some(other => other === type || ("schema" in other && "schema" in type && other.schema === type.schema && other.tags === type.tags))) found.push(type);
+  const found: Type[] = [], seen = new Set<unknown>(), schemas = new Map<AnySchema, (readonly string[] | undefined)[]>();
+  const isNew = (type: Type): boolean => {
+    if ("schema" in type) {
+      const tags = schemas.get(type.schema);
+      if (tags?.includes(type.tags)) return false;
+      if (tags === undefined) schemas.set(type.schema, [type.tags]); else tags.push(type.tags);
+      return true;
+    }
+    // A set takes zero and negative zero for one value, which a schema does not. An object is told apart by identity.
+    const key = "value" in type ? Object.is(type.value, -0) ? NEGATIVE_ZERO : type.value : type;
+    return seen.size !== seen.add(key).size;
+  };
+  for (const type of types) {
+    if (type === undefined) return undefined;
+    for (const item of "either" in type ? type.either : [type]) if (isNew(item)) found.push(item);
+  }
   return found.length === 1 ? found[0] : { either: found };
 }
+const NEGATIVE_ZERO = Symbol("-0");
 
 const tagsOf = (type: { readonly schema: AnySchema; readonly tags?: readonly string[] }) => type.tags ?? (type.schema as Shaped).variantTags ?? [];
 const fieldOfShape = (schema: AnySchema | undefined, key: string): Type | undefined => {
