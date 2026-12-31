@@ -419,8 +419,9 @@ interface Violation {
 
 const NO_VIOLATION: readonly Violation[] = [];
 
-// The laws the steps break, in the order `violationOf` reads them: the first only, or every one.
-function violationsOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[], every: boolean, limited?: (reason: string) => void): readonly Violation[] {
+// The laws the steps break, in the order `violationOf` reads them: the first only, or every one. The invariants of `judged`, the state a search is expanding, were read when it was found
+// (or as a start), so a command that leaves it as it is, as most commands of a wide schema do, does not read them again.
+function violationsOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[], every: boolean, limited?: (reason: string) => void, judged?: { readonly state: State }): readonly Violation[] {
   let found: Violation[] | undefined;
   const unread = Symbol("unread law");
   const read = <T>(law: () => T): T | typeof unread => {
@@ -438,7 +439,7 @@ function violationsOf<State, Command>(specification: MachineSpecification<State,
       const cause = failed !== undefined ? `${failed.name} failed` : step.died === undefined ? undefined
         : `${tag ?? (typeof step.command === "string" ? step.command : "the command")} died ${step.died.after === 0 ? "before its first effect" : `after effect ${step.died.after} (${step.performed![step.died.after - 1]!.name})`}`;
       const after = (reason: string) => cause === undefined ? reason : `${reason} after ${cause}`;
-      for (const invariant of specification.invariants) {
+      if (judged === undefined || !deepEqual(step.after, judged.state)) for (const invariant of specification.invariants) {
         const held = read(() => checks(invariant.holds, step.after));
         if (held === unread || held) continue;
         (found ??= []).push({ reason: after(`Invariant ${invariant.name} failed`), law: invariant, broke: `invariant ${invariant.name}`, at: [step.after] });
@@ -901,7 +902,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
         const steps: readonly MachineStep<State, Command>[] = result?.steps ??
           (failure instanceof MachineFailure || failure instanceof MachineLimitError ? failure.steps as MachineStep<State, Command>[] : []);
         let violations: readonly Violation[];
-        try { violations = violationsOf(specification, steps, collecting, reason => { incomplete ??= reason; moves = undefined; }); }
+        try { violations = violationsOf(specification, steps, collecting, reason => { incomplete ??= reason; moves = undefined; }, { state: current }); }
         catch (error) {
           if (!(error instanceof EvaluationLimit)) throw error;
           incomplete ??= error.message;
