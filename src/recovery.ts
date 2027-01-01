@@ -75,21 +75,21 @@ export interface RecoveryReportFields<State> {
   readonly failures?: readonly RecoveryFailure<State>[];
 }
 
-function assertData(value: unknown, path: string): void {
-  if (typeof value === "function") throw new SpecificationError(`${path} of the state is a function: read answers plain data, which reset can put back`);
+export function assertData(value: unknown, path: string, of = "the state", from = "read"): void {
+  if (typeof value === "function") throw new SpecificationError(`${path} of ${of} is a function: ${from} answers plain data${from === "read" ? ", which reset can put back" : ""}`);
   if (value === null || typeof value !== "object" || value instanceof Date || isDecimal(value)) return;
   const symbol = Object.getOwnPropertySymbols(value)[0];
-  if (symbol !== undefined) throw new SpecificationError(`${path} of the state has a field keyed by ${String(symbol)}, which is not copied: read answers plain data`);
-  if (Array.isArray(value)) return value.forEach((item, index) => assertData(item, `${path}[${index}]`));
+  if (symbol !== undefined) throw new SpecificationError(`${path} of ${of} has a field keyed by ${String(symbol)}, which is not copied: ${from} answers plain data`);
+  if (Array.isArray(value)) return value.forEach((item, index) => assertData(item, `${path}[${index}]`, of, from));
   const prototype: unknown = Object.getPrototypeOf(value);
   if (prototype === Object.prototype || prototype === null) {
-    for (const [key, item] of Object.entries(value)) assertData(item, `${path}.${key}`);
+    for (const [key, item] of Object.entries(value)) assertData(item, `${path}.${key}`, of, from);
     return;
   }
   const tag = (value as { [Symbol.toStringTag]?: unknown })[Symbol.toStringTag];
   if (typeof tag === "string" && tag.startsWith("Temporal.")) return;
   // A Map or an instance would be shared by every state kept, so a later write would change the earlier states too.
-  throw new SpecificationError(`${path} of the state is a ${(value as object).constructor?.name ?? "value"}, which is not copied: read answers plain data, such as Object.fromEntries(map)`);
+  throw new SpecificationError(`${path} of ${of} is a ${(value as object).constructor?.name ?? "value"}, which is not copied: ${from} answers plain data, such as Object.fromEntries(map)`);
 }
 
 // A run that died after its write number `last`, and the one that died before it. A run's names are held once, not once for each death in it.
@@ -110,7 +110,7 @@ function failedWritesOf(death: Death | undefined, own: Failed | undefined): Fail
 const failing = ({ name, kind }: Failed) => kind === "refused" ? `${name} was refused` : `the answer to ${name} was lost`;
 
 // The places two states differ at.
-function differences(left: unknown, right: unknown, path = "$"): string[] {
+export function differences(left: unknown, right: unknown, path = "$"): string[] {
   if (deepEqual(left, right)) return [];
   const plain = (value: unknown): value is object => {
     if (value === null || typeof value !== "object") return false;
