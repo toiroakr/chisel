@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.9.47
+
+### Patch Changes
+
+- 0e69677: Add `followRuns` to `@toiroakr/chisel/verification`: hold code that goes through many steps in one call, such as a deploy, to drawn runs of a machine. Add the Vitest matchers `toHavePassed`, `toFindNoViolation` and `toReachEveryGoal`, which print where the code differs for `followRuns`, `replayMachine`, `checkRecovery`, `checkConcurrency`, `replayRecording` and `simulateMachine`.
+- f989216: Split the README into a short start and one guide for each subject, shipped with the package under `docs/guide/`.
+- f989216: `mutants` no longer refuses a machine because of a goal (`reaches`) it cannot read as terms: a goal notices no mistake, so each mutant keeps the goals as they were written.
+
 ## 0.9.46
 
 ### Patch Changes
