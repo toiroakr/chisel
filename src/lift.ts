@@ -157,7 +157,7 @@ class Reader {
   private steps = 0;
   private readonly places = new Map<string, { file: string; line: number; code: string }>();
   // What is worked out from a list: read by a name of its own, and written as a `bind` just outside the first place that reads it.
-  private readonly lets = new Map<string, { readonly schema: Any; readonly write: () => unknown; readonly needs: readonly string[] }>();
+  private readonly lets = new Map<string, { readonly schema: Any; readonly write: () => unknown; readonly facts: Facts | undefined; readonly needs: readonly string[] }>();
   private readonly bound = new Map<string, string>();
   private made = 0;
   private bindings = 0;
@@ -174,31 +174,41 @@ class Reader {
     try { write(); } finally { this.noted = outer; }
     return [...noted].filter(name => Number(name.slice(4)) <= since);
   }
-  private later(schema: Any, write: () => unknown, needs = this.needing(this.made, () => { write(); })): unknown {
+  // `facts`: what is known where it is worked out, and so wherever the source reads it.
+  private later(schema: Any, facts: Facts | undefined, write: () => unknown, needs = this.needing(this.made, () => { write(); })): unknown {
     const name = `#let${++this.made}`;
-    this.lets.set(name, { schema, write, needs });
+    this.lets.set(name, { schema, write, facts, needs });
     return this.place(termOf(name), schema);
   }
   private unbound(rule: Rule): string[] { return [...new Set(pathsRead(rule).map(path => path[0]!))].filter(root => this.lets.has(root) && !this.bound.has(root)); }
   private readonly renamed = (path: readonly string[]): readonly string[] => this.bound.has(path[0]!) ? [this.bound.get(path[0]!)!, ...path.slice(1)] : path;
-  private binding(names: readonly string[], write: () => unknown): unknown {
-    const [name, ...rest] = names;
-    if (name === undefined) return write();
-    if (this.bound.has(name)) return this.binding(rest, write);
-    const { schema, write: value, needs } = this.lets.get(name)!;
+  private binding(names: readonly string[], write: () => unknown, sure: readonly string[] = names): unknown {
+    return this.bindingEach(names.map(name => ({ name, known: sure.includes(name) ? "all" : undefined })), write);
+  }
+  // `known`: the facts that hold at this place, or that all of those the value was worked out under do, as they do where the source reads it.
+  private bindingEach(names: readonly { readonly name: string; readonly known: Facts | "all" | undefined }[], write: () => unknown): unknown {
+    const [one, ...rest] = names;
+    if (one === undefined) return write();
+    const { name, known } = one;
+    if (this.bound.has(name)) return this.bindingEach(rest, write);
+    const { schema, write: value, facts, needs } = this.lets.get(name)!;
     this.bindings++;
     if (this.noted !== undefined) {
       this.noted.add(name);
       for (const one of needs) this.noted.add(one);
-      return this.binding(rest, write);
+      return this.bindingEach(rest, write);
     }
     // What it reads is bound outside it and once, not anew for each element.
     const open = needs.filter(one => !this.bound.has(one));
-    if (open.length > 0) return this.binding([...open, name, ...rest], write);
+    if (open.length > 0) return this.bindingEach([...open.map(one => ({ name: one, known: known === "all" ? facts : known })), one, ...rest], write);
     if (this.bindings > BINDINGS) this.refuse(`walks that read one another more than ${BINDINGS} times`);
-    return bind(settledLists(schema), value() as Any, (local: Any) => {
+    // Bound where the source may not have come to it, it is worked out only where the source would have, and is any value of its kind elsewhere, where nothing reads it.
+    const guards: Rule[] = [], plain = settledLists(schema);
+    if (known !== "all") for (let fact = facts; fact !== undefined && fact !== known; fact = fact.next) guards.unshift(fact.holds ? fact.rule : not(fact.rule));
+    const guarded = ([guard, ...others]: readonly Rule[]): unknown => guard === undefined ? value() : this.chosenOn(guard, () => guarded(others), () => plain.placeholder());
+    return bind(plain, guarded(guards) as Any, (local: Any) => {
       this.bound.set(name, (termData(local) as Any).path[0]);
-      try { return this.binding(rest, write) as Any; } finally { this.bound.delete(name); }
+      try { return this.bindingEach(rest, write) as Any; } finally { this.bound.delete(name); }
     });
   }
   // A rule written with what it reads bound around it, and each part bound only where the parts before it leave it open, as it is where the source runs.
@@ -211,21 +221,23 @@ class Reader {
       return this.chosenOn(first, () => rule.kind === "and" ? this.writtenRule(others) : true, () => rule.kind === "and" ? false : this.writtenRule(others));
     }
     if (rule.kind === "not") return this.chosenOn(rule.rule, () => false, () => true);
-    return this.binding(this.unbound(rule), () => rebaseRule(rule, this.renamed));
+    return this.binding(this.unbound(rule), () => rebaseRule(rule, this.renamed), this.surely(rule));
   }
+  // What a rule reads whatever its elements are: a condition of each of them may leave the rest of itself unread.
+  private surely(rule: Any): readonly string[] { return rule.kind === "all" || rule.kind === "any" ? this.unbound({ ...rule, each: and() } as Rule) : this.unbound(rule); }
   private chosenOn(rule: Any, yes: () => unknown, no: () => unknown): unknown {
     const names = this.unbound(rule);
     if (names.length === 0) return choose(rebaseRule(rule, this.renamed) as Any, yes() as Any, no() as Any);
     if (rule.kind === "not") return this.chosenOn(rule.rule, no, yes);
     if (rule.kind === "and" || rule.kind === "or") { this.bindings++; const held = this.writtenRule(rule); return bind(boolean(), held as Any, (one: Any) => choose(one, yes() as Any, no() as Any) as Any); }
-    return this.binding(names, () => choose(rebaseRule(rule, this.renamed) as Any, yes() as Any, no() as Any));
+    return this.binding(names, () => choose(rebaseRule(rule, this.renamed) as Any, yes() as Any, no() as Any), this.surely(rule));
   }
   private elementOf(list: unknown): Any { return (list as Place).schema.element; }
   private listLike(value: unknown): value is Place | Computed { return (value instanceof Place || value instanceof Computed) && value.schema.kind === "array"; }
   // A list as a place, whatever worked it out.
   private placed(value: unknown, facts: Facts | undefined): Place {
     if (value instanceof Place) return value;
-    return this.later(schemaOf(value, what => this.refuse(what)), () => this.emit(value, facts)) as Place;
+    return this.later(schemaOf(value, what => this.refuse(what)), facts, () => this.emit(value, facts)) as Place;
   }
   // `step` taken over each element of a list from `seed` on. The schema of what is carried is the one the steps leave as it is.
   private walked(list: unknown, seed: unknown, step: (carried: unknown, element: unknown, facts: Facts | undefined) => unknown, facts: Facts | undefined): unknown {
@@ -247,7 +259,7 @@ class Reader {
       carried = this.place(termOf(`#carried${key}`), schema);
     }
     const at = this.at, kept = [this.file, this.line, this.text] as const;
-    const answer = this.later(schema, () => fold(settledLists(element), settledLists(schema), this.emit(list, facts) as Any, this.emit(seed, facts) as Any, (carried: Any, held: Any) => {
+    const answer = this.later(schema, facts, () => fold(settledLists(element), settledLists(schema), this.emit(list, facts) as Any, this.emit(seed, facts) as Any, (carried: Any, held: Any) => {
       const now = [this.at, this.file, this.line, this.text] as const;
       [this.at, this.file, this.line, this.text] = [at, ...kept];
       try { return this.emit(step(this.place(carried, schema), this.place(held, element), facts), facts) as Any; } finally { [this.at, this.file, this.line, this.text] = now; }
@@ -285,7 +297,7 @@ class Reader {
     const count = sides(value);
     if (count === Infinity || count <= 8 && !worked(value)) return value;
     let list: unknown = value;
-    try { list = this.later(schemaOf(value, what => this.refuse(what)), () => this.emit(value)); } catch (error) { if (!(error instanceof Unread)) throw error; }
+    try { list = this.later(schemaOf(value, what => this.refuse(what)), undefined, () => this.emit(value)); } catch (error) { if (!(error instanceof Unread)) throw error; }
     this.lists.set(value, list);
     return list;
   }
@@ -314,7 +326,7 @@ class Reader {
         if (made === THROWN) return this.refuse("a step over a list that may throw");
         const output = schemaOf(made, what => this.refuse(what));
         if (wrapped(output) || output === ABSENT) return this.refuse("a list whose elements may be left out");
-        const answer = this.later(listOf(output, what => this.refuse(what)), () => mapped(settledLists(element), settledLists(output), this.emit(list, facts) as Any, (one: Any) => this.emit(this.call(callback, [this.place(one, element)], facts), facts) as Any), this.needing(since, () => { this.emit(list, facts); this.emit(made, facts); }));
+        const answer = this.later(listOf(output, what => this.refuse(what)), facts, () => mapped(settledLists(element), settledLists(output), this.emit(list, facts) as Any, (one: Any) => this.emit(this.call(callback, [this.place(one, element)], facts), facts) as Any), this.needing(since, () => { this.emit(list, facts); this.emit(made, facts); }));
         return this.assumed.size === before ? answer : this.refuse("a step over a list that may throw");
       }
       case "flatMap": return walk([], (built, one, index, known) => this.together(built, ask(one, index)(known), known));
@@ -718,7 +730,14 @@ class Reader {
             });
             // What is worked out for each element has no name outside the quantifier, so such a condition is asked in a walk.
             if (this.made !== known && pathsRead(rule).some(path => /^#let/.test(path[0]!) && Number(path[0]!.slice(4)) > known)) return this.ofList(name, object, args, facts);
-            for (const one of mine.values()) { const each = conditionOf({ ...rule, kind: "all", each: one } as Rule); outer.set(keyOf(each), each); }
+            for (const [key, one] of mine) {
+              const each = conditionOf({ ...rule, kind: "all", each: one } as Rule), known: Rule[] = [];
+              // What is assumed of one element says what is known on the way to it, but not where it throws whatever the element is.
+              if (key === "") for (let fact = facts; fact !== undefined; fact = fact.next) known.push(fact.holds ? not(fact.rule) : fact.rule);
+              const assumed = or(...known, each);
+              if (pathsRead(assumed).some(path => INSIDE.test(path[0]!))) return this.refuse("an error that turns on what is worked out from a list the state holds");
+              outer.set(keyOf(assumed), assumed);
+            }
             return new Bool(rule);
           } finally { this.assumed = outer; }
         }

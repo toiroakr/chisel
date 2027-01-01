@@ -22,7 +22,7 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
     t: ["undefined", "state.t", "({ k: \"x\" })", "({ k: \"y\", m: 2 })"],
     step: ["state.step", "({ at: \"idle\" })", "({ at: \"busy\", i: 0 })"],
     tags: ["state.tags", "Tags.of()", "Tags.of(\"x\")", "Tags.of(\"x\", \"y\")"],
-    log: ["state.log", "[]", "[\"y\"]"],
+    log: ["state.log", "[]", "[\"y\"]", "(state.more?.l ?? [])", "(state.st?.at === \"busy\" ? state.st.q : [])", "(state.more ? state.more.l.filter(item => item === \"x\") : [])"],
   };
   // eslint-disable-next-line @typescript-eslint/no-use-before-define
   const both = (kind: Kind, depth: number): string => pick([

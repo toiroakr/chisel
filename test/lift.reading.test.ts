@@ -14,6 +14,7 @@ const State = c.object({
   ll: c.array(c.object({ in: c.array(c.enum(["x", "y"])).max(2) })).max(2), a: c.int().min(0), b: c.int().min(0), z: c.int64(), q: c.number(),
   price: c.decimal(2), ps: c.array(c.decimal(2)).max(2), cur: c.object({ q: c.int().min(0).max(1) }), os: c.array(c.object({ q: c.int().min(0).max(1) })).max(2),
   bs: c.array(c.boolean()).max(2), ns: c.array(c.int()).max(3), ss: c.array(c.string()).max(2), zs: c.array(c.int64()).max(2), rs: c.array(c.record(c.int())).max(2), day: c.jsDate(), days: c.array(c.jsDate()).max(2),
+  more: c.object({ l: c.array(c.int().min(0).max(3)).max(3) }).optional(),
   vs: c.array(c.variants("at", { idle: c.object({}), busy: c.object({ i: c.int().min(0).max(3) }) })).max(2),
 });
 const Command = c.variants("type", { go: c.object({}) });
@@ -93,6 +94,14 @@ describe("a law is read as its function answers, or refused", () => {
     ["s => [1, 2, 3, 4, 5].map(n => s.ns.filter(m => m === n).length).every(n => n < 2)", "read", { ns: [1, 1] }],
     ["s => { const w0 = s.log; const w1 = w0.length > 1 ? w0.filter((k, i) => i > 0) : w0; const w2 = w1.length > 1 ? w1.filter((k, i) => i > 0) : w1; const w3 = w2.length > 1 ? w2.filter((k, i) => i > 0) : w2; const w4 = w3.length > 1 ? w3.filter((k, i) => i > 0) : w3; const w5 = w4.length > 1 ? w4.filter((k, i) => i > 0) : w4; const w6 = w5.length > 1 ? w5.filter((k, i) => i > 0) : w5; return w6.length < 1; }", "read", { log: ["x", "y"] }],
     ["s => { const w0 = s.log; const w1 = w0.filter(k => w0.length > 1); const w2 = w1.filter(k => w1.length > 1); const w3 = w2.filter(k => w2.length > 1); const w4 = w3.filter(k => w3.length > 1); const w5 = w4.filter(k => w4.length > 1); const w6 = w5.filter(k => w5.length > 1); const w7 = w6.filter(k => w6.length > 1); const w8 = w7.filter(k => w7.length > 1); return w8.length < 1; }", "read", { log: ["x", "y"] }],
+    ["s => (s.more?.l ?? []).filter(n => n > 0).length < 2", "read", { more: { l: [1, 2] } }],
+    ["s => !(s.more?.l ?? []).map(n => n + 1).includes(2)", "read", { more: { l: [1] } }],
+    ["s => { const w = s.more ? s.more.l.filter(n => n > 0) : []; return s.ns.every(n => !w.includes(n)); }", "read", { more: { l: [1] }, ns: [1] }],
+    ["s => { const w = s.more ? s.more.l.filter(n => n > 0) : undefined; return !s.ns.some(n => w !== undefined && w.length > n); }", "read", { more: { l: [1] }, ns: [0] }],
+    ["s => { const w = s.on ? s.ns.map(n => n + 9007199254740991) : []; return s.on || s.log.filter(m => w.length > 0).length < 1; }", "read", { ns: [1], log: ["x"] }],
+    ["s => s.log.filter(k => k === 'x').every(k => { if (s.on) throw new Error('e'); return true; })", "refused"],
+    ["s => s.log.map(k => ({ k })).every(o => { if (o.k === 'x') throw new Error('e'); return true; })", "refused"],
+    ["s => s.on || s.ns.every(v => { throw new Error('e'); })", "read", { on: true, ns: [1] }],
     ["s => s.log.filter(k => k === 'x').length < 2", "read", { log: ["x", "x"] }],
     ["s => s.log.filter((k, i) => i !== s.log.findIndex(l => l === 'x')).length < 2", "read", { log: ["x", "y"] }],
     ["s => s.log.findIndex(k => k === 'y') !== 1", "read", { log: ["x", "y"] }],
