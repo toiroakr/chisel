@@ -188,7 +188,7 @@ describe("what a review found", () => {
 
   it("keeps the digits of a Decimal of the state from being changed in place", () => {
     const priced = machine("priced", { state: c.object({ price: c.decimal(2) }), command: Go, initial: [{ price: new Decimal(1) }], update: state => { (state.price as unknown as { d: number[] }).d[0] = 2; return { state }; } });
-    expect(() => c.runMachine(priced, { price: new Decimal(1) }, { type: "go" })).toThrow(TypeError);
+    expect(() => c.runMachine(priced, { price: new Decimal(1) }, { type: "go" })).toThrow("read only");
   });
 
   it("makes a start of a drawn value that is left out", () => {
