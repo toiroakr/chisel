@@ -1,4 +1,4 @@
-import { checkMachine } from "./machine-check.js";
+import { checkMachine, isPlain } from "./machine-check.js";
 import { inductionCounterexample } from "./induction.js";
 import type { InductionCounterexample } from "./induction.js";
 export type { InductionCounterexample } from "./induction.js";
@@ -117,6 +117,7 @@ function effectLists(value: unknown, scope: LeanScope, build: (effects: readonly
 
 export async function proveMachineWithLean<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions = {}): Promise<LeanMachineProof> {
   refuseAssumed(specification, "proveMachineWithLean");
+  if (isPlain(specification)) return { status: "undetermined", backend: "lean", obligations: [], reason: `Machine ${specification.name} is written as a function of values, which is run and never read, so there is nothing in it to prove` };
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", backend: "lean", obligations: [], reason: listed.reason };
   specification = listed.specification;

@@ -71,6 +71,8 @@ export type Node =
   | { readonly kind: "call"; readonly dependency: Term<unknown>; readonly input: unknown }
   | { readonly kind: "choose"; readonly tableRows?: number; readonly condition: Rule; readonly yes: unknown; readonly no: unknown }
   | { readonly kind: "construct"; readonly schema: Schema<unknown>; readonly value: unknown }
+  // A function of the values themselves (`plain.ts`): it is run, never read, so every analysis that reads a model meets the function and says so.
+  | { readonly kind: "native"; readonly run: (scope: never) => unknown }
   | { readonly kind: "operation"; readonly operator: "add" | "subtract" | "multiply" | "divide" | "quotient" | "concat" | "append" | "round"; readonly left: unknown; readonly right: unknown; readonly mode?: Rounding }
   | { readonly kind: "temporal"; readonly operator: "plus" | "minus" | "between"; readonly left: unknown; readonly right: unknown; readonly unit: string; readonly overflow: Overflow };
 
@@ -384,6 +386,7 @@ export function childrenOf(value: unknown): readonly unknown[] {
   if (node?.kind === "call") return [node.input];
   if (node?.kind === "choose") return [node.yes, node.no];
   if (node?.kind === "construct") return [node.value];
+  if (node?.kind === "native") return [node.run];
   if (node?.kind === "operation" || node?.kind === "temporal") return [node.left, node.right];
   if (isTerm(value) || atom(value)) return [];
   return Object.values(value as object);
@@ -499,6 +502,7 @@ export function conditionsAsBooleans(template: unknown, rebuiltObject?: (origina
   }
   function rebuilt(value: object): unknown {
     const node = nodeOf(value);
+    if (node?.kind === "native") return value;
     if (typeof (value as { $and?: unknown }).$and === "function" || (node === undefined && isRuleCopy(value))) {
       return expression({ kind: "choose", condition: value as Rule, yes: true, no: false });
     }
@@ -531,7 +535,7 @@ export function checkedTemplate(value: unknown, ancestors = new Set<unknown>(), 
 // Where each kind of node holds a value, in the order they are read.
 const VALUES_IN: Readonly<Record<Node["kind"], readonly string[]>> = {
   bind: ["value", "body"], map: ["values", "body"], fold: ["values", "initial", "body"], call: ["input"], choose: ["yes", "no"],
-  construct: ["value"], operation: ["left", "right"], temporal: ["left", "right"],
+  construct: ["value"], native: [], operation: ["left", "right"], temporal: ["left", "right"],
 };
 function rebuiltTemplate(value: unknown, ancestors: Set<unknown>, remaining: { value: number }): unknown {
   if (--remaining.value < 0) throw new Error("Model declaration exceeds 10000 nodes");
@@ -697,6 +701,7 @@ export function interpret(template: unknown, scope: unknown, options: {
       }
       return node.kind === "fold" ? accumulator : result;
     }
+    if (node?.kind === "native") return node.run(current as never);
     if (node?.kind === "call") {
       if (!options.invoke) throw new Error("Dependency calls require an execution environment");
       const answer = options.invoke(dependencyName(node.dependency), yield* read(node.input, current));

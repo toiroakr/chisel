@@ -35,6 +35,10 @@
       "types": "./dist/runtime.d.ts",
       "import": "./dist/runtime.js"
     },
+    "./plain": {
+      "types": "./dist/plain.d.ts",
+      "import": "./dist/plain.js"
+    },
     "./verification": {
       "types": "./dist/verification.d.ts",
       "import": "./dist/verification.js"

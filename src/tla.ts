@@ -12,7 +12,7 @@ import type { TranslationMismatch, TranslationValidation } from "./tla-validate.
 import { checks } from "./world.js";
 import { EvaluationLimit } from "./exact.js";
 import { replayTla, type TlaTraceStep } from "./tla-itf.js";
-import { checkMachine, notesOfLaw } from "./machine-check.js";
+import { checkMachine, isPlain, notesOfLaw } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
 import { inductionCounterexample } from "./induction.js";
@@ -568,6 +568,7 @@ export async function proveMachine<State, Command>(specification: MachineSpecifi
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "lean" | "smt"; readonly z3?: string } = {}): Promise<InductiveProof | LeanMachineProof> {
   refuseAssumed(specification, "proveMachine");
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
+  if (isPlain(specification)) return { status: "undetermined", obligations: [], reason: `Machine ${specification.name} is written as a function of values, which is run and never read, so there is nothing in it to prove` };
   if (options.backend === "smt") {
     // The typed SMT lowering is independent of TLA text generation and of
     // finite counterexample search. It accepts only explicit initial states.

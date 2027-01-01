@@ -56,6 +56,14 @@ function withDerived(from: NonNullable<Machine<unknown, unknown>["initialFrom"]>
 
 // The completed start, held to the whole `initialFrom.schema` (its object-level invariants included, which the draw schema leaves out) and to the state.
 function completed<State>(machine: Machine<State, unknown>, from: NonNullable<Machine<State, unknown>["initialFrom"]>, value: unknown): State | undefined {
+  if (from.build !== undefined) {
+    const built = interpret(from.build, { state: value });
+    if (built === undefined) return undefined;
+    // What is written to make a start is a part of the model, so a start the state refuses is a mistake and no draw to be made again.
+    const start = machine.state.parse(built);
+    if (!start.success) throw new SpecificationError(`Machine ${machine.name} makes a start its state refuses: ${start.issues.map(issue => `${issue.path}: ${issue.message}`).join("; ")}`);
+    return start.value;
+  }
   let full = withDerived(from, value);
   if (from.derive !== undefined) {
     const held = from.schema.parse(full);
@@ -92,7 +100,7 @@ export function startsOf<State>(machine: Machine<State, unknown>, limit: number,
   }
   const states = domain.values.map(value => {
     const start = completed(machine, from, value);
-    if (start === undefined && from.derive === undefined) throw new SpecificationError(`Machine ${machine.name} initialFrom holds a value its state refuses`);
+    if (start === undefined && from.derive === undefined && from.build === undefined) throw new SpecificationError(`Machine ${machine.name} initialFrom holds a value its state refuses`);
     return start;
   }).filter((state): state is State => state !== undefined)
     .filter(state => from.where === undefined || checks(from.where, { state }));
@@ -124,12 +132,13 @@ export function sampledStarts<State>(machine: Machine<State, unknown>, count: nu
 // A draw of one start at random, from the schema's candidate values; the same random source gives the same start.
 export function drawStart<State>(machine: Machine<State, unknown>, random: () => number): () => State {
   const from = machine.initialFrom!;
-  const draw = sampler(drawnSchema(from), from.where === undefined ? [] : constantsOf([from.where as never]), random);
+  const draw = sampler(drawnSchema(from), from.where === undefined ? [] : constantsOf([from.where as never]), random, from.build === undefined ? undefined : 0.5);
   return () => {
     let drawn = 0, parsedCount = 0;
     for (let attempt = 0; attempt < 1000; attempt++) {
       const value = draw();
-      if (value === undefined) continue;
+      // A start made of what is drawn takes any value of the schema, one left out included.
+      if (from.build === undefined ? value === undefined : !from.schema.parse(value).success) continue;
       drawn++;
       const start = completed(machine, from, value);
       if (start !== undefined) parsedCount++;

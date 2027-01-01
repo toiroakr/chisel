@@ -2,7 +2,7 @@ import { domainOf } from "./domain.js";
 import { EvaluationLimit } from "./exact.js";
 import { MachineFailure, MachineLimitError, positiveLimit, runMachine } from "./machine.js";
 import type { MachineStep } from "./machine.js";
-import { notesOfLaw, violationOf } from "./machine-check.js";
+import { isPlain, notesOfLaw, violationOf } from "./machine-check.js";
 import type { MachineSpecification, MachineTrace } from "./machine-check.js";
 import type { LawNotes } from "./world.js";
 import { SpecificationError } from "./behavior.js";
@@ -154,8 +154,10 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   const wanted = options.traces === undefined ? 0 : positiveLimit(options.traces, 1, "traces");
   const traces: MachineTrace<State, Command>[] = [];
   const kept = () => options.traces === undefined ? {} : { traces };
-  const accepted = (taken: readonly MachineStep<State, Command>[]): boolean => specification.machine.refusals === undefined
-    ? taken.some(step => step.performed !== undefined && step.performed.length > 0 || step.died !== undefined || !deepEqual(step.before, step.after)) : taken[0]?.refused === undefined;
+  // A function of values is not read for whether it refuses anything, so a command it does nothing for is one it did not take.
+  const unread = isPlain(specification);
+  const accepted = (taken: readonly MachineStep<State, Command>[]): boolean => specification.machine.refusals !== undefined && !unread ? taken[0]?.refused === undefined
+    : taken[0]?.refused === undefined && taken.some(step => step.performed !== undefined && step.performed.length > 0 || step.died !== undefined || !deepEqual(step.before, step.after));
   const reproduce = `Use seed=${typeof given === "string" ? JSON.stringify(given) : seed} to reproduce`;
   const random = mulberry32(seed);
   const domain = domainOf(specification.machine.command as AnySchema, domainLimit);

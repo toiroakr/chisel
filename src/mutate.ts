@@ -111,6 +111,7 @@ function replacedAll(template: unknown, replacements: ReadonlyMap<object, unknow
           case "call": return { ...node, input: go(node.input) };
           case "choose": return { ...node, condition: go(node.condition) as Rule, yes: go(node.yes), no: go(node.no) };
           case "construct": return { ...node, value: go(node.value) };
+          case "native": return node;
           default: return { ...node, left: go(node.left), right: go(node.right) };
         }
       })();

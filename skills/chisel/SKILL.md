@@ -9,6 +9,7 @@ Import map (the package root is small on purpose):
 
 - `@toiroakr/chisel/runtime`: `machine`, `runMachine`, `decideMachine`, `driveMachine`, the schemas (`c.int()`, `c.enum([...])`), `c.choose`.
 - `@toiroakr/chisel/verification`: `specifyMachine`, `invariant`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkRecovery`, `proveMachine`, `checkMachineTla`, `fromItf`, `toItf`, `valuesOf`, `runMachineOutcomes`.
+- `@toiroakr/chisel/plain`: `machine` and `specify` taking ordinary functions of the values (`===`, `&&`, `?:`), for a machine that is only checked, simulated or replayed. It cannot be proved, translated to TLA+ or mutated, and production code does not import it.
 
 ## Write an update
 
