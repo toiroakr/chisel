@@ -1,7 +1,7 @@
 // What the search of a machine installs to step faster, kept out of the modules a production run bundles (`test/profiles.test.ts`): the transition, the rules
 // it holds and the states it compares are compiled or read once and then run millions of times. Each answers as the general path does, and leaves to it
 // anything it does not read (a call, a list walked, an observer, a value that is not plain data).
-import { EvaluationLimit } from "./exact.js";
+import { EvaluationLimit, isRational, Rational } from "./exact.js";
 import { snapshotValue } from "./data.js";
 import { deepEqual } from "./equal.js";
 import { fast } from "./fast.js";
@@ -34,7 +34,11 @@ function plainEqual(left: unknown, right: unknown, depth: number, strict = false
     }
     return true;
   }
-  if (prototype !== Object.prototype) return undefined;
+  if (prototype !== Object.prototype) {
+    // A Rational is reduced and frozen where it is made, and holds its two parts and nothing else. One of another copy of the library, as the CLI loads, is asked whether it does.
+    const parts = (value: object): value is Rational => Object.isFrozen(value) && isRational(value) && (prototype === Rational.prototype || (Object.hasOwn(value, "numerator") && Object.hasOwn(value, "denominator") && Reflect.ownKeys(value).length === 2));
+    return parts(left) && parts(right) ? left.numerator === right.numerator && left.denominator === right.denominator : undefined;
+  }
   if (Object.getOwnPropertySymbols(left).length > 0 || Object.getOwnPropertySymbols(right).length > 0) return undefined;
   const keys = Object.keys(left);
   if (keys.length !== Object.keys(right).length) return false;
