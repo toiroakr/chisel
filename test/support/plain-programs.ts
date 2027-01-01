@@ -54,7 +54,7 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
       case "step": return pick([() => `({ at: "busy", i: ${n("num")}, who: ${n("maybeKey")} })`, () => `(state.step.at === "busy" ? { ...state.step, i: ${n("num")} } : state.step)`])();
       case "tags": return pick([() => `Tags.union(${n("tags")}, ${n("tags")})`, () => `Tags.difference(${n("tags")}, ${n("tags")})`, () => `Tags.intersection(${n("tags")}, ${n("tags")})`, () => `Tags.of(${n("key")})`, () => `Tags.where(key => ${n("bool")} || key === ${n("key")})`, () => `({ ...${n("tags")}, x: ${n("bool")} })`, () => `each(KEYS, key => ${n("tags")}[key] !== ${n("bool")})`])();
       case "log": return pick([() => `[${n("key")}]`, () => `[...state.log, ${n("key")}]`, () => `[${n("key")}, ${n("key")}]`,
-        () => `${n("log")}.filter((item${++locals}, at) => item${locals} !== ${n("maybeKey")} ${pick(["", "|| at > 0", "&& at < state.n", "&& item" + locals + " !== \"y\""])})`,
+        () => { const item = `item${++locals}`; return `${n("log")}.filter((${item}, at) => ${item} !== ${n("maybeKey")} ${pick(["", "|| at > 0", "&& at < state.n", `&& ${item} !== "y"`])})`; },
         () => `${n("log")}.map(${pick(["item => item === \"x\" ? \"y\" : \"x\"", "item => TABLE[item].next", "(item, at) => at === 1 ? \"x\" : item"])})`,
         () => `[...${n("log")}, ...${n("log")}${chance(0.5) ? `, ${n("key")}` : ""}]`, () => `${n("log")}.concat(${n("log")})`,
         () => `${n("log")}.flatMap(item => ${pick(["[item, item]", "item === \"x\" ? [] : [item]", "state.log"])})`,

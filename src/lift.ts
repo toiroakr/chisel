@@ -1041,7 +1041,7 @@ function bare(schema: Any): Any {
     case "record": return schema.value === undefined ? schema : record(bare(schema.value));
     case "array": return holdsNever(schema.element) ? { kind: "array", element: schema.element } : array(bare(schema.element));
     case "object": return mixed(object(Object.fromEntries(Object.entries(schema.shape).map(([key, held]) => [key, bare(held)])) as Any), MIXED.has(schema));
-    case "variants": return variants(schema.discriminant, Object.fromEntries(Object.entries(schema.variants).map(([tag, held]) => [tag, bare(held)])) as Any);
+    case "variants": return mixed(variants(schema.discriminant, Object.fromEntries(Object.entries(schema.variants).map(([tag, held]) => [tag, bare(held)])) as Any), MIXED.has(schema));
     default: return schema;
   }
 }
@@ -1054,8 +1054,9 @@ const shapeKey = (schema: Any): string => {
     case "decimal": return `decimal ${schema.scale}`;
     case "int64": case "rational": case "rawString": case "instant": case "date": case "time": case "datetime": case "jsDate": return schema.kind;
     case "record": if (schema.value !== undefined) return `<${shapeKey(schema.value)}>`; // falls through
-    case "object": if (schema.shape !== undefined) return `${MIXED.has(schema) ? "~" : ""}{${Object.keys(schema.shape).sort().map(key => `${JSON.stringify(key)}:${shapeKey(schema.shape[key])}`).join()}}`;
-    case "variants": return `${schema.discriminant}|${Object.keys(schema.variants).sort().map(tag => `${JSON.stringify(tag)}${shapeKey(schema.variants[tag])}`).join("|")}`;
+    // In the order they stand in, which the source may ask for.
+    case "object": if (schema.shape !== undefined) return `${MIXED.has(schema) ? "~" : ""}{${Object.keys(schema.shape).map(key => `${JSON.stringify(key)}:${shapeKey(schema.shape[key])}`).join()}}`;
+    case "variants": return `${MIXED.has(schema) ? "~" : ""}${schema.discriminant}|${Object.keys(schema.variants).sort().map(tag => `${JSON.stringify(tag)}${shapeKey(schema.variants[tag])}`).join("|")}`;
     case "integer": case "number": case "string": case "boolean": return schema.kind;
     // Any other kind is one with itself alone: two of them may hold different values.
     default: { let id = identities.get(schema); if (id === undefined) identities.set(schema, id = ++identified); return `${schema.kind} ${id}`; }
@@ -1065,7 +1066,7 @@ const shapeKey = (schema: Any): string => {
 const ordered = (a: object, b: object): boolean => { const all = [...new Set([...Object.keys(a), ...Object.keys(b)])], places = Object.keys(b).map(key => all.indexOf(key)); return places.every((place, index) => index === 0 || places[index - 1]! < place); };
 function joined(a: Any, b: Any, refuse: (what: string) => never): Any {
   if (a === NEVER) return b;
-  if (b === NEVER || shapeKey(a) === shapeKey(b) && !(a.kind === "object" && !ordered(a.shape, b.shape))) return a;
+  if (b === NEVER || shapeKey(a) === shapeKey(b)) return a;
   if (a === ABSENT) return optional(b, true);
   if (b === ABSENT) return optional(a, true);
   if (wrapped(a) || wrapped(b)) return optional(joined(inner(a), inner(b), refuse), MADE.has(a) || MADE.has(b));
@@ -1077,13 +1078,20 @@ function joined(a: Any, b: Any, refuse: (what: string) => never): Any {
   if (a.kind === "array" && b.kind === "array") return listOf(joined(a.element, b.element, refuse), refuse);
   if (a.kind === "object" && b.kind === "object") return mixed(object(Object.fromEntries([...new Set([...Object.keys(a.shape), ...Object.keys(b.shape)])].map(key => [key, joined(a.shape[key] ?? ABSENT, b.shape[key] ?? ABSENT, refuse)])) as Any), MIXED.has(a) || MIXED.has(b) || !ordered(a.shape, b.shape));
   if (a.kind === "decimal" && b.kind === "decimal") return decimal(a.scale === undefined || b.scale === undefined ? undefined : Math.max(a.scale, b.scale));
+  if (a.kind === "record" && b.kind === "record") return record(joined(a.value, b.value, refuse));
+  if (a.kind === "variants" && b.kind === "variants" && a.discriminant === b.discriminant) {
+    const cases = Object.fromEntries([...new Set([...Object.keys(a.variants), ...Object.keys(b.variants)])].map(tag => [tag, joined(a.variants[tag] ?? NEVER, b.variants[tag] ?? NEVER, refuse)]));
+    return mixed(variants(a.discriminant, cases as Any), MIXED.has(a) || MIXED.has(b) || Object.values(cases).some(one => MIXED.has(one)));
+  }
   // An object written out as a case of a sum is that case.
   for (const [sum, one] of [[a, b], [b, a]]) {
     if (sum.kind !== "variants" || one.kind !== "object") continue;
     const tag = one.shape[sum.discriminant], known = tag?.kind === "literal" && Object.hasOwn(sum.variants, tag.value) ? sum.variants[tag.value] : undefined;
     if (known === undefined) break;
     const { [sum.discriminant]: _tag, ...rest } = one.shape;
-    return variants(sum.discriminant, { ...sum.variants, [tag.value]: joined(known, object(Object.hasOwn(known.shape, sum.discriminant) ? one.shape : rest), refuse) } as Any);
+    const held = joined(known, object(Object.hasOwn(known.shape, sum.discriminant) ? one.shape : rest), refuse);
+    // A case of the state names itself first.
+    return mixed(variants(sum.discriminant, { ...sum.variants, [tag.value]: held } as Any), MIXED.has(sum) || MIXED.has(one) || MIXED.has(held) || Object.keys(one.shape)[0] !== sum.discriminant);
   }
   return refuse(`a value that is ${a.kind === "array" ? "a list" : `a ${a.kind}`} on one side and a ${b.kind} on the other`);
 }
