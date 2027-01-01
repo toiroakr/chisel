@@ -8,7 +8,9 @@ const metadataOnly = new Set([
   "README.md", "CHANGELOG.md",
   "docs/agent-entry.md", "docs/array-index.md", "docs/lean-benchmark.md",
   "docs/lean-core.md", "docs/lean-unbounded.md", "docs/proof-backends.md",
-  "docs/verification-audit.md",
+  "docs/verification-audit.md", "docs/development.md",
+  ...["analysis", "behaviors", "commands", "entry-points", "explaining", "lean-proofs", "machine-proofs", "machines", "real-code", "searching"]
+    .map(name => `docs/guide/${name}.md`),
 ]);
 const packageFiles = new Set(["package.json", "package-lock.json"]);
 

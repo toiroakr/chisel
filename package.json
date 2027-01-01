@@ -82,6 +82,7 @@
     "lean/ChiselTla/FaultTrace.lean",
     "lean/ChiselTla/EffectTrace.lean",
     "skills",
+    "docs/guide",
     "schema",
     "licenses"
   ],

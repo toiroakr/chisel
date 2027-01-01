@@ -17,6 +17,10 @@ declare data and behavior
 
 Runs on Node.js 22.22, 24.15 and 26 or later (`mise.toml` pins 26 for development). Only temporal schemas and values need the `Temporal` global: Node.js 26 has it, and on earlier runtimes the caller loads a polyfill. Every read of it goes through `src/temporal-global.ts` (`requireTemporal`, whose message names the polyfill) or recognises a temporal value by its `Symbol.toStringTag`, so a missing global never breaks code holding no temporal value (`test/no-temporal.test.ts` deletes it and runs `perform`, `check`, `generate`, codegen and `decode`). Vitest's `test/support/temporal.ts` setup loads `temporal-polyfill/full/global` (the full build, for non-ISO calendars) only where the runtime lacks Temporal; CI runs the suite on Node.js 22, 24 and 26.
 
+## Where the documentation is
+
+`README.md` says which check fits a question and shows one machine held to a service; its two code blocks are `examples/start/*.ts` with the package's names for the imports (`test/guides.test.ts` compares and runs them, and holds every link and anchor of the guides). The reference is `docs/guide/*.md`, one file for each subject, shipped with the package: document a feature there, in the guide of its subject, and add to the README only a check that answers another question. `docs/development.md` is for work on chisel itself.
+
 ## Commands
 
 ```sh

@@ -128,6 +128,14 @@ describe("a machine written with values, read as terms", () => {
     expect(read.assumes[0]!.condition).toContain("$.state.count > 3");
   });
 
+  it("makes its mistakes although a goal cannot be read, and keeps the goal as it was written", () => {
+    const spec = specify(order().machine, { invariants: { counted: state => state.count >= 0 }, reaches: { "is open": state => /open/.test(state.status) } });
+    expect(() => terms(spec)).toThrow();
+    const found = [...mutants(spec)];
+    expect(found.length).toBe([...mutants(specify(order().machine, { invariants: { counted: state => state.count >= 0 } }))].length);
+    expect(v.checkMachine(found[0]!.specification).reached).toMatchObject([{ name: "is open", status: "reached" }]);
+  });
+
   it("notes a function without changing what stands in it", () => {
     const written = "#!/usr/bin/env node\nexport const f = (a) => (a ?? 0);\nexport function g() { return f; }\n";
     const out = attach(written, "f.ts");

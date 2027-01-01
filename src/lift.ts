@@ -1198,8 +1198,11 @@ export interface Mutant<State, Command> { readonly description: string; readonly
 const SWAPPED: Readonly<Record<string, string>> = { "===": "!==", "!==": "===", "<": "<=", "<=": "<", ">": ">=", ">=": ">", "+": "-", "-": "+", "&&": "||", "||": "&&" };
 // The mistakes made in the source of the update and of the functions it calls, one at a time, each worded by the line it stands on; the laws are the ones of the model.
 export function* mutants<State, Command>(specification: MachineSpecification<State, Command>): Generator<Mutant<State, Command>> {
-  const first = new Reader(), original = lifted(specification, first);
-  held(specification, original);
+  // A goal notices no mistake, so one the reader refuses is no reason to refuse the mutants: each keeps the goals as they were written.
+  const laws = (specification as Any)[WRITTEN] as { readonly reaches?: unknown } | undefined;
+  const judged = laws?.reaches === undefined ? specification : Object.defineProperty({ ...specification, reaches: [] }, WRITTEN, { value: { ...laws, reaches: {} } });
+  const first = new Reader(), original = lifted(judged, first);
+  held(judged, original);
   const assumed = new Set(original.assumes.map(one => `${one.in}: ${keyOf(one.holds)}`));
   for (const [key, root] of first.parsed) {
     const { file, line, code } = first.standing(key);
@@ -1224,8 +1227,8 @@ export function* mutants<State, Command>(specification: MachineSpecification<Sta
       const reader = new Reader(new Map([...first.parsed, [key, copied(root, node, change)]]));
       const description = `${file}:${line + code.slice(0, node.start - 1).split("\n").length - 1}: ${what}`;
       let changed: Lifted<State, Command>;
-      try { changed = lifted(specification, reader); } catch (error) { if (error instanceof SpecificationError) continue; throw error; }
-      yield { description, specification: changed.specification, assumes: changed.assumes.filter(one => !assumed.has(`${one.in}: ${keyOf(one.holds)}`)) };
+      try { changed = lifted(judged, reader); } catch (error) { if (error instanceof SpecificationError) continue; throw error; }
+      yield { description, specification: { ...changed.specification, reaches: specification.reaches }, assumes: changed.assumes.filter(one => !assumed.has(`${one.in}: ${keyOf(one.holds)}`)) };
     }
   }
 }

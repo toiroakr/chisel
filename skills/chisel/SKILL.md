@@ -81,7 +81,7 @@ printf 'init\nstep {"type":"submit"}\nback\n' | chisel repl examples/order-machi
 chisel prove-machine examples/open-machine.spec.ts
 ```
 
-Full reference: the README of the package.
+Full reference, one file for each subject, in `node_modules/@toiroakr/chisel/docs/guide/`: `real-code.md` (replay, `followRuns`, recovery, concurrency, matchers), `machines.md` (writing one), `searching.md` (options and the command line), `machine-proofs.md`, `behaviors.md`, `analysis.md`, `explaining.md`, `commands.md`, `entry-points.md`. Search them for a name; the README only says which check fits.
 
 ## Review a change in what the program promises
 
