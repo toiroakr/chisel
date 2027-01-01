@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.9.44
+
+### Patch Changes
+
+- 0075363: A machine and its laws can be written as ordinary functions of the values, with `===`, `&&` and `?:`, through the new entry `@toiroakr/chisel/plain` (`machine`, `specify`). `checkMachine`, `simulateMachine`, `replayMachine` and `checkInterleavings` run such a machine as any other; what reads a model (`proveMachine`, the TLA+ translation, `mutate`) refuses it. `keep(state, names)` with the type `Whole<State>` writes the next state from scratch, so that a field left out does not compile.
+- 8f49697: A machine written with `@toiroakr/chisel/plain` can be proved, translated to TLA+ and mutated: `terms(specification)` from the new entry `@toiroakr/chisel/lift` reads the source of its functions as terms, given by the Vite plugin `source()` from `@toiroakr/chisel/source`, and refuses what it does not read with the file and the line. `mutants(specification)` makes one mistake at a time in that source. The Lean and SMT proofs now read whether a field that may be left out is there (`$hasKey`), and Lean comparisons through such a field. Lean no longer proves a condition to fail on an optional object, list or sum that is left out, nor on a field of another case of a sum: such a condition holds when it runs, and a proof could say otherwise.
+
 ## 0.9.43
 
 ### Patch Changes
