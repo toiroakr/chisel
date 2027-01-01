@@ -5,7 +5,7 @@ import * as v from "../src/verification.js";
 import { mutants, terms } from "../src/lift.js";
 import { effect, keep, machine, set, specify } from "../src/plain.js";
 import { mutationsOf } from "../src/mutate.js";
-import { attach } from "../src/source.js";
+import { attach, source } from "../src/source.js";
 import { Decimal } from "decimal.js";
 import { checks } from "../src/world.js";
 
@@ -134,6 +134,31 @@ describe("a machine written with values, read as terms", () => {
     expect(out.startsWith("#!/usr/bin/env node\n")).toBe(true);
     expect(out).toContain(JSON.stringify("(a) => (a ?? 0)"));
     expect(out.split("\n").length).toBe(written.split("\n").length);
+  });
+
+  it("keeps the name of a function, and the function itself where the store does not stand yet", () => {
+    const written = `"use strict"; const a = () => 1, { b = () => 2 } = {}, o = { c: function () { return 3; }, "d e": () => 4, f: () => new.target }; return [a, b, o.c, o["d e"], o.f].map(fn => fn.name);`;
+    const wrapped = attach(`function all() { ${written.slice(13)} }`, "f.js");
+    const key = Symbol.for("chisel.source"), kept = (globalThis as never as Record<symbol, unknown>)[key];
+    // `new.target` is refused in an arrow outside a function, so it stands inside one.
+    expect((new Function(`${wrapped}return all();`) as () => unknown)()).toStrictEqual(["a", "b", "c", "d e", "f"]);
+    const withoutStore = wrapped.slice(wrapped.indexOf("function all"));
+    try {
+      (globalThis as never as Record<symbol, unknown>)[key] = undefined;
+      expect(((new Function(`${withoutStore}return all();`) as () => unknown[])()).length).toBe(5);
+    } finally { (globalThis as never as Record<symbol, unknown>)[key] = kept; }
+    expect(attach("const here = () => import.meta.url;", "f.ts")).not.toContain("get import");
+  });
+
+  it("reads the same files whatever the pattern keeps of its last match, and those with JSX", () => {
+    const plugin = source({ include: [/helpers/g, "view.tsx"] }), code = "export const f = () => 1;";
+    for (const id of ["/a/helpers.ts", "/a/helpers.ts", "C:\\a\\helpers.ts", "/a/view.tsx"]) expect(plugin.transform(code, id)).toBeDefined();
+    expect(plugin.transform(code, "/a/other.ts")).toBeUndefined();
+  });
+
+  it("says how to write an update written as a method", () => {
+    const method = machine("m", { state: c.object({ n: c.int() }), command: c.variants("type", { go: c.object({}) }), initial: [{ n: 0 }], update(state) { return { state }; } });
+    expect(() => terms(specify(method, {}))).toThrow("not as a method");
   });
 
   it("reads sets, keep, lists and switches", () => {

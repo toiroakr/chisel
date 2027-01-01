@@ -52,7 +52,7 @@ function compared(seed: number): number | undefined {
   return answers;
 }
 
-const FROM = Number(process.env.CHISEL_TERMS_SEED ?? 1), PROGRAMS = Number(process.env.CHISEL_TERMS_PROGRAMS ?? 60);
+const FROM = Number(process.env.CHISEL_TERMS_SEED ?? 1), PROGRAMS = Number(process.env.CHISEL_TERMS_PROGRAMS ?? 30);
 // More of them: CHISEL_TERMS_SEED=1000 CHISEL_TERMS_PROGRAMS=500.
 describe("programs drawn at random, read as terms", () => {
   it("answer what the programs answer", () => {

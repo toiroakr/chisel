@@ -15,10 +15,10 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
   type Kind = "num" | "bool" | "key" | "maybeKey" | "maybeNum" | "t" | "step" | "tags" | "log";
   const leaf: Record<Kind, readonly string[]> = {
     num: ["0", "1", "2", "3", "state.n", "state.n", "LIMIT", "held(state)", "count(state, true)", "state.log.length"],
-    bool: ["true", "false", "state.on", "!!state.t", "Tags.isEmpty(state.tags)", "state.s === \"a\"", "!!busy(state.step)?.who", "(\"m\" in (state.t ?? {}))", "state.tags.x"],
+    bool: ["true", "false", "state.on", "!!state.t", "Tags.isEmpty(state.tags)", "state.s === \"a\"", "!!busy(state.step)?.who", "(\"m\" in (state.t ?? {}))", "state.tags.x", "Object.hasOwn(state, \"t\")"],
     key: ["\"x\"", "\"y\"", "(state.t?.k ?? \"x\")", "(first(state) ?? \"y\")", "(command.type === \"put\" ? command.v : \"x\")", "demand(state.t?.k)"],
-    maybeKey: ["undefined", "state.t?.k", "first(state)", "state.log[0]", "state.log[state.n]", "state.log.at(1)", "busy(state.step)?.who"],
-    maybeNum: ["undefined", "state.t?.m", "(command.type === \"put\" ? command.q : undefined)", "busy(state.step)?.i"],
+    maybeKey: ["undefined", "state.t?.k", "first(state)", "state.log[0]", "state.log[state.n]", "state.log.at(1)", "busy(state.step)?.who", "state.t.k", "KEYS[state.n]"],
+    maybeNum: ["undefined", "state.t?.m", "(command.type === \"put\" ? command.q : undefined)", "busy(state.step)?.i", "state.t.m", "(({ m }) => m)(state.t)"],
     t: ["undefined", "state.t", "({ k: \"x\" })", "({ k: \"y\", m: 2 })"],
     step: ["state.step", "({ at: \"idle\" })", "({ at: \"busy\", i: 0 })"],
     tags: ["state.tags", "Tags.of()", "Tags.of(\"x\")", "Tags.of(\"x\", \"y\")"],
@@ -28,6 +28,8 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
   const both = (kind: Kind, depth: number): string => pick([
     () => `(${of("bool", depth)} ? ${of(kind, depth)} : ${of(kind, depth)})`,
     () => { const name = `it${++locals}`; return `(() => { if (${of("bool", depth)}) return ${of(kind, depth)}; const ${name} = ${of(kind, depth)}; return ${name}; })()`; },
+    () => { const name = `go${++locals}`; return `(() => { if (${of("bool", depth)}) {} const kept${locals} = ${of(kind, depth)}; return ${name}(); function ${name}() { return ${of(kind, depth)}; } })()`; },
+    () => { const name = `late${++locals}`; return `(() => { const make = () => { if (${of("bool", depth)}) {} const ${name} = ${of(kind, depth)}; return () => ${name}; }; return make()(); })()`; },
     () => `((v) => { switch (v) { case "x": return ${of(kind, depth)}; case "y": ${chance(0.5) ? `return ${of(kind, depth)};` : ""} default: return ${of(kind, depth)}; } })(${of("maybeKey", depth)})`,
   ])();
   const of = (kind: Kind, depth: number): string => {
@@ -39,7 +41,7 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
       case "bool": return pick([
         () => `(${n("num")} ${pick(["<", "<=", ">", ">=", "===", "!=="])} ${n("num")})`, () => `(${n("bool")} && ${n("bool")})`, () => `(${n("bool")} || ${n("bool")})`, () => `!${n("bool")}`, () => `(${n("bool")} === ${n("bool")})`,
         () => `(${n("maybeKey")} ${pick(["===", "!=="])} ${n("maybeKey")})`, () => `(${n("maybeNum")} === ${n("maybeNum")})`, () => `(${n("maybeKey")} == null)`, () => `!!${n("maybeNum")}`, () => `!!${n("t")}`, () => `same(${n("t")}, ${n("t")})`, () => `same(${n("tags")}, ${n("tags")})`,
-        () => `same(${n("step")}, state.step)`, () => `Tags.isSubset(${n("tags")}, ${n("tags")})`, () => `state.log.includes(${n("key")})`, () => `state.log.every(item => item === ${n("key")})`, () => `state.log.some(item => ${n("bool")} && item !== ${n("maybeKey")})`,
+        () => `same(${n("step")}, state.step)`, () => `Tags.isSubset(${n("tags")}, ${n("tags")})`, () => `state.log.includes(${n("maybeKey")})`, () => `state.log.some(item => demand(${n("maybeKey")}) === item)`, () => `(state.log.at(${n("num")}) === ${n("maybeKey")})`, () => `(KEYS.map(key => ${n("bool")})[1])`, () => `state.log.every(item => item === ${n("key")})`, () => `state.log.some(item => ${n("bool")} && item !== ${n("maybeKey")})`,
         () => `KEYS.some(key => state.tags[key] && key === ${n("maybeKey")})`, () => `KEYS.every(key => ${n("tags")}[key] || ${n("bool")})`, () => `KEYS.includes(${n("maybeKey")})`,
       ])();
       case "key": return pick([() => `TABLE[${n("key")}].next`, () => `(${n("maybeKey")} ?? ${n("key")})`, () => `demand(${n("maybeKey")})`])();
@@ -57,7 +59,7 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
     const from = pick(["...state", "...state", "...keep(state, [\"n\", \"t\", \"step\", \"s\"]), on: true, log: [], tags: Tags.of()", "...(({ t, ...free }) => free)(state)"]);
     return `{ ${[from, ...some].join(", ")} }`;
   };
-  const answer = (depth: number): string => pick([() => `{ state: ${written(depth)} }`, () => `{ state: ${written(depth)} }`, () => `{ state }`, () => `{ refused: "no " + ${of("key", 1)} }`, () => `{ state, commands: ${of("bool", 1)} ? [{ type: "go" }] : [] }`, () => `{ effects: [effect("send", ${written(1)})] }`])();
+  const answer = (depth: number): string => pick([() => `{ state: ${written(depth)} }`, () => `{ state: ${written(depth)} }`, () => `{ state }`, () => `{ refused: "no " + ${of("key", 1)} }`, () => `{ state, commands: ${of("bool", 1)} ? [{ type: "go" }] : [] }`, () => `{ effects: [effect("send", ${written(1)}, ${pick([() => "{}", () => `${of("bool", 1)} ? { failure: ${written(1)} } : {}`, () => `{ failure: ${of("bool", 1)} ? ${written(1)} : undefined }`])()})] }`])();
   const body = `(state, command) => {
     if (command.type === "go") { if (${of("bool", 2)}) return ${answer(2)}; }
     else if (${of("bool", 2)}) { const { v, q = 1 } = command; if (q > ${of("num", 1)}) return ${answer(1)}; return { state: { ...state, t: { k: v, m: q } } }; }

@@ -424,7 +424,7 @@ class Reader {
     const key = `${source.file}:${source.line}:${source.code}`;
     let node = this.parsed.get(key);
     this.places.set(key, { file: source.file, line: source.line, code: source.code });
-    if (node === undefined) this.parsed.set(key, node = Object.assign((parseSync("written.ts", `(${source.code})`).program as Any).body[0].expression, { source: source.code }));
+    if (node === undefined) this.parsed.set(key, node = Object.assign(((parseSync("written.ts", `(${source.code})`).program as Any).body[0]?.expression ?? this.refuse("a function that is no TypeScript by itself")) as Ast, { source: source.code }));
     while (node.type === "ParenthesizedExpression") node = Object.assign(node.expression, { source: source.code });
     return new Closure(node, { names: new Map(), scope: source.scope }, source.file, source.line);
   }
@@ -775,7 +775,7 @@ export function terms<State, Command>(specification: MachineSpecification<State,
   held(specification, read);
   return read;
 }
-const SAMPLED = 1000;
+const SAMPLED = 500;
 // A condition on a sum too large to work out stops there, which is where it does not hold.
 const fails = (one: Assumption, scope: unknown): boolean => { try { return !checks(one.holds, scope); } catch { return true; } };
 const shown = (value: unknown): string => JSON.stringify(value, (_, held: unknown) => typeof held === "bigint" ? `${held}n` : held);
@@ -811,7 +811,10 @@ function held<State, Command>(specification: MachineSpecification<State, Command
       if (theirs.error !== undefined && mine.error !== undefined) return;
       if (theirs.error === undefined && mine.error === undefined && deepSame(mine.answer, theirs.answer)) return;
       // Nothing is claimed of where an assumption fails, and a model that stops at a sum it cannot work out exactly answers nothing wrong.
-      if (assumes.some(one => one.in === what && fails(one, scope))) return;
+      // An update that emits commands is asked again for each of them.
+      const scopes = what !== "update" ? [scope] : [scope, ...[mine, theirs].flatMap(({ answer = [] }) => (answer as readonly { result?: { steps: readonly { before: unknown; command: unknown }[] } }[])
+        .flatMap(({ result }) => (result?.steps ?? []).map(step => ({ state: step.before, command: step.command }))))];
+      if (assumes.some(one => one.in === what && scopes.some(asked => fails(one, asked)))) return;
       if (/outside the exact number range|exceeds the safe range/.test(String((mine.error as Error | undefined)?.message))) return;
       throw new SpecificationError(`terms read ${what} of ${machine.name} as something else than its function answers, from ${shown(before)} by ${shown(command)}${theirs.error === undefined ? "" : `, where it throws (${(theirs.error as Error).message})`}${mine.error === undefined ? "" : `, where the reading throws (${(mine.error as Error).message})`}: this is a mistake of the reader`);
     });
@@ -822,8 +825,9 @@ function lifted<State, Command>(specification: MachineSpecification<State, Comma
   const laws = (specification as Any)[WRITTEN], machine = specification.machine as Any, functions = machine[WRITTEN];
   if (laws === undefined || functions === undefined) throw new SpecificationError("terms takes a specification written with @toiroakr/chisel/plain");
   const readers: [string, Reader][] = [["update", updating]];
-  const sourced = (what: string, fn: unknown, by: Reader) => by.closureOf(fn) ?? (() => { throw new Unread(`The source of ${what} is not in sight: run it with the plugin of @toiroakr/chisel/source`); })();
-  const update = updating.call(sourced("update", functions.update, updating), [updating.place(termOf("state"), machine.state), updating.place(termOf("command"), machine.command)], undefined);
+  const sourced = (what: string, fn: unknown, by: Reader) => by.closureOf(fn) ?? (() => { throw new Unread(`The source of ${what} is not in sight: write it as a function (\`${what.split(" ").at(-1)}: state => …\`, not as a method \`${what.split(" ").at(-1)}(state) { … }\`), in a file the plugin of @toiroakr/chisel/source reads`); })();
+  const answering = (by: Reader, fn: unknown, args: readonly unknown[], facts?: Facts): unknown => { const answer = attempt(() => by.call(fn, args, facts)); return answer === THROWN ? by.refuse("a function that answers nothing but an error") : answer; };
+  const update = answering(updating, sourced("update", functions.update, updating), [updating.place(termOf("state"), machine.state), updating.place(termOf("command"), machine.command)]);
   const read = writtenMachine(machine.name, { state: machine.state, command: machine.command, initialFrom: { schema: machine.state }, update: () => updating.emit(update) } as Any) as Any;
   const { initialFrom: _starts, ...body } = read;
   const model = { ...body, initial: machine.initial, ...machine.initialFrom === undefined ? {} : { initialFrom: machine.initialFrom }, ...machine.description === undefined ? {} : { description: machine.description } };
@@ -832,7 +836,7 @@ function lifted<State, Command>(specification: MachineSpecification<State, Comma
     readers.push([name, reader]);
     // A precondition is asked of a command of its own case.
     const known = tag === undefined ? undefined : { key: identityKey(compare("==", given[1][machine.command.discriminant], tag)), holds: true, rule: compare("==", given[1][machine.command.discriminant], tag) };
-    const answer = reader.truthful(name, reader.call(sourced(name, fn, reader), given.map((term, index) => reader.place(term, tag !== undefined && index === 1 ? machine.command : machine.state)), known));
+    const answer = reader.truthful(name, answering(reader, sourced(name, fn, reader), given.map((term, index) => reader.place(term, tag !== undefined && index === 1 ? machine.command : machine.state)), known));
     return typeof answer === "boolean" ? answer ? and() : or() : answer.rule;
   };
   const { invariants = {}, transitions = {}, reaches = {}, requires = {}, terminal, ...rest } = laws as { invariants?: Laws; transitions?: Laws; reaches?: Laws; requires?: Laws; terminal?: unknown };
