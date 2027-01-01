@@ -137,7 +137,8 @@ export function drawStart<State>(machine: Machine<State, unknown>, random: () =>
     let drawn = 0, parsedCount = 0;
     for (let attempt = 0; attempt < 1000; attempt++) {
       const value = draw();
-      if (value === undefined) continue;
+      // A start made of what is drawn takes any value of the schema, one left out included.
+      if (from.build === undefined ? value === undefined : !from.schema.parse(value).success) continue;
       drawn++;
       const start = completed(machine, from, value);
       if (start !== undefined) parsedCount++;

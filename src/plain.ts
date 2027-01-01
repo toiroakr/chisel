@@ -9,6 +9,7 @@ import { specifyMachine } from "./machine-check.js";
 import type { MachineSpecification, Reach } from "./machine-check.js";
 import { expressionOf } from "./model.js";
 import type { Decimal } from "decimal.js";
+import { isDecimal } from "./rule.js";
 import type { Schema } from "./schema.js";
 import { fields as writtenFields } from "./fields.js";
 import { set as writtenSet } from "./set.js";
@@ -40,6 +41,8 @@ function frozen<T>(value: T): T {
     for (const name of SETTERS) Object.defineProperty(value, name, { value: () => { throw new TypeError(`A Date of a state or a command is not changed in place (${name}): make another`); } });
     return Object.freeze(value);
   }
+  // A Decimal keeps its digits in a list of its own.
+  if (isDecimal(value)) { Object.freeze((value as unknown as { d: unknown }).d); return Object.freeze(value) as T; }
   const prototype = Object.getPrototypeOf(value) as unknown;
   if (prototype !== Object.prototype && prototype !== null && !Array.isArray(value)) return value;
   Object.values(value).forEach(frozen);
@@ -162,7 +165,9 @@ export const each = <const Name extends string, Value>(names: readonly Name[], b
 export type Whole<T> = { readonly [K in keyof Required<T>]: T[K] };
 // The next state written from scratch: `{ ...keep(state, ["history"]), step, tables }` holds only the fields it names, so a field neither kept nor written does not type-check,
 // where `{ ...state, step }` carries it over without a word.
-// Names whose number the type does not tell may be any of them, so each field they name is one that may not be there.
-type Kept<T, Names extends readonly (keyof T)[]> = number extends Names["length"] ? Partial<Pick<T, Names[number]>> : Whole<Pick<T, Names[number]>>;
+// A name the type does not tell (one of several, or one of a list whose length it does not tell) may be any of them, so each field it names is one that may not be there.
+type OneOf<Name, All = Name> = Name extends unknown ? [All] extends [Name] ? false : true : never;
+type Told<Names extends readonly unknown[]> = number extends Names["length"] ? never : { [Index in keyof Names]: true extends OneOf<Names[Index]> ? never : Names[Index] }[number];
+type Kept<T, Names extends readonly (keyof T)[]> = Whole<Pick<T, Extract<Told<Names>, keyof T>>> & Partial<Pick<T, Exclude<Names[number], Told<Names>>>>;
 export const keep = <T extends object, const Names extends readonly (keyof T)[]>(from: T, names: Names): Kept<T, Names> =>
   Object.fromEntries(names.filter(name => Object.hasOwn(from, name)).map(name => [name, from[name]])) as unknown as Kept<T, Names>;
