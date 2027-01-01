@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.9.45
+
+### Patch Changes
+
+- c272f92: `checkMachine` no longer falls back to its general comparison for a state holding a `Rational`: about two to four times faster on a machine whose state keeps a list of amounts.
+- f21c76b: `terms` reads `map`, `filter`, `flatMap`, `find`, `findIndex`, `reduce`, `concat` and spreads of a list the state holds, and callbacks of `some` and `every` that take an index.
+
 ## 0.9.44
 
 ### Patch Changes
