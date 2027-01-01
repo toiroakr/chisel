@@ -173,6 +173,11 @@ describe("what a review found", () => {
     void loose;
   });
 
+  it("takes an option of an effect written as undefined as one left out", () => {
+    const sent = machine("sent", { state: c.object({ n: c.int().min(0).max(3) }), command: Go, initial: [{ n: 0 }], update: state => ({ effects: [effect("x", { n: 1 }, { failure: state.n > 2 ? { n: 2 } : undefined })] }) });
+    expect(v.runMachineOutcomes(sent, { n: 0 }, { type: "go" }).map(one => one.result?.state)).toStrictEqual([{ n: 1 }, { n: 0 }]);
+  });
+
   it("hands a Decimal over as one", () => {
     const Priced = c.object({ price: c.decimal(2) });
     const dearer = (state: Given<c.Infer<typeof Priced>>): boolean => state.price.plus(state.price).gt(state.price);

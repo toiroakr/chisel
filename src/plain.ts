@@ -27,8 +27,9 @@ export type Update<State, Command> =
   | { readonly effects: readonly Effect<Answered<State>>[]; readonly commands?: readonly Answered<Command>[]; readonly state?: never; readonly refused?: never }
   | { readonly refused: string; readonly state?: never; readonly effects?: never; readonly commands?: never };
 
-export const effect = <State>(name: string, state: State, options: { readonly failure?: NoInfer<State>; readonly ifUnchanged?: boolean; readonly writes?: readonly string[] } = {}): Effect<State> =>
-  writtenEffect(name, state as never, options as never) as unknown as Effect<State>;
+// An option written as undefined is one left out: `{ failure: due ? late : undefined }`.
+export const effect = <State>(name: string, state: State, options: { readonly failure?: NoInfer<State> | undefined; readonly ifUnchanged?: boolean; readonly writes?: readonly string[] } = {}): Effect<State> =>
+  writtenEffect(name, state as never, Object.fromEntries(Object.entries(options).filter(([, option]) => option !== undefined)) as never) as unknown as Effect<State>;
 
 const SETTERS = Object.getOwnPropertyNames(Date.prototype).filter(name => name.startsWith("set"));
 // A state handed to a function is the one the search keeps, so changing it in place would change what was reached.
