@@ -1,6 +1,6 @@
 // A machine written with values instead of terms: `update`, its laws and what a start is computed from are ordinary functions, so conditions are `&&`, `===` and `?:`,
 // a value that may be absent is an optional field, and TypeScript narrows it. The functions are run and never read, so what runs a machine takes one (`checkMachine`,
-// `simulateMachine`, `runMachine`, `replayMachine`), and what reads one (a proof, a translation, a mutant) refuses it.
+// `simulateMachine`, `runMachine`, `replayMachine`), and what reads one (a proof, a translation, a mutant) refuses it until `terms` (`lift.ts`) has read the source.
 import { SpecificationError } from "./behavior.js";
 import { deepEqual } from "./equal.js";
 import { effect as writtenEffect, machine as written } from "./machine.js";
@@ -49,6 +49,11 @@ function frozen<T>(value: T): T {
   return Object.freeze(value);
 }
 
+// What `lift.ts` reads: the functions a machine and its laws were written with, and which of the helpers here it knows.
+const WRITTEN = Symbol.for("chisel.written"), LIFT = Symbol.for("chisel.lift");
+const keeping = <T extends object>(to: T, functions: object): T => Object.defineProperty(to, WRITTEN, { value: functions });
+const known = <F extends object>(name: string, fn: F, names?: readonly string[]): F => Object.defineProperty(fn, LIFT, { value: { name, names } });
+
 const native = (run: (scope: never) => unknown) => expressionOf<never>({ kind: "native", run });
 // An answer that is no boolean (a `&&` that ended in a value or in undefined) is a mistake in the law, not a law that holds.
 const answered = (label: string, value: unknown): boolean => {
@@ -94,14 +99,14 @@ export function machine<State, Command, Drawn = State>(name: string, definition:
     ...(initialFrom === undefined ? { initial } : { initialFrom: { schema: definition.state } }),
     update: () => native((scope: Scope) => { const answer = run(scope); return refusal(answer) === null ? answer : { state: scope.state }; }),
   } as never) as Machine<State, Command>;
-  return {
+  return keeping({
     ...machine,
     refusals: native((scope: Scope) => refusal(run(scope))),
     ...(initialFrom === undefined ? {} : { initialFrom: { schema: initialFrom.schema as never, build: native(({ state: drawn }: { state: never }) => {
       const given = frozen(drawn);
       return initialFrom.where === undefined || answered(`${name} initialFrom.where`, initialFrom.where(given)) ? made(initialFrom.state(given)) : undefined;
     }) } }),
-  };
+  }, { update });
 }
 
 // The command of each case, by the literal that names it.
@@ -119,7 +124,7 @@ export function specify<State, Command>(definition: Machine<State, Command>, law
 }): MachineSpecification<State, Command> {
   const { invariants = {}, transitions = {}, reaches = {}, requires = {}, terminal, ...rest } = laws;
   const ofState = (label: string, holds: (state: Given<State>) => boolean) => native(state => answered(label, holds(frozen(state))));
-  return specifyMachine(definition, {
+  return keeping(specifyMachine(definition, {
     ...rest,
     invariants: Object.entries(invariants).map(([name, holds]): Invariant => ({ kind: "invariant", name, holds: ofState(`Invariant ${name}`, holds) })),
     transitions: Object.entries(transitions).map(([name, holds]): Transition => ({ kind: "transition", name, holds: native(({ before, after }: { before: never; after: never }) => answered(`Transition ${name}`, holds(frozen(before), frozen(after)))) })),
@@ -127,7 +132,7 @@ export function specify<State, Command>(definition: Machine<State, Command>, law
     requires: Object.fromEntries(Object.entries(requires as Readonly<Record<string, (state: never, command: never) => boolean>>).map(([tag, holds]) =>
       [tag, () => native(({ state, command }: { state: never; command: never }) => answered(`Precondition of ${tag}`, holds(frozen(state), frozen(command))))])),
     ...(terminal === undefined ? {} : { terminal: () => ofState("terminal", terminal) }),
-  } as never);
+  } as never), laws);
 }
 
 // A field written as undefined is one left out, as it is once a state is read.
@@ -141,7 +146,7 @@ export type Members<Name extends string> = Readonly<Record<Name, boolean>>;
 // `c.set` over the values themselves: the same value and the same operations, each answered at once.
 export function set<const Name extends string>(names: readonly [Name, ...Name[]]) {
   const each = (holds: (name: Name) => boolean) => Object.fromEntries(names.map(name => [name, holds(name)])) as Members<Name>;
-  return Object.assign(writtenSet(names) as unknown as Schema<Record<Name, boolean>>, {
+  const operations = {
     of: (...held: readonly Name[]) => each(name => held.includes(name)),
     where: each,
     members: (set: Members<Name>) => names.filter(name => set[name]),
@@ -150,7 +155,9 @@ export function set<const Name extends string>(names: readonly [Name, ...Name[]]
     difference: (from: Members<Name>, taken: Members<Name>) => each(name => from[name] && !taken[name]),
     isEmpty: (set: Members<Name>) => !names.some(name => set[name]),
     isSubset: (part: Members<Name>, whole: Members<Name>) => names.every(name => !part[name] || whole[name]),
-  });
+  };
+  for (const [name, fn] of Object.entries(operations)) known(`set.${name}`, fn, names);
+  return Object.assign(writtenSet(names) as unknown as Schema<Record<Name, boolean>>, operations);
 }
 
 // `c.fields`, whose fields are optional where the schema they share is.
@@ -171,3 +178,5 @@ type Told<Names extends readonly unknown[]> = number extends Names["length"] ? n
 type Kept<T, Names extends readonly (keyof T)[]> = Whole<Pick<T, Extract<Told<Names>, keyof T>>> & Partial<Pick<T, Exclude<Names[number], Told<Names>>>>;
 export const keep = <T extends object, const Names extends readonly (keyof T)[]>(from: T, names: Names): Kept<T, Names> =>
   Object.fromEntries(names.filter(name => Object.hasOwn(from, name)).map(name => [name, from[name]])) as unknown as Kept<T, Names>;
+
+known("effect", effect); known("same", same); known("each", each); known("keep", keep);
