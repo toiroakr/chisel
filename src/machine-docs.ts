@@ -101,7 +101,7 @@ export function machineDocs(specification: MachineSpecification<unknown, unknown
   if (machine.state.description !== undefined) lines.push(machine.state.description, "");
   lines.push(...table(fieldsOf(machine.state, "")), "");
   lines.push("Initial states:", "", ...machine.initialFrom === undefined ? [...machine.initial.slice(0, INITIAL_STATES_LISTED).map(state => `- ${code(json(state))}`),
-    ...(machine.initial.length > INITIAL_STATES_LISTED ? [`- … ${machine.initial.length - INITIAL_STATES_LISTED} more not listed (${machine.initial.length} initial states in all, the first ${INITIAL_STATES_LISTED} shown)`] : [])] : ["- drawn from the schema `initialFrom`" + (machine.initialFrom.where === undefined ? "" : ` that meets ${conditionOf(machine.initialFrom.where)}`)], "");
+    ...(machine.initial.length > INITIAL_STATES_LISTED ? [`- … ${machine.initial.length - INITIAL_STATES_LISTED} more not listed (${machine.initial.length} initial states in all, the first ${INITIAL_STATES_LISTED} shown)`] : [])] : [machine.initialFrom.build !== undefined ? "- made by a function of the values drawn from the schema `initialFrom`, some of which it may pass over" : "- drawn from the schema `initialFrom`" + (machine.initialFrom.where === undefined ? "" : ` that meets ${conditionOf(machine.initialFrom.where)}`)], "");
 
   lines.push("## Commands", "");
   const command = machine.command as AnySchema;

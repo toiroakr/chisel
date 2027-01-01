@@ -8,26 +8,37 @@ import type { Effect, Machine } from "./machine.js";
 import { specifyMachine } from "./machine-check.js";
 import type { MachineSpecification, Reach } from "./machine-check.js";
 import { expressionOf } from "./model.js";
+import type { Decimal } from "decimal.js";
 import type { Schema } from "./schema.js";
 import { fields as writtenFields } from "./fields.js";
 import { set as writtenSet } from "./set.js";
 import type { Invariant, Transition } from "./world.js";
 
-type Deep<T> = T extends string | number | bigint | boolean | null | undefined | ((...args: never[]) => unknown) ? T
+type Deep<T> = T extends string | number | bigint | boolean | null | undefined | Decimal | Date | ((...args: never[]) => unknown) ? T
   : T extends readonly (infer E)[] ? readonly Deep<E>[] : T extends object ? { readonly [K in keyof T]: Deep<T[K]> } : T;
 export type Given<T> = Deep<T>;
+// What a function answers for a value: a field that may be left out may be written as `undefined` too, which is read as left out, also where the compiler tells the two apart.
+type Answered<T> = T extends string | number | bigint | boolean | null | undefined | Decimal | Date | ((...args: never[]) => unknown) ? T
+  : T extends readonly (infer E)[] ? readonly Answered<E>[]
+  : T extends object ? { readonly [K in keyof T]: {} extends Pick<T, K> ? Answered<T[K]> | undefined : Answered<T[K]> } : T;
 
 export type Update<State, Command> =
-  | { readonly state: Given<State>; readonly commands?: readonly Given<Command>[] }
-  | { readonly effects: readonly Effect<Given<State>>[]; readonly commands?: readonly Given<Command>[] }
-  | { readonly refused: string };
+  | { readonly state: Answered<State>; readonly commands?: readonly Answered<Command>[]; readonly effects?: never; readonly refused?: never }
+  | { readonly effects: readonly Effect<Answered<State>>[]; readonly commands?: readonly Answered<Command>[]; readonly state?: never; readonly refused?: never }
+  | { readonly refused: string; readonly state?: never; readonly effects?: never; readonly commands?: never };
 
 export const effect = <State>(name: string, state: State, options: { readonly failure?: NoInfer<State>; readonly ifUnchanged?: boolean; readonly writes?: readonly string[] } = {}): Effect<State> =>
   writtenEffect(name, state as never, options as never) as unknown as Effect<State>;
 
+const SETTERS = Object.getOwnPropertyNames(Date.prototype).filter(name => name.startsWith("set"));
 // A state handed to a function is the one the search keeps, so changing it in place would change what was reached.
 function frozen<T>(value: T): T {
   if (typeof value !== "object" || value === null || Object.isFrozen(value)) return value;
+  // Freezing a Date leaves the moment it holds to its setters, so they are taken away from this one.
+  if (value instanceof Date) {
+    for (const name of SETTERS) Object.defineProperty(value, name, { value: () => { throw new TypeError(`A Date of a state or a command is not changed in place (${name}): make another`); } });
+    return Object.freeze(value);
+  }
   const prototype = Object.getPrototypeOf(value) as unknown;
   if (prototype !== Object.prototype && prototype !== null && !Array.isArray(value)) return value;
   Object.values(value).forEach(frozen);
@@ -52,27 +63,39 @@ export function machine<State, Command, Drawn = State>(name: string, definition:
   readonly initialFrom?: {
     readonly schema: Schema<Drawn>;
     readonly where?: (drawn: Given<NoInfer<Drawn>>) => boolean;
-    readonly state: Settled<State, (drawn: Given<NoInfer<Drawn>>) => Given<State>>;
+    readonly state: Settled<State, (drawn: Given<NoInfer<Drawn>>) => Answered<State>>;
   };
   readonly update: Settled<State, (state: Given<State>, command: Given<Command>) => Update<NoInfer<State>, NoInfer<Command>>>;
 }): Machine<State, Command> {
   const { update, initialFrom, initial, ...rest } = definition;
   if ((initial === undefined) === (initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
   type Scope = { readonly state: State; readonly command: Command };
-  const run = ({ state, command }: Scope) => update(frozen(state) as Given<State>, frozen(command) as Given<Command>);
-  const refusal = (answer: unknown): unknown => typeof answer === "object" && answer !== null && Object.hasOwn(answer, "refused") ? (answer as { refused: unknown }).refused : null;
+  const run = (scope: Scope) => {
+    const answer = update(frozen(scope.state) as Given<State>, frozen(scope.command) as Given<Command>) as unknown;
+    if (typeof answer === "object" && answer !== null) {
+      const forms = ["state", "effects", "refused"].filter(key => (answer as Record<string, unknown>)[key] !== undefined);
+      if (forms.length > 1) throw new SpecificationError(`Machine ${name} answers ${forms.join(" and ")} together: an update answers the next state, the effects that lead to it, or why it refuses`);
+      if (forms[0] === "refused" && (answer as { commands?: unknown }).commands !== undefined) throw new SpecificationError(`Machine ${name} refuses a command and emits commands: a refused command does nothing`);
+    }
+    return answer;
+  };
+  const refusal = (answer: unknown): unknown => typeof answer === "object" && answer !== null && "refused" in answer ? (answer as { refused: unknown }).refused ?? null : null;
+  const made = (start: unknown) => {
+    if (start === undefined) throw new SpecificationError(`Machine ${name} initialFrom.state answers no state`);
+    return start;
+  };
   // `machine` checks a list of starts; the drawn ones are put in after it, being no states.
-  const made = written(name, {
+  const machine = written(name, {
     ...rest,
     ...(initialFrom === undefined ? { initial } : { initialFrom: { schema: definition.state } }),
     update: () => native((scope: Scope) => { const answer = run(scope); return refusal(answer) === null ? answer : { state: scope.state }; }),
   } as never) as Machine<State, Command>;
   return {
-    ...made,
+    ...machine,
     refusals: native((scope: Scope) => refusal(run(scope))),
     ...(initialFrom === undefined ? {} : { initialFrom: { schema: initialFrom.schema as never, build: native(({ state: drawn }: { state: never }) => {
       const given = frozen(drawn);
-      return initialFrom.where === undefined || answered(`${name} initialFrom.where`, initialFrom.where(given)) ? initialFrom.state(given) : undefined;
+      return initialFrom.where === undefined || answered(`${name} initialFrom.where`, initialFrom.where(given)) ? made(initialFrom.state(given)) : undefined;
     }) } }),
   };
 }
@@ -138,5 +161,7 @@ export const each = <const Name extends string, Value>(names: readonly Name[], b
 export type Whole<T> = { readonly [K in keyof Required<T>]: T[K] };
 // The next state written from scratch: `{ ...keep(state, ["history"]), step, tables }` holds only the fields it names, so a field neither kept nor written does not type-check,
 // where `{ ...state, step }` carries it over without a word.
-export const keep = <T extends object, const Name extends keyof T>(from: T, names: readonly Name[]): Whole<Pick<T, Name>> =>
-  Object.fromEntries(names.filter(name => Object.hasOwn(from, name)).map(name => [name, from[name]])) as unknown as Whole<Pick<T, Name>>;
+// Names whose number the type does not tell may be any of them, so each field they name is one that may not be there.
+type Kept<T, Names extends readonly (keyof T)[]> = number extends Names["length"] ? Partial<Pick<T, Names[number]>> : Whole<Pick<T, Names[number]>>;
+export const keep = <T extends object, const Names extends readonly (keyof T)[]>(from: T, names: Names): Kept<T, Names> =>
+  Object.fromEntries(names.filter(name => Object.hasOwn(from, name)).map(name => [name, from[name]])) as unknown as Kept<T, Names>;

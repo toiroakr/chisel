@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { Decimal } from "decimal.js";
+import { textOf } from "../src/explain.js";
+import { proveMachineWithLean } from "../src/lean-machine.js";
+import { machineDocs } from "../src/machine-docs.js";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
 import { each, effect, fields, keep, machine, same, set, specify } from "../src/plain.js";
@@ -134,5 +138,64 @@ describe("set and each over values", () => {
       { status: "paid", count: 1, note: { by: "a" } }, { status: "paid", note: { by: "a" } }, { status: "paid", count: 1 },
     ]);
     expect(write({ status: "open", count: 1 })[0]).toStrictEqual({ status: "paid", count: 1 });
+  });
+});
+
+describe("what a review found", () => {
+  const Dated = c.object({ at: c.jsDate(), n: c.int().min(0).max(2) });
+  const Go = c.variants("type", { go: c.object({}) });
+  const counting = (update: (state: { readonly n: number }) => unknown) => machine("m", { state: c.object({ n: c.int().min(0).max(2) }), command: Go, initial: [{ n: 0 }], update: update as never });
+
+  it("keeps a Date of the state from being changed in place", () => {
+    const dated = machine("dated", { state: Dated, command: Go, initial: [{ at: new Date(1000), n: 0 }], update: state => {
+      if (state.n >= 1) return { state };
+      state.at.setTime(0);
+      return { state: { ...state, n: state.n + 1 } };
+    } });
+    const report = v.checkMachine(specify(dated, { transitions: { "never back": (before, after) => after.at.getTime() >= before.at.getTime() } }));
+    expect(report.status).toBe("broken");
+    expect(JSON.stringify(report)).toContain("not changed in place (setTime)");
+  });
+
+  it("refuses an answer of two forms, which would drop one of them without a word", () => {
+    for (const answer of [{ state: { n: 1 }, refused: "no" }, { state: { n: 1 }, effects: [] }, { refused: "no", commands: [] }]) expect(() => c.runMachine(counting(() => answer), { n: 0 }, { type: "go" })).toThrow(/together|emits commands/);
+    // @ts-expect-error a command is refused or answered with a state
+    machine("m", { state: Dated, command: Go, initial: [{ at: new Date(0), n: 0 }], update: state => ({ state, refused: "no" }) });
+  });
+
+  it("takes the next state written from scratch, a field of none written as undefined", () => {
+    const whole = (state: Given<State>): Whole<Given<State>> => ({ ...keep(state, ["count", "note"]), status: "paid" });
+    const paid = machine("paid", { state: State, command: Command, initial: [start], update: (state, command) => command.type === "pay" ? { state: whole(state) } : command.type === "add" ? { effects: [effect("x", { ...state, note: undefined })] } : { state } });
+    expect(c.runMachine(paid, start, { type: "pay", by: "a" }).state).toStrictEqual({ status: "paid", count: 0 });
+    const names: ("count" | "note" | "status")[] = [];
+    // @ts-expect-error a list of names told only as it runs keeps what it names, which may be nothing
+    const loose = (state: Given<State>): Whole<Given<State>> => keep(state, names);
+    void loose;
+  });
+
+  it("hands a Decimal over as one", () => {
+    const Priced = c.object({ price: c.decimal(2) });
+    const dearer = (state: Given<c.Infer<typeof Priced>>): boolean => state.price.plus(state.price).gt(state.price);
+    expect(dearer({ price: new Decimal(1) })).toBe(true);
+  });
+
+  it("counts a command nothing came of as one the machine did not take", () => {
+    const Put = c.variants("type", { put: c.object({ x: c.int() }) });
+    const idle = machine("idle", { state: c.object({ n: c.int().min(0).max(2) }), command: Put, initial: [{ n: 0 }], update: state => ({ state }) });
+    const report = v.simulateMachine(specify(idle, {}), { runs: 5, steps: 5 });
+    expect(report.tried?.commands.put).toMatchObject({ accepted: 0 });
+    expect(report.reason).toContain("no run had the machine take put");
+  });
+
+  it("refuses a start the function made nothing of, and says in the document that the starts are made", () => {
+    const made = (state: (drawn: { readonly k: number }) => unknown) => specify(machine("made", { state: c.object({ n: c.int().min(0).max(3) }), command: Go, initialFrom: { schema: c.object({ k: c.int().min(0).max(3) }), state: state as never }, update: state => ({ state }) }), {});
+    expect(() => v.checkMachine(made(drawn => drawn.k < 3 ? { n: drawn.k } : undefined))).toThrow("initialFrom.state answers no state");
+    expect(machineDocs(made(drawn => ({ n: drawn.k })))).toContain("made by a function of the values drawn");
+  });
+
+  it("says a law that is a function is not printed, and is not proved by Lean", async () => {
+    const laws = specify(terms, { invariants: { ok: state => state.count <= 3 } });
+    expect(textOf(laws.invariants[0]!.holds)).toBe("a model expression");
+    expect((await proveMachineWithLean(laws, { lean: "false" } as never)).status).toBe("undetermined");
   });
 });
