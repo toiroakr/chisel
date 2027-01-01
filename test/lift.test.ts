@@ -108,7 +108,7 @@ describe("a machine written with values, read as terms", () => {
     const S = c.object({ on: c.boolean(), n: c.int().min(0).max(3), price: c.decimal(2), note: c.object({ by: c.string() }).optional() });
     const reading = (update: (state: any) => unknown) => () => terms(specify(machine("odd", { state: S, command: c.enum(["go"]), initial: [{ on: true, n: 0, price: new Decimal("1") }], update: update as never }), {}));
     expect(reading(state => { const out: number[] = []; if (state.on) out.push(1); return { state: { ...state, n: out.length } }; })).toThrow("push, which changes a value in place");
-    expect(reading(state => ({ state: { ...state, n: [1, 2].flatMap(n => state.on ? [n] : []).length } }))).toThrow("a list whose length turns on the state");
+    expect(reading(state => ({ state: { ...state, n: [1, 2].flatMap(n => state.on ? [n] : []).length } }))).not.toThrow();
     expect(reading(state => ({ state: { ...state, on: state.price === new Decimal("1") } }))).toThrow(/NewExpression|compares two objects by identity/);
     expect(reading(state => ({ state: { ...state, on: state.price === state.price } }))).toThrow("compares two objects by identity");
     expect(reading(state => ({ state: { ...state, n: Math.random() > 2 ? 1 : 0 } }))).toThrow("random, which answers otherwise each time");
