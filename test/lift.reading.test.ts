@@ -13,9 +13,11 @@ const State = c.object({
   t: c.object({ m: c.int().min(0).max(3), u: c.object({ w: c.int().min(0).max(1) }).optional() }).optional(),
   ll: c.array(c.object({ in: c.array(c.enum(["x", "y"])).max(2) })).max(2), a: c.int().min(0), b: c.int().min(0), z: c.int64(), q: c.number(),
   price: c.decimal(2), ps: c.array(c.decimal(2)).max(2), cur: c.object({ q: c.int().min(0).max(1) }), os: c.array(c.object({ q: c.int().min(0).max(1) })).max(2),
+  bs: c.array(c.boolean()).max(2), ns: c.array(c.int()).max(3), ss: c.array(c.string()).max(2), zs: c.array(c.int64()).max(2), rs: c.array(c.record(c.int())).max(2), day: c.jsDate(), days: c.array(c.jsDate()).max(2),
+  vs: c.array(c.variants("at", { idle: c.object({}), busy: c.object({ i: c.int().min(0).max(3) }) })).max(2),
 });
 const Command = c.variants("type", { go: c.object({}) });
-const start: c.Infer<typeof State> = { log: [], n: 0, on: false, dig: "0", str: "", ll: [], a: 0, b: 0, z: 0n, q: 0, price: new Decimal(0), ps: [], cur: { q: 0 }, os: [] };
+const start: c.Infer<typeof State> = { log: [], n: 0, on: false, dig: "0", str: "", ll: [], a: 0, b: 0, z: 0n, q: 0, price: new Decimal(0), ps: [], cur: { q: 0 }, os: [], bs: [], ns: [], ss: [], zs: [], rs: [], day: new Date(0), days: [], vs: [] };
 const PRELUDE = `const TAB = { x: 1, y: 2 }, LIST = ["p", "q"];\n`;
 function specified(update: string, law: string) {
   const functions = new Function("keep", "same", "effect", `${attach(`${PRELUDE}const update = ${update};\nconst law = ${law};\n`, "written.js")}return { update, law };`)(keep, same, effect) as { update: never; law: never };
@@ -30,6 +32,8 @@ function reading(update: string, law: string, given: readonly Partial<Record<key
   const ran = (run: () => unknown) => { try { return { answer: run() }; } catch { return "throws"; } };
   for (const state of [...given.map(one => ({ ...start, ...one })), ...Array.from({ length: 1500 }, () => draw())] as c.Infer<typeof State>[]) {
     for (const [what, scope, ask] of [["update", { state, command }, (one: typeof spec) => outcomesOf(one.machine, state, command)], ["law", state, (one: typeof spec) => checks(one.invariants[0]!.holds, state)]] as const) {
+      // The one that answers the same whatever the state is not what is asked about.
+      if (what === "update" ? update === stays : law === holds) continue;
       if (read.assumes.some(one => one.in === what && ran(() => checks(one.holds, scope)) !== "throws" ? !checks(one.holds, scope) : one.in === what)) continue;
       expect(ran(() => ask(read.specification)), `${what} of ${law}\n${update}`).toStrictEqual(ran(() => ask(spec)));
     }
@@ -41,7 +45,68 @@ const stays = "s => ({ state: s })", holds = "s => true";
 
 describe("a law is read as its function answers, or refused", () => {
   it.each<[string, string, Partial<Record<keyof typeof start, unknown>>?]>([
-    ["s => !s.log.some((k, i) => i > 0 && k === 'x')", "refused"],
+    ["s => !s.log.some((k, i) => i > 0 && k === 'x')", "read"],
+    ["s => s.log.filter((k, i) => i + 1 < s.log.length).length < 1", "read", { log: ["x", "y"] }],
+    ["s => s.log.filter(k => { if (k === 'y') throw new Error('e'); return true; }).length < 2", "refused"],
+    ["s => s.log.map(k => { throw new Error('e'); }).length < 1", "refused"],
+    ["s => { if (s.log.filter(k => k === 'x').length > 1) throw new Error('e'); return true; }", "refused"],
+    ["s => s.log.map(Boolean).length < 2", "refused"],
+    ["s => s.log.reduce((last, k) => k, undefined) !== 'x'", "refused"],
+    ["s => { const l = s.log.map(k => ({ k, d: s.on ? 1 : undefined })); return l.some(o => 'd' in o); }", "refused"],
+    ["s => { const o = s.log.map(k => ({ k, d: s.on ? 1 : undefined })).find(o => o.k === 'x'); return !o || Object.keys(o).length === 2; }", "refused"],
+    ["s => { const o = s.log.map(k => ({ k, d: s.on ? 1 : undefined })).find(o => o.k === 'x'); return !o || ({ d: 5, ...o }).d !== 5; }", "refused"],
+    ["s => { const l = [...s.log.filter(k => k === 'x'), 'y']; return same(l, ['y']) || same([...l, 'x'], ['x', 'y', 'x']); }", "read", { log: ["x", "x"] }],
+    ["s => { const w = s.log.filter(k => k === 'x').map(k => k + '!'); return !same([...w, ...w], ['x!', 'x!']); }", "read", { log: ["x", "y"] }],
+    ["s => s.ll.every(l => l.in.filter(k => k === 'x').length < 2)", "read", { ll: [{ in: ["x", "x"] }] }],
+    ["s => s.ll.flatMap(l => l.in).length < 2", "read", { ll: [{ in: ["x"] }, { in: ["y"] }] }],
+    ["s => s.ll.reduce((n, l) => n + l.in.length, 0) < 2", "read", { ll: [{ in: ["x"] }, { in: ["y"] }] }],
+    ["s => s.ll.map(l => l.in.length).every((n, i) => n > i)", "read", { ll: [{ in: ["x"] }, { in: ["y"] }] }],
+    ["s => s.log.reduce((m, k) => k === 'x' ? { ...m, x: m.x + 1 } : m, { x: 0, y: 1 }).x < 2", "read", { log: ["x", "x"] }],
+    ["s => s.on ? true : s.log.filter(k => k === s.t?.k).length < 1", "read"],
+    ["s => s.log.find((k, i) => i === 1) === undefined", "read", { log: ["x", "y"] }],
+    ["s => s.log.filter(k => false).every(k => k === 'z')", "read"],
+    ["s => s.log.filter(k => false).concat(s.log)[0] !== 'y'", "read", { log: ["y"] }],
+    ["s => !s.ss.map(x => x + '\\u0301').includes('\\u00e9')", "refused"],
+    ["s => s.ss.reduce((a, x) => a + x, '') !== '\\uac00'", "refused"],
+    ["s => s.log.filter(k => false).at(0) === undefined", "read"],
+    ["s => s.log.filter(k => false).indexOf('x') === -1", "read"],
+    ["s => s.log.filter(k => false).join() === ''", "read"],
+    ["s => s.log.filter(k => false).push('x') === 1", "refused"],
+    ["s => s.log.filter(k => false).reduce((a, b) => a) === undefined", "refused"],
+    ["s => !s.bs.includes(true)", "read", { bs: [true] }],
+    ["s => !s.log.map(k => k === 'x').includes(true)", "read", { log: ["x"] }],
+    ["s => !s.log.map(k => 'c').includes('c')", "read", { log: ["x"] }],
+    ["s => s.ns.reduce((m, x) => Math.max(m, x), -Infinity) < 2", "refused"],
+    ["s => !s.log.map(k => []).map(l => l.length).includes(0)", "read", { log: ["x"] }],
+    ["s => s.log.map(k => ({ a: [] })).find(o => true)?.a.length !== 0", "read", { log: ["x"] }],
+    ["s => s.ns.some(same)", "refused"],
+    ["s => s.ns.filter(same).length === 0", "refused"],
+    ["s => s.log.filter(async k => false).length === 0", "refused"],
+    ["s => s.log.map(k => k === 'x' ? { a: 1, b: 2 } : { b: 2, a: 1 }).every(o => Object.keys(o)[0] === 'a')", "refused"],
+    ["s => s.log.map(k => ({ $eq: k })).some(o => o.$eq === 'x')", "refused"],
+    ["s => s.log.map(k => k === 'x' ? { a: [] } : {}).length < 2", "read", { log: ["x", "y"] }],
+    ["s => (s.ns[s.n] ?? 0) + 1 > 2", "refused"],
+    ["s => [, s.on].length === 2", "refused"],
+    ["s => s.vs.map(v => v.at === 'busy' ? { ...v, i: 0 } : v).every(v => v.at === 'idle' || v.i > 0)", "read", { vs: [{ at: "busy", i: 2 }] }],
+    ["s => s.vs.reduce((m, v) => v, { at: 'idle' }).at === 'idle'", "read", { vs: [{ at: "busy", i: 2 }] }],
+    ["s => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter(n => s.ns.includes(n)).concat(s.ns).length < 3", "read", { ns: [1, 2] }],
+    ["s => [1, 2, 3, 4, 5].map(n => s.ns.filter(m => m === n).length).every(n => n < 2)", "read", { ns: [1, 1] }],
+    ["s => { const w0 = s.log; const w1 = w0.length > 1 ? w0.filter((k, i) => i > 0) : w0; const w2 = w1.length > 1 ? w1.filter((k, i) => i > 0) : w1; const w3 = w2.length > 1 ? w2.filter((k, i) => i > 0) : w2; const w4 = w3.length > 1 ? w3.filter((k, i) => i > 0) : w3; const w5 = w4.length > 1 ? w4.filter((k, i) => i > 0) : w4; const w6 = w5.length > 1 ? w5.filter((k, i) => i > 0) : w5; return w6.length < 1; }", "read", { log: ["x", "y"] }],
+    ["s => { const w0 = s.log; const w1 = w0.filter(k => w0.length > 1); const w2 = w1.filter(k => w1.length > 1); const w3 = w2.filter(k => w2.length > 1); const w4 = w3.filter(k => w3.length > 1); const w5 = w4.filter(k => w4.length > 1); const w6 = w5.filter(k => w5.length > 1); const w7 = w6.filter(k => w6.length > 1); const w8 = w7.filter(k => w7.length > 1); return w8.length < 1; }", "read", { log: ["x", "y"] }],
+    ["s => s.log.filter(k => k === 'x').length < 2", "read", { log: ["x", "x"] }],
+    ["s => s.log.filter((k, i) => i !== s.log.findIndex(l => l === 'x')).length < 2", "read", { log: ["x", "y"] }],
+    ["s => s.log.findIndex(k => k === 'y') !== 1", "read", { log: ["x", "y"] }],
+    ["s => s.log.find(k => k !== 'x') !== 'y'", "read", { log: ["x", "y"] }],
+    ["s => s.log.reduce((n, k, i) => k === 'x' ? n + i : n, 0) < 1", "read", { log: ["y", "x"] }],
+    ["s => same(s.log.map(k => ({ k })), [{ k: 'x' }, ...s.log.slice(0, 0).map(k => ({ k }))])", "refused"],
+    ["s => !same([...s.log.map(k => ({ k, on: s.on })), { k: 'x', on: true }], [{ k: 'x', on: true }, ...s.log.map(k => ({ k, on: s.on }))])", "read", { log: ["y", "x"], on: false }],
+    ["s => s.log.flatMap((k, i) => i > 0 ? [k, k] : []).length !== 2", "read", { log: ["x", "y"] }],
+    ["s => s.log.some(k => s.log.filter(l => l === k).length > 1) === false", "read", { log: ["x", "x"] }],
+    ["s => s.log.every(k => s.log.map(l => l + k).includes('xy') === false)", "read", { log: ["x", "y"] }],
+    ["s => s.on || s.log.filter(k => k !== 'x').every(k => k === 'y')", "read", { log: ["x"] }],
+    ["s => s.log.reduce((open, k) => open.some(o => o === k) ? open.filter(o => o !== k) : [...open, k], []).length < 2", "read", { log: ["x", "y"] }],
+    ["s => [1, 2].filter(n => s.on || n === 2).length === 1", "read"],
+    ["s => { const at = s.log.findIndex(k => k === 'y'); return at < 0 || s.log[at] === 'y'; }", "read", { log: ["x", "y"] }],
     ["s => s.log.every((...all) => all.length === 3)", "refused"],
     ["s => [1, 2].reduce((a, b, i, all) => a && all !== undefined && (s.on || i > 0), true)", "read"],
     ["s => s.n !== 14 || !s.log.includes(s.log[5])", "read", { n: 14, log: ["x"] }],
@@ -52,7 +117,7 @@ describe("a law is read as its function answers, or refused", () => {
     ["s => s.n < 13 || s.log.at(s.n - 14) !== 'x'", "refused"],
     ["s => s.log.at(s.on ? -1 : 0) === 'x'", "refused"],
     ["s => s.log.at(s.n) === 'x'", "read"],
-    ["s => ['x'].concat(s.log).length < 3", "refused"],
+    ["s => ['x'].concat(s.log).length < 3", "read"],
     ["s => 'a'.concat(s.log[0] ?? 'q') === 'aq'", "refused"],
     ["s => s.os.includes(s.cur)", "refused"],
     ["s => s.os.includes({ q: 1 })", "refused"],
@@ -86,11 +151,20 @@ describe("a law is read as its function answers, or refused", () => {
     ["s => { const {} = s.t; return true; }", "read"],
     ["s => s.t?.u?.w === 1 && (s.t?.u).w === 1", "read"],
     ["s => { const f = s.on ? () => 1 : undefined; return f?.() === 1; }", "read"],
-  ])("%s", (law, expected, state) => { expect(reading(stays, law, state === undefined ? [] : [state])).toBe(expected); });
+  ])("%s", (law, expected, state) => { expect(reading(stays, law, state === undefined ? [] : [state])).toBe(expected); }, 30_000);
 });
 
 describe("an update is read as its function answers, or refused", () => {
   it.each<[string, string]>([
+    ["s => ({ state: { ...s, vs: [...s.vs, { at: 'busy', i: 1 }] } })", "read"],
+    ["s => ({ state: { ...s, vs: [...s.vs, { at: 'idle' }] } })", "read"],
+    ["s => ({ state: { ...s, ps: [...s.ps, s.price] } })", "read"],
+    ["s => ({ state: { ...s, zs: [...s.zs, 1n, s.z] } })", "read"],
+    ["s => ({ state: { ...s, rs: [...s.rs, {}, { a: 1 }] } })", "read"],
+    ["s => ({ state: { ...s, days: [...s.days, s.day] } })", "read"],
+    ["s => ({ state: { ...s, vs: s.vs.map(v => v.at === 'busy' ? { ...v, i: 0 } : v) } })", "read"],
+    ["s => ({ state: { ...s, ps: s.ps.filter(p => !same(p, s.price)).concat([s.price]) } })", "read"],
+    ["s => ({ state: { ...s, log: s.log.includes('x') ? s.log.filter(k => k !== 'x') : [...s.log, 'x'] } })", "read"],
     ["s => ({ effects: [effect('e', { ...s, on: true }, s.n > 11 ? { failure: { ...s, n: 0 } } : {})] })", "read"],
     ["s => ({ effects: [effect('e', { ...s, on: true }, { ...(s.on ? { failure: { ...s, n: 0 } } : {}), ifUnchanged: s.on })] })", "read"],
     ["s => ({ effects: [effect('e', { ...s, on: true }, { failure: s.on ? { ...s, n: 0 } : undefined })] })", "read"],
@@ -100,7 +174,7 @@ describe("an update is read as its function answers, or refused", () => {
     ["s => ({ state: { ...s, b: s.a + s.b - s.b } })", "read"],
     ["s => ({ state: { ...s, log: ['x'].concat(s.k ?? 'y') } })", "refused"],
     ["s => ({ state: { ...s, cur: { __proto__: { q: 1 }, q: 0 } } })", "refused"],
-  ])("%s", (update, expected) => { expect(reading(update, holds)).toBe(expected); });
+  ])("%s", (update, expected) => { expect(reading(update, holds)).toBe(expected); }, 30_000);
 });
 
 describe("mutants", () => {

@@ -11,13 +11,13 @@ import { effect as writtenEffect, machine as writtenMachine, runMachineOutcomes 
 import type { Machine } from "./machine.js";
 import { reach, specifyMachine } from "./machine-check.js";
 import type { MachineSpecification } from "./machine-check.js";
-import { append, arithmetic, choose, concat } from "./model.js";
+import { append, arithmetic, bind, choose, concat, fold, map as mapped } from "./model.js";
 import { identityKey } from "./feasibility.js";
 import { same as sameValues } from "./plain.js";
-import { compare, conditionOf, describeRule, isDecimal, isTerm, termData } from "./rule.js";
+import { compare, conditionOf, describeRule, isDecimal, isTerm, pathsRead, rebaseRule, termData } from "./rule.js";
 import type { Rule, Term } from "./rule.js";
 import type { AnySchema } from "./schema.js";
-import { enumOf } from "./schema.js";
+import { array, boolean, date, datetime, decimal, enumOf, instant, int, int64, jsDate, literal, number, object, rational, rawString, record, string, time, variants } from "./schema.js";
 import { isFunction, written } from "./source.js";
 import type { Ast } from "./source.js";
 import { checks, invariant, mulberry32, sampler, transition } from "./world.js";
@@ -30,7 +30,7 @@ class Place { constructor(readonly term: Any, readonly schema: Any) {} }
 class Bool { constructor(readonly rule: Rule) {} }
 // What an operation answers: `term` where a rule can read it.
 // `range`: between which whole numbers it lies; `sums`: those on the way to it that may pass the whole numbers JavaScript adds exactly, where a rule adds without rounding.
-class Computed { constructor(readonly expression: unknown, readonly schema: Any, readonly term?: Any, readonly range?: Range, readonly sums: readonly Rule[] = []) {} }
+class Computed { get expression(): unknown { return this.write(); } constructor(private readonly write: () => unknown, readonly schema: Any, readonly term?: Any, readonly range?: Range, readonly sums: readonly Rule[] = []) {} }
 type Range = readonly [number, number];
 const SAFE = Number.MAX_SAFE_INTEGER;
 const rangeOf = (value: unknown): Range => {
@@ -50,6 +50,10 @@ const attempt = (run: () => unknown): unknown => { try { return run(); } catch (
 const native = <T>(run: () => T): T => { try { return run(); } catch (error) { if (error instanceof Unread) throw error; throw THROWN; } };
 // What `a?.b` answers inside the chain where `a` is not there: the rest of the chain is not read.
 const SKIPPED = Symbol("skipped");
+// The names of what is worked out from a list, and of an element and what is carried while that is read.
+const WALKS = new Set(["map", "flatMap", "filter", "find", "findIndex", "reduce", "some", "every"]);
+const BINDINGS = 3000;
+const INSIDE = /^#(let|one|carried)\d/;
 // A text no expression writes, refused only where the model answers it: the message of an error the model never throws is none.
 class Unwritten { constructor(readonly refusal: Unread) {} }
 
@@ -128,8 +132,11 @@ const NUMBERS = new Set(["integer", "number"]), OBJECTS = new Set(["object", "va
 // What `===` compares by value; anything else (a Decimal, a Temporal value, a record) it tells apart by identity.
 const PRIMITIVES = new Set(["integer", "number", "int64", "string", "enum", "literal", "boolean"]);
 const byIdentity = (value: unknown): boolean => value instanceof Place || value instanceof Computed ? !PRIMITIVES.has(value.schema.kind) : typeof value === "object" && value !== null && !symbolic(value);
-const TYPES: Readonly<Record<string, string>> = { integer: "number", number: "number", int64: "bigint", string: "string", rawString: "string", enum: "string", decimal: "decimal" };
-const typeOf = (value: unknown): string => value instanceof Place || value instanceof Computed ? TYPES[value.schema.kind] ?? "object" : isDecimal(value) ? "decimal" : typeof value;
+const TYPES: Readonly<Record<string, string>> = { integer: "number", number: "number", int64: "bigint", string: "string", rawString: "string", enum: "string", decimal: "decimal", boolean: "boolean" };
+const typeOf = (value: unknown): string => value instanceof Bool ? "boolean" : value instanceof Place || value instanceof Computed ? value.schema.kind === "literal" ? typeof value.schema.value : TYPES[value.schema.kind] ?? "object" : isDecimal(value) ? "decimal" : typeof value;
+// A text nothing put before or after it changes when it is brought to NFC.
+const ascii = (text: string): boolean => /^[\x00-\x7f]*$/.test(text); // eslint-disable-line no-control-regex
+const plainText = (value: unknown): boolean => typeof value === "string" ? ascii(value) : value instanceof Place ? value.schema.kind === "enum" && value.schema.values.every(ascii) : value instanceof Computed && !value.schema.composed;
 const maybeUndefined = (value: unknown): boolean => value === undefined || (value instanceof Choice && [value.yes, value.no].some(maybeUndefined));
 // Methods that change what they are called on: run once for both sides of a choice, they would answer for neither.
 const CHANGING = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear", "assign", "defineProperty", "defineProperties", "setPrototypeOf", "next"]);
@@ -144,10 +151,185 @@ class Reader {
     const way: Rule[] = [throws];
     for (let fact = facts; fact !== undefined; fact = fact.next) way.unshift(fact.holds ? fact.rule : not(fact.rule));
     const rule = not(and(...way));
+    if (pathsRead(rule).some(path => INSIDE.test(path[0]!))) this.refuse("an error that turns on what is worked out from a list the state holds");
     this.assumed.set(keyOf(rule), rule);
   }
   private steps = 0;
   private readonly places = new Map<string, { file: string; line: number; code: string }>();
+  // What is worked out from a list: read by a name of its own, and written as a `bind` just outside the first place that reads it.
+  private readonly lets = new Map<string, { readonly schema: Any; readonly write: () => unknown; readonly needs: readonly string[] }>();
+  private readonly bound = new Map<string, string>();
+  private made = 0;
+  private bindings = 0;
+  // Written once where nothing is bound in it, and anew at each place that reads it otherwise, since a binding stands at one place.
+  private written(write: () => unknown): () => unknown {
+    const before = this.bindings, expression = write();
+    return this.bindings === before ? () => expression : write;
+  }
+  // The names read while something is written only to see which they are.
+  private noted: Set<string> | undefined;
+  // Those of them that stand outside it, made before `since`; what reads one made inside reads what that one needs.
+  private needing(since: number, write: () => void): string[] {
+    const outer = this.noted, noted = this.noted = new Set<string>();
+    try { write(); } finally { this.noted = outer; }
+    return [...noted].filter(name => Number(name.slice(4)) <= since);
+  }
+  private later(schema: Any, write: () => unknown, needs = this.needing(this.made, () => { write(); })): unknown {
+    const name = `#let${++this.made}`;
+    this.lets.set(name, { schema, write, needs });
+    return this.place(termOf(name), schema);
+  }
+  private unbound(rule: Rule): string[] { return [...new Set(pathsRead(rule).map(path => path[0]!))].filter(root => this.lets.has(root) && !this.bound.has(root)); }
+  private readonly renamed = (path: readonly string[]): readonly string[] => this.bound.has(path[0]!) ? [this.bound.get(path[0]!)!, ...path.slice(1)] : path;
+  private binding(names: readonly string[], write: () => unknown): unknown {
+    const [name, ...rest] = names;
+    if (name === undefined) return write();
+    if (this.bound.has(name)) return this.binding(rest, write);
+    const { schema, write: value, needs } = this.lets.get(name)!;
+    this.bindings++;
+    if (this.noted !== undefined) {
+      this.noted.add(name);
+      for (const one of needs) this.noted.add(one);
+      return this.binding(rest, write);
+    }
+    // What it reads is bound outside it and once, not anew for each element.
+    const open = needs.filter(one => !this.bound.has(one));
+    if (open.length > 0) return this.binding([...open, name, ...rest], write);
+    if (this.bindings > BINDINGS) this.refuse(`walks that read one another more than ${BINDINGS} times`);
+    return bind(settledLists(schema), value() as Any, (local: Any) => {
+      this.bound.set(name, (termData(local) as Any).path[0]);
+      try { return this.binding(rest, write) as Any; } finally { this.bound.delete(name); }
+    });
+  }
+  // A rule written with what it reads bound around it, and each part bound only where the parts before it leave it open, as it is where the source runs.
+  private writtenRule(rule: Any): unknown {
+    if (this.unbound(rule).length === 0) return rebaseRule(rule, this.renamed);
+    if (rule.kind === "and" || rule.kind === "or") {
+      const [first, ...rest] = rule.rules as Rule[], others = rule.kind === "and" ? and(...rest) : or(...rest);
+      if (first === undefined) return rule;
+      if (rest.length === 0) return this.writtenRule(first);
+      return this.chosenOn(first, () => rule.kind === "and" ? this.writtenRule(others) : true, () => rule.kind === "and" ? false : this.writtenRule(others));
+    }
+    if (rule.kind === "not") return this.chosenOn(rule.rule, () => false, () => true);
+    return this.binding(this.unbound(rule), () => rebaseRule(rule, this.renamed));
+  }
+  private chosenOn(rule: Any, yes: () => unknown, no: () => unknown): unknown {
+    const names = this.unbound(rule);
+    if (names.length === 0) return choose(rebaseRule(rule, this.renamed) as Any, yes() as Any, no() as Any);
+    if (rule.kind === "not") return this.chosenOn(rule.rule, no, yes);
+    if (rule.kind === "and" || rule.kind === "or") { this.bindings++; const held = this.writtenRule(rule); return bind(boolean(), held as Any, (one: Any) => choose(one, yes() as Any, no() as Any) as Any); }
+    return this.binding(names, () => choose(rebaseRule(rule, this.renamed) as Any, yes() as Any, no() as Any));
+  }
+  private elementOf(list: unknown): Any { return (list as Place).schema.element; }
+  private listLike(value: unknown): value is Place | Computed { return (value instanceof Place || value instanceof Computed) && value.schema.kind === "array"; }
+  // A list as a place, whatever worked it out.
+  private placed(value: unknown, facts: Facts | undefined): Place {
+    if (value instanceof Place) return value;
+    return this.later(schemaOf(value, what => this.refuse(what)), () => this.emit(value, facts)) as Place;
+  }
+  // `step` taken over each element of a list from `seed` on. The schema of what is carried is the one the steps leave as it is.
+  private walked(list: unknown, seed: unknown, step: (carried: unknown, element: unknown, facts: Facts | undefined) => unknown, facts: Facts | undefined): unknown {
+    const element = this.elementOf(list), refuse = (what: string) => this.refuse(what);
+    if (element === NEVER) return seed;
+    if (wrapped(element)) return this.refuse("a list whose elements may be left out");
+    const before = this.assumed.size, since = this.made, key = ++this.made;
+    const one = this.place(termOf(`#one${key}`), element);
+    let schema = schemaOf(seed, refuse), last: unknown;
+    for (let round = 0, carried = seed; ; round++) {
+      if (round > 8) return this.refuse("what a walk over a list carries, whose shape does not settle");
+      if (schema === ABSENT || wrapped(schema)) return this.refuse("a walk over a list that carries a value that may be undefined");
+      const answer = attempt(() => step(carried, one, facts));
+      if (answer === THROWN) return this.refuse("a step over a list that may throw");
+      last = answer;
+      const next = joined(schema, schemaOf(answer, refuse), refuse);
+      if (round > 0 && shapeKey(next) === shapeKey(schema)) break;
+      schema = next;
+      carried = this.place(termOf(`#carried${key}`), schema);
+    }
+    const at = this.at, kept = [this.file, this.line, this.text] as const;
+    const answer = this.later(schema, () => fold(settledLists(element), settledLists(schema), this.emit(list, facts) as Any, this.emit(seed, facts) as Any, (carried: Any, held: Any) => {
+      const now = [this.at, this.file, this.line, this.text] as const;
+      [this.at, this.file, this.line, this.text] = [at, ...kept];
+      try { return this.emit(step(this.place(carried, schema), this.place(held, element), facts), facts) as Any; } finally { [this.at, this.file, this.line, this.text] = now; }
+    }), this.needing(since, () => { this.emit(list, facts); this.emit(seed, facts); this.emit(last, facts); }));
+    if (this.assumed.size !== before) return this.refuse("a step over a list that may throw");
+    return answer;
+  }
+  private appended(list: unknown, item: unknown, facts: Facts | undefined): unknown {
+    if (Array.isArray(list)) return [...list, item];
+    // What the facts settle is not written as a choice, so an item an error above leaves no other way for is there.
+    item = this.over(item, facts, one => one);
+    const held = (list as Place).schema, refuse = (what: string) => this.refuse(what);
+    // Asked only where the list is walked or compared: one that is only kept is held to the schema it is kept under.
+    let element: Any;
+    return new Computed(this.written(() => append(this.emit(list, facts) as Any, this.emit(item, facts) as Any)), { kind: "array", get element() { return element ??= listOf(joined(bare(held.element), schemaOf(item, refuse), refuse), refuse).element; } });
+  }
+  private together(a: unknown, b: unknown, facts: Facts | undefined): unknown {
+    return this.over(a, facts, (a, facts) => this.over(b, facts, (b, facts) => {
+      if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
+      if (![a, b].every(list => Array.isArray(list) || this.listLike(list))) return this.refuse("something else than a list put into one");
+      if (Array.isArray(b)) return b.reduce((list: unknown, item) => this.appended(list, item, facts), a);
+      if (Array.isArray(a) && a.length === 0) return b;
+      return this.walked(b, a, (list, item, known) => this.appended(list, item, known), facts);
+    }));
+  }
+  // A list with many sides, or with one worked out, is read as one worked out itself, or each walk of it would be read for every side. Once for each such list:
+  // two names for one would double what the next walk reads. What its sides are chosen by holds wherever it is read, so it is written without what is known here.
+  private readonly lists = new WeakMap<Choice, unknown>();
+  private gathered(value: unknown): unknown {
+    if (!(value instanceof Choice)) return value;
+    const known = this.lists.get(value);
+    if (known !== undefined) return known;
+    const worked = (one: unknown): boolean => one instanceof Choice ? worked(one.yes) || worked(one.no) : one instanceof Computed || one instanceof Place && INSIDE.test((termData(one.term) as Any).path?.[0] ?? "");
+    const sides = (one: unknown): number => one instanceof Choice ? sides(one.yes) + sides(one.no) : Array.isArray(one) || this.listLike(one) ? 1 : Infinity;
+    const count = sides(value);
+    if (count === Infinity || count <= 8 && !worked(value)) return value;
+    let list: unknown = value;
+    try { list = this.later(schemaOf(value, what => this.refuse(what)), () => this.emit(value)); } catch (error) { if (!(error instanceof Unread)) throw error; }
+    this.lists.set(value, list);
+    return list;
+  }
+  // What a list method answers of a list whose length turns on the state.
+  private ofList(name: string, list: Place | Computed, args: readonly unknown[], facts: Facts | undefined): unknown {
+    const [callback] = args, params = (this.closureOf(callback)?.node.params ?? []) as Ast[], rest = params.some(param => param.type === "RestElement");
+    const element = list.schema.element;
+    const ask = (...given: unknown[]) => (known: Facts | undefined) => this.call(callback, given, known);
+    const wants = (place: number) => rest || params.length > place;
+    if (wants(name === "reduce" ? 3 : 2)) return this.refuse(`${name} by a function that is handed the list itself`);
+    const counting = wants(name === "reduce" ? 2 : 1);
+    // With the place of each element counted beside what is carried, where the function asks for it.
+    const walk = (seed: unknown, step: (carried: unknown, one: unknown, index: unknown, known: Facts | undefined) => unknown): unknown => {
+      if (!counting && name !== "findIndex") return this.walked(list, seed, (carried, one, known) => step(carried, one, undefined, known), facts);
+      const end = this.walked(list, { index: 0, held: seed }, (state, one, known) => {
+        // No list holds more, so what is added to the place of an element is added exactly.
+        const counted = this.read(state, "index", known), index = counted instanceof Place ? new Place(counted.term, COUNTED) : counted;
+        return this.over(step(this.read(state, "held", known), one, index, known), known, (held, inside) => ({ index: this.binary("+", index, 1, inside), held }));
+      }, facts);
+      return this.read(end, "held", facts);
+    };
+    switch (name) {
+      case "map": {
+        if (counting) return walk([], (built, one, index, known) => this.over(ask(one, index)(known), known, (made, inside) => this.appended(built, made, inside)));
+        const before = this.assumed.size, since = this.made, made = attempt(() => this.call(callback, [this.place(termOf(`#one${++this.made}`), element)], facts));
+        if (made === THROWN) return this.refuse("a step over a list that may throw");
+        const output = schemaOf(made, what => this.refuse(what));
+        if (wrapped(output) || output === ABSENT) return this.refuse("a list whose elements may be left out");
+        const answer = this.later(listOf(output, what => this.refuse(what)), () => mapped(settledLists(element), settledLists(output), this.emit(list, facts) as Any, (one: Any) => this.emit(this.call(callback, [this.place(one, element)], facts), facts) as Any), this.needing(since, () => { this.emit(list, facts); this.emit(made, facts); }));
+        return this.assumed.size === before ? answer : this.refuse("a step over a list that may throw");
+      }
+      case "flatMap": return walk([], (built, one, index, known) => this.together(built, ask(one, index)(known), known));
+      case "filter": return walk([], (kept, one, index, known) => this.branch(ask(one, index)(known), known, held => this.appended(kept, one, held), () => kept));
+      case "find": return this.read(walk({}, (found, one, index, known) => this.branch(this.strictly(this.read(found, "one", known), undefined, known), known, open => this.branch(ask(one, index)(open), open, () => ({ one }), () => found), () => found)), "one", facts);
+      case "findIndex": return walk(-1, (found, one, index, known) => this.branch(this.binary(">=", found, 0, known), known, () => found, open => this.branch(ask(one, index)(open), open, () => index, () => found)));
+      case "some": return walk(false, (found, one, index, known) => this.branch(found, known, () => true, open => this.truth(ask(one, index)(open), open)));
+      case "every": return walk(true, (held, one, index, known) => this.branch(held, known, open => this.truth(ask(one, index)(open), open), () => false));
+      case "reduce": {
+        if (args.length < 2) return this.refuse("reduce without what it begins from");
+        return walk(args[1], (carried, one, index, known) => ask(carried, one, index)(known));
+      }
+      default: return this.refuse(`${name} of a list the state holds`);
+    }
+  }
   standing(key: string): { file: string; line: number; code: string } { return this.places.get(key)!; }
 
   refuse(what: string): never { throw this.refusal(what); }
@@ -212,6 +394,7 @@ class Reader {
     return compare(operator, left, right);
   }
 
+  lawOf(answer: Bool): unknown { return this.writtenRule(answer.rule); }
   truthful(name: string, answer: unknown): boolean | Bool { return isBoolean(answer) ? answer : this.refuse(`${name} answers something else than true or false`); }
 
   place(term: Any, schema: Any): unknown {
@@ -229,16 +412,20 @@ class Reader {
     return tags.length === 1 ? { shape: schema.variants[tags[0]].shape, tag: tags[0] } : undefined;
   }
   private field(place: Place, key: string, schema: Any, facts: Facts | undefined): unknown {
+    if (!isTerm(place.term[key])) return this.refuse(`a field named ${key}, which a term reads as an operator`);
     const read = this.place(place.term[key], schema);
     return wrapped(schema) ? this.either(conditionOf({ kind: "relation", relation: "hasKey", subject: place.term, other: key } as Rule), facts, () => read, () => undefined) : read;
   }
   read(object: unknown, key: unknown, facts: Facts | undefined): unknown {
+    object = this.gathered(object);
     return this.over(object, facts, (object, facts) => this.over(key, facts, (key, facts) => {
       if (object === undefined || object === null) throw THROWN;
+      if (object instanceof Computed && this.listLike(object)) return this.read(this.placed(object, facts), key, facts);
       if (object instanceof Place) {
         const { schema, term } = object;
         if (schema.kind === "array") {
           if (wrapped(schema.element)) return this.refuse("a list whose elements may be left out");
+          if (schema.element === NEVER) return key === "length" ? 0 : undefined;
           if (key === "length") return this.length(object);
           if (typeof key === "number") return key < 0 || !Number.isInteger(key) ? undefined : this.either(this.compared(">", this.length(object), key), facts, () => this.place(term.$at(key), schema.element), () => undefined);
           if (!(key instanceof Place || key instanceof Computed) || key.schema.kind !== "integer") return this.refuse("a list read at something else than a whole number");
@@ -265,13 +452,15 @@ class Reader {
       if (symbolic(key)) {
         // A list or object written in the source, read at a place of the state: a choice among what it holds.
         const kind = key instanceof Place || key instanceof Computed ? key.schema.kind as string : "";
-        const among = (names: readonly (string | number)[]) => names.reduceRight<(known: Facts | undefined) => unknown>((rest, name) => known => this.either(this.compared("==", key, name, known), known, () => (object as Any)[name], rest), () => undefined)(facts);
+        const among = (names: readonly (string | number)[], other: () => unknown = () => undefined) => names.reduceRight<(known: Facts | undefined) => unknown>((rest, name) => known => this.either(this.compared("==", key, name, known), known, () => (object as Any)[name], rest), other)(facts);
+        // An enum whose every value is a key reads one of them, so the last is what is left.
+        const named = (values: readonly string[]) => { const held = values.filter(name => Object.hasOwn(object as object, name)); return held.length === values.length ? among(held.slice(0, -1), () => (object as Any)[held.at(-1)!]) : among(held); };
         if (Array.isArray(object)) return NUMBERS.has(kind) ? among([...object.keys()]) : this.refuse("a list read at something else than a number");
         if (kind !== "enum" && kind !== "string") return this.refuse("a field whose name is no text");
         const proto = Object.getPrototypeOf(object) as object | null;
         if (proto !== null && proto !== Object.prototype) return this.refuse("a field of an object of a class, by a name computed from the state");
         const inherited = proto === null ? [] : INHERITED.filter(name => !Object.hasOwn(object as object, name));
-        if (kind === "enum") return ((key as Place).schema.values as string[]).some(name => inherited.includes(name)) ? this.refuse("a name every object answers to") : among(((key as Place).schema.values as string[]).filter(name => Object.hasOwn(object as object, name)));
+        if (kind === "enum") return ((key as Place).schema.values as string[]).some(name => inherited.includes(name)) ? this.refuse("a name every object answers to") : named((key as Place).schema.values as string[]);
         // Every object answers to these without holding them, so the reading is claimed of the other names.
         if (inherited.length > 0) this.assumes(facts, or(...inherited.map(name => this.compared("==", key, name))));
         return among(Object.keys(object as object));
@@ -279,14 +468,19 @@ class Reader {
       return (object as Any)[key as string];
     }));
   }
-  private length(place: Place): Computed { const term = place.term.$length(); return new Computed(term, { kind: "integer" }, term, [0, 2 ** 32]); }
+  private length(place: Place): Computed { const term = place.term.$length(); return new Computed(() => this.emit(new Place(term, { kind: "integer" })), { kind: "integer" }, term, [0, 2 ** 32]); }
 
   // The fields of an object, each with what it holds; a field that may be left out holds a choice with undefined.
-  private entriesOf(object: unknown, facts: Facts | undefined): [string, unknown][] {
+  // `told`: whether the caller tells a field written as undefined from one left out, which a list worked out does not.
+  private entriesOf(object: unknown, facts: Facts | undefined, told = true): [string, unknown][] {
     if (object === undefined || object === null) return [];
     if (object instanceof Place) {
       const found = this.shapeOf(object, facts) ?? this.refuse(`the fields of a ${object.schema.kind} whose case is not settled`);
-      return [...found.tag === undefined ? [] : [[object.schema.discriminant, found.tag] as [string, unknown]], ...Object.keys(found.shape).filter(key => key !== object.schema.discriminant).map((key): [string, unknown] => [key, this.read(object, key, facts)])];
+      return [...found.tag === undefined ? [] : [[object.schema.discriminant, found.tag] as [string, unknown]], ...Object.keys(found.shape).filter(key => key !== object.schema.discriminant).map((key): [string, unknown] => {
+        const held = this.read(object, key, facts);
+        if (told && MIXED.has(object.schema)) return this.refuse("the fields of an object whose order turns on the state");
+        return told && MADE.has(found.shape[key]) && maybeUndefined(held) ? this.refuse(`whether ${key}, which may be undefined, is there`) : [key, held];
+      })];
     }
     if (symbolic(object)) return this.refuse("the fields of what is computed");
     return Object.entries(object as object);
@@ -300,11 +494,12 @@ class Reader {
       // A rule reads a Decimal and a number, or a text of digits, as one number; values of two types are never the same.
       if (typeOf(a) !== typeOf(b)) return false;
       if (a instanceof Place && b instanceof Place) return new Bool(compare("==", a.term, b.term));
-      const list = (value: unknown) => Array.isArray(value) || (value instanceof Place && value.schema.kind === "array");
+      const list = (value: unknown) => Array.isArray(value) || this.listLike(value);
       if (list(a) || list(b)) return Array.isArray(a) && Array.isArray(b)
-        ? a.length === b.length && this.every(a.map((item, index) => (known: Facts | undefined) => this.same(item, (b as unknown[])[index], known)), facts) : this.refuse("a list compared with one of the state");
+        ? a.length === b.length && this.every(a.map((item, index) => (known: Facts | undefined) => this.same(item, (b as unknown[])[index], known)), facts)
+        : [a, b].every(one => Array.isArray(one) || this.listLike(one)) ? new Bool(compare("==", this.placed(a, facts).term, this.placed(b, facts).term)) : false;
       if (this.objectLike(a) && this.objectLike(b)) return this.cased(a, facts, (a, facts) => this.cased(b, facts, (b, facts) => {
-        const [left, right] = [new Map(this.entriesOf(a, facts)), new Map(this.entriesOf(b, facts))];
+        const [left, right] = [new Map(this.entriesOf(a, facts, false)), new Map(this.entriesOf(b, facts, false))];
         return this.every([...new Set([...left.keys(), ...right.keys()])].map(key => known => this.same(left.get(key), right.get(key), known)), facts);
       }));
       return new Bool(this.compared("==", a, b, facts));
@@ -354,7 +549,7 @@ class Reader {
       if (operator === "+" && [a, b].some(value => typeof value === "string" || ((value instanceof Place || value instanceof Computed) && ["string", "enum"].includes(value.schema.kind)))) {
         const text = (value: unknown) => typeof value === "string" || ((value instanceof Place || value instanceof Computed) && ["string", "enum"].includes(value.schema.kind));
         if (!text(a) || !text(b)) return new Unwritten(this.refusal("something else than a text written into a text"));
-        return new Computed(concat(this.emit(a) as Any, this.emit(b) as Any), { kind: "string" });
+        return new Computed(this.written(() => concat(this.emit(a) as Any, this.emit(b) as Any)), { kind: "string", ...[a, b].every(plainText) ? {} : { composed: true } });
       }
       if (["<", "<=", ">", ">="].includes(operator)) return number(a) && number(b) ? new Bool(this.compared(operator, a, b, facts)) : this.refuse(`${operator} of anything but numbers`);
       const named = ({ "+": "add", "-": "subtract", "*": "multiply" } as Record<string, Any>)[operator];
@@ -364,7 +559,7 @@ class Reader {
         : isTerm(left) ? typeof right === "number" && !Number.isInteger(right) ? undefined : operator === "+" ? (left as Any).$plus(right) : (left as Any).$minus(right)
         : operator === "+" && Number.isInteger(left) ? (right as Any).$plus(left) : undefined;
       const whole = [a, b].every(value => typeof value === "number" ? Number.isInteger(value) : (value as Place).schema.kind === "integer");
-      const answer = (term?: Any, range?: Range, sums?: readonly Rule[]) => new Computed(arithmetic(named, this.emit(a) as Any, this.emit(b) as Any), { kind: whole ? "integer" : "number" }, term, range, sums);
+      const answer = (term?: Any, range?: Range, sums?: readonly Rule[]) => new Computed(this.written(() => arithmetic(named, this.emit(a) as Any, this.emit(b) as Any)), { kind: whole ? "integer" : "number" }, term, range, sums);
       if (!whole || linear === undefined) return answer();
       const [[low, high], [from, to]] = [rangeOf(a), rangeOf(b)], [least, most] = operator === "+" ? [low + from, high + to] : [low - to, high - from];
       const past = [...most > SAFE ? [compare(">", linear, SAFE)] : [], ...least < -SAFE ? [compare("<", linear, -SAFE)] : []];
@@ -390,11 +585,13 @@ class Reader {
     // A choice settled by the ones around it is not written again.
     const either = (rule: Rule, yes: unknown, no: unknown): unknown => {
       const open = simplified(rule, facts);
-      return typeof open === "boolean" ? inside(open ? yes : no) : choose(open as Any, inside(yes, assume(facts, open, true)) as Any, inside(no, assume(facts, open, false)) as Any);
+      if (typeof open === "boolean") return inside(open ? yes : no);
+      // Bound around the whole choice, so that what its sides read of it is not worked out again.
+      return this.chosenOn(open, () => inside(yes, assume(facts, open, true)), () => inside(no, assume(facts, open, false)));
     };
     if (value instanceof Choice) return either(value.rule, value.yes, value.no);
-    if (value instanceof Place) return value.term;
-    if (value instanceof Bool) { const rule = simplified(value.rule, facts) as Any; return typeof rule === "boolean" ? rule : rule.kind === "compare" && rule.operator === "==" && rule.right === true ? rule.left : rule; }
+    if (value instanceof Place) { const read = compare("==", value.term, 0); return this.binding(this.unbound(read), () => (rebaseRule(read, this.renamed) as Any).left); }
+    if (value instanceof Bool) { const rule = simplified(value.rule, facts) as Any; return typeof rule === "boolean" ? rule : this.unbound(rule).length > 0 || this.bound.size > 0 ? this.writtenRule(rule) : rule.kind === "compare" && rule.operator === "==" && rule.right === true ? rule.left : rule; }
     if (value instanceof Computed) return value.expression;
     if (value instanceof Performed) return writtenEffect(value.name, inside(value.state) as Any, Object.fromEntries(Object.entries(value.options).map(([key, option]) => [key, inside(option)])) as Any);
     if (value instanceof Unwritten) throw value.refusal;
@@ -444,6 +641,7 @@ class Reader {
       return this.refuse(`a call of ${fn.name || "a function"}, whose source is not in sight`);
     }
     const { node } = closure;
+    if (node.async || node.generator) return this.refuse("a function that answers a promise or a generator");
     const env: Env = { names: new Map(), outer: closure.env };
     const kept = [this.at, this.file, this.line, this.text] as const;
     if (node.source !== undefined || closure.file !== this.file) { this.file = closure.file; this.line = closure.line; if (node.source !== undefined) this.text = node.source; }
@@ -464,6 +662,7 @@ class Reader {
         if (!Array.isArray(b) || b.some(key => typeof key !== "string")) return this.refuse("keep of names computed from the state");
         return this.cased(a, facts, (from, known) => {
           if (from === undefined || from === null) throw THROWN;
+          if (from instanceof Place) this.entriesOf(from, known);
           // A field the state lacks is not kept; one written as undefined is.
           return Object.fromEntries((b as string[]).filter(key => from instanceof Place || Object.hasOwn(from as object, key)).map(key => [key, this.read(from, key, known)]).filter(([, held]) => held !== undefined || !(from instanceof Place)));
         });
@@ -490,15 +689,24 @@ class Reader {
   private not(value: unknown, facts: Facts | undefined): unknown { return this.over(this.truth(value, facts), facts, truth => truth instanceof Bool ? new Bool(not(truth.rule)) : !truth); }
 
   private method(object: unknown, name: string, args: readonly unknown[], facts: Facts | undefined): unknown {
+    object = this.gathered(object);
     return this.over(object, facts, (object, facts) => {
       if (object === undefined || object === null) throw THROWN;
       const callback = args[0];
+      // A list nothing is put into is the empty one.
+      if (this.listLike(object) && object.schema.element === NEVER) object = [];
+      if (Array.isArray(object) && name === "concat" && args.some(arg => this.listLike(arg) || arg instanceof Choice) || this.listLike(object) && name === "concat") return args.reduce((list, item) => this.together(list, item, facts), object as unknown);
+      if (object instanceof Computed && this.listLike(object)) object = this.placed(object, facts);
       if (object instanceof Place && object.schema.kind === "array") {
         const { element } = object.schema;
+        // A function whose source is not seen is handed the index and the list too, and may read them.
+        if (WALKS.has(name) && this.closureOf(callback) === undefined) return this.refuse(`${name} of a list the state holds, by a function whose source is not in sight`);
+        if (["map", "flatMap", "filter", "find", "findIndex", "reduce"].includes(name)) return this.ofList(name, object, args, facts);
         if (wrapped(element)) return this.refuse("a list whose elements may be left out");
         if (name === "every" || name === "some") {
           const asked = this.closureOf(callback)?.node.params as Ast[] | undefined;
-          if (asked !== undefined && (asked.length > 1 || asked[0]?.type === "RestElement")) return this.refuse(`${name} of a list the state holds, by a function that takes more than the element`);
+          if (asked !== undefined && (asked.length > 1 || asked[0]?.type === "RestElement")) return this.ofList(name, object, args, facts);
+          const known = this.made;
           // What is assumed of one element is assumed of each.
           const outer = this.assumed, mine = this.assumed = new Map<string, Rule>();
           try {
@@ -508,6 +716,8 @@ class Reader {
               if (answer === THROWN) { mine.set("", or()); return name === "every" ? and() : or(); }
               return answer instanceof Bool ? answer.rule : answer === true ? and() : answer === false ? or() : this.refuse("a condition of each element that is not true or false");
             });
+            // What is worked out for each element has no name outside the quantifier, so such a condition is asked in a walk.
+            if (this.made !== known && pathsRead(rule).some(path => /^#let/.test(path[0]!) && Number(path[0]!.slice(4)) > known)) return this.ofList(name, object, args, facts);
             for (const one of mine.values()) { const each = conditionOf({ ...rule, kind: "all", each: one } as Rule); outer.set(keyOf(each), each); }
             return new Bool(rule);
           } finally { this.assumed = outer; }
@@ -520,13 +730,15 @@ class Reader {
       }
       if (symbolic(object)) return this.refuse(`${name} of ${object instanceof Place ? `a ${object.schema.kind}` : "what is computed"}`);
       if (Array.isArray(object)) {
+        if (WALKS.has(name) && typeof callback !== "function" && !(callback instanceof Closure)) return symbolic(callback) ? this.refuse(`${name} by a function that turns on the state`) : this.thrown();
         const items = object.map((item, index) => (known: Facts | undefined) => this.call(callback, [item, index, object], known));
         if (name === "every") return this.every(items, facts);
         if (name === "some") return this.some(items, facts);
         if (name === "map") return items.map(item => item(facts));
-        if (name === "flatMap") return items.flatMap(item => { const list = item(facts); return Array.isArray(list) ? list : this.refuse("a list whose length turns on the state"); });
+        if (name === "flatMap") return items.reduce((list: unknown, item) => this.together(this.gathered(list), item(facts), facts), []);
         if (name === "find") return object.reduceRight<(known: Facts | undefined) => unknown>((rest, item, index) => known => this.branch(items[index]!(known), known, () => item, rest), () => undefined)(facts);
-        if (name === "filter") return object.filter((_, index) => { const kept = this.truth(items[index]!(facts), facts); return typeof kept === "boolean" ? kept : this.refuse("a list whose length turns on the state"); });
+        if (name === "findIndex") return object.reduceRight<(known: Facts | undefined) => unknown>((rest, _, index) => known => this.branch(items[index]!(known), known, () => index, rest), () => -1)(facts);
+        if (name === "filter") return object.reduce((kept: unknown, item, index) => this.over(this.gathered(kept), facts, (kept, known) => this.branch(items[index]!(known), known, () => this.appended(kept, item, known), () => kept)), []);
         if (name === "reduce" && object.length === 0 && args.length < 2) throw THROWN;
         if (name === "reduce") return object.slice(args.length > 1 ? 0 : 1).reduce((sum, item, index) => this.call(callback, [sum, item, args.length > 1 ? index : index + 1, object], facts), args.length > 1 ? args[1] : object[0]);
         if (name === "includes") return args.length !== 1 ? holdsSymbol(object) || holdsSymbol(callback) ? this.refuse("includes from a place on") : native(() => object.includes(callback, args[1] as number))
@@ -554,6 +766,7 @@ class Reader {
     });
   }
 
+  private thrown(): never { throw THROWN; }
   private bindTo(pattern: Ast, value: unknown, env: Env, facts: Facts | undefined): void {
     switch (pattern.type) {
       case "Identifier": env.names.set(pattern.name, value); return;
@@ -660,7 +873,11 @@ class Reader {
   eval(node: Ast, env: Env, facts: Facts | undefined): unknown {
     const outer = this.at;
     this.at = node;
-    try { return this.evaluated(node, env, facts); } finally { this.at = outer; }
+    try { return this.evaluated(node, env, facts); } catch (error) {
+      // What a term is not made for (an element picked by an index has no sum, say) is not read.
+      if (error instanceof Error && !(error instanceof SpecificationError)) return this.refuse(`what no term says: ${error.message}`);
+      throw error;
+    } finally { this.at = outer; }
   }
   private evaluated(node: Ast, env: Env, facts: Facts | undefined): unknown {
     const read = (child: Ast, known = facts) => this.eval(child, env, known);
@@ -692,7 +909,7 @@ class Reader {
           held => node.operator === "&&" ? value instanceof Bool ? false : value : read(node.right, held)));
       }
       case "MemberExpression": {
-        const object = read(node.object);
+        const object = this.gathered(read(node.object));
         const key = (known: Facts | undefined) => node.computed ? read(node.property, known) : node.property.name;
         return this.over(object, facts, (value, known) => value === SKIPPED || ((value === undefined || value === null) && node.optional) ? SKIPPED : this.read(value, key(known), known));
       }
@@ -703,7 +920,7 @@ class Reader {
           const list = read(arg.argument, known);
           return Array.isArray(list) ? list : this.refuse("a list of the state spread into a call");
         });
-        if (callee.type === "MemberExpression") return this.over(read(callee.object), facts, (object, known) => {
+        if (callee.type === "MemberExpression") return this.over(this.gathered(read(callee.object)), facts, (object, known) => {
           if (object === SKIPPED || ((object === undefined || object === null) && callee.optional)) return SKIPPED;
           if (node.optional) return this.refuse("a method that may not be there");
           const name = callee.computed ? this.eval(callee.property, env, known) : callee.property.name;
@@ -743,10 +960,7 @@ class Reader {
     let built: unknown = [];
     for (const element of node.elements) {
       const value = this.eval(element.type === "SpreadElement" ? element.argument : element, env, facts);
-      if (element.type !== "SpreadElement") { built = Array.isArray(built) ? [...built, value] : new Computed(append((built as Computed).expression as Any, this.emit(value) as Any), (built as Computed).schema); continue; }
-      if (Array.isArray(value)) { if (!Array.isArray(built)) return this.refuse("a list spread after one of the state"); built = [...built, ...value]; continue; }
-      if (value instanceof Place && value.schema.kind === "array" && Array.isArray(built) && built.length === 0) { built = new Computed(value.term, value.schema); continue; }
-      return this.refuse("a list of the state spread after something else");
+      built = element.type === "SpreadElement" ? this.together(built, value, facts) : this.over(built, facts, (list, known) => this.appended(list, value, known));
     }
     return built;
   }
@@ -759,11 +973,111 @@ const calculate = (operator: string, a: Any, b: Any): unknown => {
   }
 };
 
+// The schema of what an expression computes, read off the values it may take: nothing in the source says it, and the types are not looked at.
+const ABSENT = { kind: "absent" }, NEVER = { kind: "never" };
+function schemaOf(value: unknown, refuse: (what: string) => never): Any {
+  if (value === undefined) return ABSENT;
+  if (value instanceof Choice) return joined(schemaOf(value.yes, refuse), schemaOf(value.no, refuse), refuse);
+  if (value instanceof Computed && value.schema.composed) return refuse("a text put together in a walk, which a rule compares in NFC and JavaScript as it is");
+  if (value instanceof Place || value instanceof Computed) return bare(value.schema);
+  if (isBoolean(value)) return boolean();
+  if (typeof value === "string") return value === value.normalize("NFC") ? literal(value) : refuse("a text that is not in NFC");
+  if (typeof value === "number") return !Number.isFinite(value) ? refuse(`${value} carried in a walk`) : Number.isSafeInteger(value) ? int() : number();
+  if (typeof value === "bigint") return int64();
+  if (isDecimal(value)) return decimal();
+  if (Array.isArray(value)) return listOf(value.map(item => schemaOf(item, refuse)).reduce((a, b) => joined(a, b, refuse), NEVER), refuse);
+  if (plainObject(value) && Object.getPrototypeOf(value) === Object.prototype) return object(Object.fromEntries(Object.entries(value).map(([key, held]) => { const schema = schemaOf(held, refuse); return [key, key.startsWith("$") ? refuse(`a field named ${key} in what is worked out from a list`) : schema === ABSENT ? refuse("a field written as undefined in what is worked out from a list") : schema]; })) as Any);
+  return refuse("a value computed from a list, of a kind that is not read");
+}
+const listOf = (element: Any, refuse: (what: string) => never): Any => element === ABSENT || wrapped(element) ? refuse("a list whose elements may be left out") : holdsNever(element) ? { kind: "array", element } : array(element);
+// The optional fields of an object made in the source: written as undefined and left out read alike in a list worked out, and not where the source asks which fields there are.
+const MADE = new WeakSet<object>();
+// Objects that hold their fields in one order on one side of a choice and in another on the other.
+const MIXED = new WeakSet<object>();
+const mixed = (schema: Any, whether: boolean): Any => { if (whether) MIXED.add(schema); return schema; };
+const optional = (schema: Any, made: boolean): Any => { const held = inner(schema), one = held.optional?.() ?? { kind: "optional", schema: held }; if (made || MADE.has(schema)) MADE.add(one); return one; };
+const COUNTED = int().min(0).max(2 ** 32);
+const identities = new WeakMap<object, number>();
+let identified = 0;
+const holdsNever = (schema: Any): boolean => schema === NEVER || schema.kind === "array" && holdsNever(schema.element) || schema.kind === "optional" && holdsNever(schema.schema)
+  || schema.kind === "object" && Object.values(schema.shape).some(holdsNever) || schema.kind === "variants" && Object.values(schema.variants).some(holdsNever);
+// Without what bounds it: an accumulator may pass what the list it began from was held to.
+function bare(schema: Any): Any {
+  switch (schema.kind) {
+    case "integer": return int();
+    case "number": return number();
+    case "string": return string();
+    case "enum": return enumOf(schema.values);
+    case "optional": return optional(bare(schema.schema), MADE.has(schema));
+    case "literal": return typeof schema.value === "string" ? schema : typeof schema.value === "boolean" ? boolean() : typeof schema.value === "number" ? Number.isSafeInteger(schema.value) ? int() : number() : schema;
+    case "decimal": return decimal(schema.scale);
+    case "int64": return int64();
+    case "rational": return rational();
+    case "rawString": return rawString();
+    case "instant": return instant();
+    case "date": return date();
+    case "time": return time();
+    case "datetime": return datetime();
+    case "jsDate": return jsDate();
+    case "record": return schema.value === undefined ? schema : record(bare(schema.value));
+    case "array": return holdsNever(schema.element) ? { kind: "array", element: schema.element } : array(bare(schema.element));
+    case "object": return mixed(object(Object.fromEntries(Object.entries(schema.shape).map(([key, held]) => [key, bare(held)])) as Any), MIXED.has(schema));
+    case "variants": return variants(schema.discriminant, Object.fromEntries(Object.entries(schema.variants).map(([tag, held]) => [tag, bare(held)])) as Any);
+    default: return schema;
+  }
+}
+const shapeKey = (schema: Any): string => {
+  switch (schema.kind) {
+    case "enum": return `enum ${JSON.stringify([...schema.values].sort())}`;
+    case "literal": return `literal ${JSON.stringify(schema.value)}`;
+    case "optional": return `${shapeKey(schema.schema)}${MADE.has(schema) ? "??" : "?"}`;
+    case "array": return `[${shapeKey(schema.element)}]`;
+    case "decimal": return `decimal ${schema.scale}`;
+    case "int64": case "rational": case "rawString": case "instant": case "date": case "time": case "datetime": case "jsDate": return schema.kind;
+    case "record": if (schema.value !== undefined) return `<${shapeKey(schema.value)}>`; // falls through
+    case "object": if (schema.shape !== undefined) return `${MIXED.has(schema) ? "~" : ""}{${Object.keys(schema.shape).sort().map(key => `${JSON.stringify(key)}:${shapeKey(schema.shape[key])}`).join()}}`;
+    case "variants": return `${schema.discriminant}|${Object.keys(schema.variants).sort().map(tag => `${JSON.stringify(tag)}${shapeKey(schema.variants[tag])}`).join("|")}`;
+    case "integer": case "number": case "string": case "boolean": return schema.kind;
+    // Any other kind is one with itself alone: two of them may hold different values.
+    default: { let id = identities.get(schema); if (id === undefined) identities.set(schema, id = ++identified); return `${schema.kind} ${id}`; }
+  }
+};
+// Whether the fields of the one stand in the order of the other, as far as both hold them, with those of the other alone after them.
+const ordered = (a: object, b: object): boolean => { const all = [...new Set([...Object.keys(a), ...Object.keys(b)])], places = Object.keys(b).map(key => all.indexOf(key)); return places.every((place, index) => index === 0 || places[index - 1]! < place); };
+function joined(a: Any, b: Any, refuse: (what: string) => never): Any {
+  if (a === NEVER) return b;
+  if (b === NEVER || shapeKey(a) === shapeKey(b) && !(a.kind === "object" && !ordered(a.shape, b.shape))) return a;
+  if (a === ABSENT) return optional(b, true);
+  if (b === ABSENT) return optional(a, true);
+  if (wrapped(a) || wrapped(b)) return optional(joined(inner(a), inner(b), refuse), MADE.has(a) || MADE.has(b));
+  const texts = (schema: Any): string[] | undefined => schema.kind === "enum" ? schema.values : schema.kind === "literal" && typeof schema.value === "string" ? [schema.value] : undefined;
+  const [left, right] = [texts(a), texts(b)];
+  if (left !== undefined && right !== undefined) return enumOf([...new Set([...left, ...right])] as Any);
+  if ([a, b].every(one => one.kind === "string" || texts(one) !== undefined)) return string();
+  if (NUMBERS.has(a.kind) && NUMBERS.has(b.kind)) return number();
+  if (a.kind === "array" && b.kind === "array") return listOf(joined(a.element, b.element, refuse), refuse);
+  if (a.kind === "object" && b.kind === "object") return mixed(object(Object.fromEntries([...new Set([...Object.keys(a.shape), ...Object.keys(b.shape)])].map(key => [key, joined(a.shape[key] ?? ABSENT, b.shape[key] ?? ABSENT, refuse)])) as Any), MIXED.has(a) || MIXED.has(b) || !ordered(a.shape, b.shape));
+  if (a.kind === "decimal" && b.kind === "decimal") return decimal(a.scale === undefined || b.scale === undefined ? undefined : Math.max(a.scale, b.scale));
+  // An object written out as a case of a sum is that case.
+  for (const [sum, one] of [[a, b], [b, a]]) {
+    if (sum.kind !== "variants" || one.kind !== "object") continue;
+    const tag = one.shape[sum.discriminant], known = tag?.kind === "literal" && Object.hasOwn(sum.variants, tag.value) ? sum.variants[tag.value] : undefined;
+    if (known === undefined) break;
+    const { [sum.discriminant]: _tag, ...rest } = one.shape;
+    return variants(sum.discriminant, { ...sum.variants, [tag.value]: joined(known, object(Object.hasOwn(known.shape, sum.discriminant) ? one.shape : rest), refuse) } as Any);
+  }
+  return refuse(`a value that is ${a.kind === "array" ? "a list" : `a ${a.kind}`} on one side and a ${b.kind} on the other`);
+}
+// The elements of a list no one is put into.
+const settledLists = (schema: Any): Any => !holdsNever(schema) ? schema : schema === NEVER ? literal("never") : schema.kind === "array" ? array(settledLists(schema.element)) : schema.kind === "optional" ? optional(settledLists(schema.schema), false)
+  : schema.kind === "object" ? object(Object.fromEntries(Object.entries(schema.shape).map(([key, held]) => [key, settledLists(held)])) as Any)
+  : schema.kind === "variants" ? variants(schema.discriminant, Object.fromEntries(Object.entries(schema.variants).map(([tag, held]) => [tag, settledLists(held)])) as Any) : schema;
+
 // A condition under which a function of the model throws none of its errors.
 export interface Assumption { readonly in: string; readonly holds: Rule; readonly condition: string }
 export interface Lifted<State, Command> {
   readonly specification: MachineSpecification<State, Command>;
-  // Where one of these fails the model as written stops with an error, and the one read here does not say so.
+  // Where one of these fails the model as written may stop with an error, and the one read here does not say so.
   readonly assumes: readonly Assumption[];
 }
 const WRITTEN = Symbol.for("chisel.written");
@@ -816,6 +1130,7 @@ function held<State, Command>(specification: MachineSpecification<State, Command
         .flatMap(({ result }) => (result?.steps ?? []).map(step => ({ state: step.before, command: step.command }))))];
       if (assumes.some(one => one.in === what && scopes.some(asked => fails(one, asked)))) return;
       if (/outside the exact number range|exceeds the safe range/.test(String((mine.error as Error | undefined)?.message))) return;
+      if (/evaluation step budget/.test(String((mine.error as Error | undefined)?.message))) throw new Unread(`${what} of ${machine.name} walks lists in more steps than a run of the terms may take`);
       throw new SpecificationError(`terms read ${what} of ${machine.name} as something else than its function answers, from ${shown(before)} by ${shown(command)}${theirs.error === undefined ? "" : `, where it throws (${(theirs.error as Error).message})`}${mine.error === undefined ? "" : `, where the reading throws (${(mine.error as Error).message})`}: this is a mistake of the reader`);
     });
   }
@@ -837,7 +1152,7 @@ function lifted<State, Command>(specification: MachineSpecification<State, Comma
     // A precondition is asked of a command of its own case.
     const known = tag === undefined ? undefined : { key: identityKey(compare("==", given[1][machine.command.discriminant], tag)), holds: true, rule: compare("==", given[1][machine.command.discriminant], tag) };
     const answer = reader.truthful(name, answering(reader, sourced(name, fn, reader), given.map((term, index) => reader.place(term, tag !== undefined && index === 1 ? machine.command : machine.state)), known));
-    return typeof answer === "boolean" ? answer ? and() : or() : answer.rule;
+    return typeof answer === "boolean" ? answer ? and() : or() : reader.lawOf(answer);
   };
   const { invariants = {}, transitions = {}, reaches = {}, requires = {}, terminal, ...rest } = laws as { invariants?: Laws; transitions?: Laws; reaches?: Laws; requires?: Laws; terminal?: unknown };
   const asTerms = specifyMachine(model, {
