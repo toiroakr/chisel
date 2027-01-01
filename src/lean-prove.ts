@@ -324,6 +324,8 @@ function claimed(rule: Rule, scope: Scope): string {
         default: return refuse(`the relation ${rule.relation}`);
       }
     }
+    // What is no rule (a law worked out by an expression, or a function of values) is not read as one.
+    default: return refuse("a condition that is worked out by an expression");
   }
 }
 

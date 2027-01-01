@@ -1,3 +1,4 @@
+import { isRule } from "./guard-scope.js";
 import { describeRule } from "./rule.js";
 import type { Rule } from "./rule.js";
 import { examplesOf } from "./explain-examples.js";
@@ -55,6 +56,7 @@ export interface Explanation {
 }
 
 export const textOf = (holds: unknown): string => {
+  if (!isRule(holds) && (holds as { kind?: unknown } | null)?.kind !== "relation") return "a model expression";
   try { return describeRule(holds as Rule); } catch { return "a model expression"; }
 };
 
