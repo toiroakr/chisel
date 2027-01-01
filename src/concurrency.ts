@@ -169,7 +169,18 @@ const isRow = (value: unknown): value is Record<string, unknown> => {
 };
 
 // `unnamed` holds every text made anew as one, so that a difference is told by a value where a value differs.
-interface Compared { readonly state: unknown; readonly answers: unknown; readonly unnamed: { readonly state: unknown; readonly answers: unknown } }
+interface Compared {
+  readonly state: unknown;
+  readonly answers: readonly unknown[];
+  readonly unnamed: { readonly state: unknown; readonly answers: readonly unknown[] };
+  readonly bare: World;
+}
+// What a run ended in, as it was read, with the rows of it: those of the state, and then the answers.
+interface Row { readonly at: string; readonly row: unknown }
+interface World { readonly state: unknown; readonly answers: readonly unknown[]; readonly rows: readonly Row[]; readonly answerRows: readonly Row[]; readonly names: Readonly<Record<"state" | "both", ReadonlyMap<string, number>>> }
+
+// How many pairs of texts made anew are tried before two ends are left uncompared.
+const PAIRINGS = 1000;
 
 // One more row shifts every row after it, so a list of all the places can be too long to read.
 const PLACES_SHOWN = 8;
@@ -180,7 +191,9 @@ const placesOf = (places: readonly string[]) =>
 function apart(left: Compared, right: Compared, of: "state" | "answers"): string[] {
   const path = of === "state" ? "$" : "answers";
   const values = differences(left.unnamed[of], right.unnamed[of], path);
-  return values.length > 0 ? values : differences(left[of], right[of], path);
+  if (values.length > 0) return values;
+  const references = differences(left[of], right[of], path);
+  return references.length > 0 ? references : [`${path}, in which of the texts made anew refers to which`];
 }
 
 function textsIn(value: unknown, pattern: RegExp): Set<string> {
@@ -196,7 +209,7 @@ function textsIn(value: unknown, pattern: RegExp): Set<string> {
 
 // Writes texts made anew by each run, such as uuids, as numbers that say what refers to what, so that two runs are compared by structure.
 // A text is told from the others by the rows it stands in, refined until no further one is told apart. Two worlds alike always come out
-// alike; two that differ only in how texts nothing else tells apart refer to each other may too.
+// alike; two that come out alike with texts nothing tells apart are alike only where those can be paired off, which `same` tries.
 class Names {
   // Shared by every run of a check, so one number means one thing in all of them.
   readonly #numbers = new Map<string, number>();
@@ -233,11 +246,12 @@ class Names {
     return found;
   }
 
-  #refined(rows: readonly { readonly at: string; readonly row: unknown }[]): ReadonlyMap<string, number> {
+  // `pinned` are texts taken as told apart already, each by its place among them.
+  #refined(rows: readonly Row[], pinned: readonly string[] = []): ReadonlyMap<string, number> {
     const standing = rows.map(({ at, row }) => ({ at, row, texts: this.#matches(row) }));
     let names = new Map<string, number>();
-    for (const { texts } of standing) for (const text of texts) names.set(text, this.#number(""));
-    for (let told = Math.min(names.size, 1); told < names.size;) {
+    for (const { texts } of standing) for (const text of texts) names.set(text, this.#number(pinned.includes(text) ? `pinned ${pinned.indexOf(text)}` : ""));
+    for (let told = new Set(names.values()).size; told < names.size;) {
       const seen = new Map<string, string[]>([...names.keys()].map(text => [text, []]));
       for (const { at, row, texts } of standing) for (const text of texts) seen.get(text)!.push(`${at} ${bucketOf(this.#paint(row, names, text))}`);
       names = new Map([...seen].map(([text, places]) => [text, this.#number(JSON.stringify([names.get(text), places.sort()]))]));
@@ -248,26 +262,77 @@ class Names {
     return names;
   }
 
+  // The texts that share their number with another, by number. One that stands in a single row beside no other such text is left out:
+  // whichever of its number it is taken for, the row reads the same.
+  #untold(rows: readonly Row[], names: ReadonlyMap<string, number>): Map<number, string[]> {
+    const numbers = new Map<number, string[]>();
+    for (const [text, number] of names) numbers.set(number, [...numbers.get(number) ?? [], text]);
+    const shared = new Set([...numbers.values()].filter(texts => texts.length > 1).flat());
+    if (shared.size === 0) return new Map();
+    const stands = new Map<string, number>();
+    const beside = new Set<string>();
+    for (const { row } of rows) {
+      const texts = [...this.#matches(row)].filter(text => shared.has(text));
+      for (const text of texts) {
+        stands.set(text, (stands.get(text) ?? 0) + 1);
+        if (texts.length > 1) beside.add(text);
+      }
+    }
+    return new Map([...numbers].filter(([, texts]) => texts.length > 1 && texts.some(text => stands.get(text)! > 1 || beside.has(text))));
+  }
+
+  // Whether one renaming of the texts made anew turns one world into the other; undefined where too many would have to be tried.
+  same(left: Compared, right: Compared, of: "state" | "both"): boolean | undefined {
+    if (!deepEqual(left.state, right.state) || of === "both" && !deepEqual(left.answers, right.answers)) return false;
+    if (this.pattern === undefined) return true;
+    const rowsOf = ({ bare }: Compared) => of === "both" ? [...bare.rows, ...bare.answerRows] : bare.rows;
+    const [leftRows, rightRows] = [rowsOf(left), rowsOf(right)];
+    let tries = PAIRINGS;
+    const painted = ({ bare }: Compared, names: ReadonlyMap<string, number>) =>
+      [this.#paint(bare.state, names), ...(of === "both" ? bare.answers.map(answer => this.#paint(answer, names)) : [])];
+    // Tries each text of the other world for one that is not told apart, until every one is, where the two either read the same or do not.
+    const pairs = (leftPins: readonly string[], rightPins: readonly string[], leftNames: ReadonlyMap<string, number>, rightNames: ReadonlyMap<string, number>): boolean | undefined => {
+      const fewest = [...this.#untold(leftRows, leftNames)].sort(([, a], [, b]) => a.length - b.length)[0];
+      if (fewest === undefined) return true;
+      const [number, [text]] = fewest;
+      for (const [candidate, its] of rightNames) {
+        if (its !== number) continue;
+        if (tries-- === 0) return undefined;
+        const [leftNext, rightNext] = [[...leftPins, text!], [...rightPins, candidate]];
+        const [leftTold, rightTold] = [this.#refined(leftRows, leftNext), this.#refined(rightRows, rightNext)];
+        if (!deepEqual(painted(left, leftTold), painted(right, rightTold))) continue;
+        const found = pairs(leftNext, rightNext, leftTold, rightTold);
+        if (found !== false) return found;
+      }
+      return false;
+    };
+    return pairs([], [], left.bare.names[of], right.bare.names[of]);
+  }
+
   // The state and the answers, comparable with those of another run.
   comparable(state: unknown, answers: readonly unknown[]): Compared {
-    if (this.pattern === undefined) return { state, answers, unnamed: { state, answers } };
-    const rows: { at: string; row: unknown }[] = [];
-    // The objects of the outermost lists are the rows, and what is around the lists is one more.
-    const around = (value: unknown, at: string): unknown => {
+    const rows: Row[] = [];
+    if (this.pattern === undefined) return { state, answers, unnamed: { state, answers }, bare: { state, answers, rows, answerRows: [], names: { state: new Map(), both: new Map() } } };
+    // The objects of the outermost lists are the rows, and what is around the lists is one more. A row under a key made anew holds the key.
+    const around = (value: unknown, at: string, under: readonly string[]): unknown => {
       if (Array.isArray(value) && value.some(isRow)) {
-        for (const row of value) rows.push({ at, row });
+        for (const row of value) rows.push({ at, row: under.length > 0 ? [[...under], row] : row });
         return [];
       }
-      if (Array.isArray(value)) return value.map(item => around(item, `${at}[]`));
-      return isRow(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, around(item, `${at}.${key}`)])) : value;
+      if (Array.isArray(value)) return value.map(item => around(item, `${at}[]`, under));
+      return isRow(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) =>
+        [key, this.#matches(key).size > 0 ? around(item, `${at}.<new>`, [...under, key]) : around(item, `${at}.${key}`, under)])) : value;
     };
-    const frame = around(state, "$");
+    const frame = around(state, "$", []);
     rows.push({ at: "", row: frame });
+    const answerRows = answers.map((row, index) => ({ at: `answers[${index}]`, row }));
     const names = this.#refined(rows);
     // Two rows alike in all but their text are told apart by which answer names them, which must not change how the state reads.
-    const answered = this.#matches(answers).size === 0 ? names : this.#refined([...rows, ...answers.map((row, index) => ({ at: `answers[${index}]`, row }))]);
+    const answered = this.#matches(answers).size === 0 ? names : this.#refined([...rows, ...answerRows]);
     const none = new Map<string, number>();
-    return { state: this.#paint(state, names), answers: this.#paint(answers, answered), unnamed: { state: this.#paint(state, none), answers: this.#paint(answers, none) } };
+    // Each answer by itself, since a list of objects is put in an order of its own.
+    const told = (by: ReadonlyMap<string, number>) => answers.map(answer => this.#paint(answer, by));
+    return { state: this.#paint(state, names), answers: told(answered), unnamed: { state: this.#paint(state, none), answers: told(none) }, bare: { state, answers, rows, answerRows, names: { state: names, both: answered } } };
   }
 }
 
@@ -414,18 +479,19 @@ export async function checkConcurrency<Operation, State>(subject: ConcurrencySub
     }
     for (const side of sides) {
       const { late, held, begun } = lanes[side];
-      const left = late ?? held[0]?.name;
+      const left = late ?? (lanes[side].done ? held[0]?.name : undefined);
       if (left !== undefined) throw new SpecificationError(`${left} was left when ${nameOf(side)} ended: run must wait for its steps`);
       if (begun === 0 && lanes[side].done && lanes[side].answer.threw === undefined) throw new SpecificationError(`${nameOf(side)} ended without calling step, so there is no place to stop it at`);
     }
     const state = await read(world);
     for (const side of sides) if (lanes[side].late !== undefined) throw new SpecificationError(`${lanes[side].late} was left when ${nameOf(side)} ended: run must wait for its steps`);
-    const answers = [lanes.first.answer, lanes.second.answer] as const;
-    const told = answers.map(answer => {
-      if ("threw" in answer) return { threw: messageOf(answer.threw) };
+    const kept = ({ answer }: Lane): ConcurrencyAnswer => {
+      if (!("value" in answer)) return answer;
       assertData(answer.value, "$", "the answer", "run");
       return { value: copyOf(answer.value) };
-    });
+    };
+    const answers = [kept(lanes.first), kept(lanes.second)] as const;
+    const told = answers.map(answer => "threw" in answer ? { threw: messageOf(answer.threw) } : { value: answer.value });
     return { answers, state, steps, stuck, compared: compared.comparable(state, told) };
   });
 
@@ -449,11 +515,14 @@ export async function checkConcurrency<Operation, State>(subject: ConcurrencySub
   const failures: ConcurrencyFailure<State>[] = [];
   let left = maxOrders;
   let truncated = false;
+  let uncompared = false;
   for (const pair of pairs) {
     if (left === 0) { truncated = true; break; }
     const [ahead, behind, again] = await inTurn([["first", "second"], ["second", "first"], ["first", "second"]] as const,
       ([one, two]) => execute(pair, [[one, Infinity], [two, Infinity]])) as [Run<State>, Run<State>, Run<State>];
-    if (!deepEqual(ahead.compared, again.compared)) {
+    const repeated = compared.same(ahead.compared, again.compared, "both");
+    if (repeated === undefined) uncompared = true;
+    if (repeated === false) {
       throw new SpecificationError(`${pair[0]} and then ${pair[1]}, run twice, ended apart at ${placesOf([...apart(ahead.compared, again.compared, "state"), ...apart(ahead.compared, again.compared, "answers")])}: read and run have to leave out what differs from run to run${pattern ? "" : ", or generated name it"}`);
     }
     const serial = [ahead, behind] as const;
@@ -468,22 +537,26 @@ export async function checkConcurrency<Operation, State>(subject: ConcurrencySub
     left -= chosen.length;
 
     // Where one threw, the other may have run as if alone.
-    const lone = new Map<string, Promise<unknown>>();
+    const lone = new Map<string, Promise<Compared>>();
     const without = (thrown: readonly ConcurrencySide[]) => {
       const key = thrown.join();
-      if (!lone.has(key)) lone.set(key, thrown.length === 2 ? opened(read).then(state => compared.comparable(state, []).state)
-        : execute(pair, [[other(thrown[0]!), Infinity]]).then(run => run.compared.state));
+      if (!lone.has(key)) lone.set(key, thrown.length === 2 ? opened(read).then(state => compared.comparable(state, []))
+        : execute(pair, [[other(thrown[0]!), Infinity]]).then(run => run.compared));
       return lone.get(key)!;
     };
     const threwIn = (run: Run<State>) => (["first", "second"] as const).filter((_, index) => "threw" in run.answers[index]!);
     const ends = await inTurn(chosen, async stopped => {
       const run = await execute(pair, [[stopped.side, stopped.after], [other(stopped.side), Infinity]], own);
       const stuck = run.stuck.length > 0;
-      if (!stuck && serial.some(end => deepEqual(end.compared, run.compared))) return undefined;
+      if (!stuck) {
+        const alike = serial.map(end => compared.same(end.compared, run.compared, "both"));
+        if (alike.includes(true)) return undefined;
+        if (alike.includes(undefined)) { uncompared = true; return undefined; }
+      }
       const thrown = threwIn(run);
       // A serial order says what the state should be only where whoever threw now threw there too: otherwise its writes should not be here.
-      const allowed = stuck || serial.some(end => thrown.every(side => threwIn(end).includes(side)) && deepEqual(end.compared.state, run.compared.state))
-        || thrown.length > 0 && deepEqual(await without(thrown), run.compared.state);
+      const allowed = stuck || serial.some(end => thrown.every(side => threwIn(end).includes(side)) && compared.same(end.compared, run.compared, "state") !== false)
+        || thrown.length > 0 && compared.same(await without(thrown), run.compared, "state") !== false;
       return { stopped, run, kind: stuck ? "stuck" as const : allowed ? "answer" as const : "state" as const };
     });
 
@@ -511,16 +584,16 @@ export async function checkConcurrency<Operation, State>(subject: ConcurrencySub
             : `${nameIn(pair, run.stuck[0]!)} never ends, though ${nameIn(pair, other(run.stuck[0]!))} has`;
         }
         if (kind === "state") {
-          const { places } = nearestIn(serial, "state");
-          return places.length > 0 ? `the state is one neither serial order ends in: it differs at ${placesOf(places)}`
+          const { end, places } = nearestIn(serial, "state");
+          return compared.same(end.compared, run.compared, "state") === false ? `the state is one neither serial order ends in: it differs at ${placesOf(places)}`
             : `the state is not what is left without ${threwIn(run).map(side => nameIn(pair, side)).join(" and ")}, which threw`;
         }
-        const alike = serial.filter(end => deepEqual(end.compared.state, run.compared.state));
+        const alike = serial.filter(end => compared.same(end.compared, run.compared, "state") !== false);
         const answered = serial.find(end => deepEqual(end.compared.unnamed.answers, run.compared.unnamed.answers));
         const inOrder = (end: Run<State>) => (end === ahead ? ["first", "second"] as const : ["second", "first"] as const).map(side => nameIn(pair, side)).join(" and then ");
         if (answered && alike.length === 1 && alike[0] !== answered) return `the state is that of ${inOrder(alike[0]!)}, but the answers are those of ${inOrder(answered)}`;
         const { end, places } = nearestIn(alike.length > 0 ? alike : serial, "answers");
-        const answersOf = ({ compared }: Run<State>) => compared.unnamed.answers as readonly unknown[];
+        const answersOf = ({ compared }: Run<State>) => compared.unnamed.answers;
         const threw = run.answers.flatMap((answer, index) => !("threw" in answer) || deepEqual(answersOf(run)[index], answersOf(end)[index]) ? [] : [`${pair[index]} threw ${show(messageOf(answer.threw))}`]);
         return `the answers are none a serial order gives: ${threw.length > 0 ? threw.join(" and ") : `they differ at ${placesOf(places)}`}`;
       };
@@ -533,6 +606,7 @@ export async function checkConcurrency<Operation, State>(subject: ConcurrencySub
   }
   const orders = maxOrders - left;
   const reason = truncated ? `maxOrders (${maxOrders}) was reached with orders left to try`
+    : uncompared ? "Some ends were left uncompared: too many of the texts made anew are alike in all but what refers to what"
     : orders === 0 ? "No operation has two steps, so none was held while another ran" : undefined;
   const report = { orders, pairs: tried, ...(reason === undefined ? {} : { reason }) };
   if (failures.length > 0) return { status: "failed", ...report, failure: failures[0]!, failures };

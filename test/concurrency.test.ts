@@ -275,6 +275,85 @@ describe("checkConcurrency", () => {
       expect(await checkConcurrency(small(), { operations: { insert }, generated: /id-\d+/ })).toMatchObject({ status: "failed", failure: { kind: "answer" } });
     });
 
+    it("keeps which operation gave which answer under generated", async () => {
+      const ticket = (name: string): Act => async (all, step) => {
+        const own = await step("take", () => ++all.n);
+        await step("write", () => { all.last = name; });
+        return own;
+      };
+      const operations = { a: ticket("a"), b: ticket("b") };
+      const report = await checkConcurrency(small(), { operations, pairs: [["a", "b"]] });
+      expect(report.status).toBe("failed");
+      expect(await checkConcurrency(small(), { operations, pairs: [["a", "b"]], generated: /id-\d+/ })).toStrictEqual(report);
+    });
+
+    // Rows alike but for what refers to what: one ring, or as many rings as the sizes say.
+    const rings = (made: () => number, sizes: readonly number[]) => sizes.flatMap(size => {
+      const ids = Array.from({ length: size }, () => `id-${made()}`);
+      return ids.map((id, index) => ({ id, name: ids[(index + 1) % size]! }));
+    });
+
+    it("tells one ring of references from two, and one from itself", async () => {
+      let count = 0;
+      const made = () => ++count;
+      const links = (sizes: (before: number, after: number) => readonly number[]): Act => async (all, step) => {
+        const before = await step("read", () => all.n);
+        await step("write", () => { all.rows = rings(made, sizes(before, all.n)).reverse(); all.n++; });
+      };
+      const generated = /id-\d+/;
+      expect(await checkConcurrency(small(), { operations: { links: links(() => [4, 4]) }, generated })).toMatchObject({ status: "passed", orders: 2 });
+      const report = await checkConcurrency(small(), { operations: { links: links((before, after) => before === after ? [4] : [2, 2]) }, generated });
+      expect(report).toMatchObject({ status: "failed", failure: { kind: "state" } });
+      expect(report.failure?.reason).toMatch(/it differs at \$, in which of the texts made anew refers to which$/);
+    });
+
+    it("takes a text made anew as a key as it takes one elsewhere", async () => {
+      let count = 0;
+      const subject = {
+        open: () => {
+          const groups: Record<string, { id: string; parent: string }[]> = {};
+          return {
+            read: () => structuredClone(groups),
+            run: async (_: string, step: ConcurrencyStep) => {
+              const own = `id-${++count}`;
+              await step("group", () => { groups[own] = []; });
+              await step("child", () => { groups[own]!.push({ id: `id-${++count}`, parent: own }); });
+            },
+          };
+        },
+      };
+      expect(await checkConcurrency(subject, { operations: { add: "add" }, generated: /id-\d+/ })).toMatchObject({ status: "passed", orders: 2 });
+    });
+
+    it("reports what was answered, whatever closing the world does to it", async () => {
+      const answers: { n: number }[] = [];
+      const add: Act = async (all, step) => {
+        const before = await step("read", () => all.n);
+        await step("write", () => { all.n = before + 1; });
+        const answer = { n: before };
+        answers.push(answer);
+        return answer;
+      };
+      const report = await checkConcurrency(small(undefined, () => ({ close: () => { for (const answer of answers) answer.n = 99; } })), { operations: { add } });
+      expect(report.failure?.answers).toStrictEqual([{ value: { n: 0 } }, { value: { n: 0 } }]);
+    });
+
+    it("says that one tries for ever for what the other kept", async () => {
+      const held = new WeakSet<Small>();
+      const keeps: Act = async (all, step) => {
+        const before = await step("read", () => all.n);
+        await step("lock", () => { held.add(all); });
+        if (await step("read again", () => all.n) !== before) throw new Error("conflict");
+        await step("unlock", () => { held.delete(all); });
+      };
+      const late: Act = async (all, step) => {
+        await step("write", () => { all.n++; });
+        while (await step("try lock", () => held.has(all))) { /* again */ }
+      };
+      const report = await checkConcurrency(small(), { operations: { keeps, late }, pairs: [["keeps", "late"]] });
+      expect(report.failures?.find(({ kind }) => kind === "stuck")?.reason).toMatch(/late never ends, though keeps has$/);
+    });
+
     it("knows the texts of the start under an anchored pattern too", async () => {
       const start = (): Small => ({ n: 0, rows: [{ id: "id-1", name: "open" }, { id: "id-2", name: "open" }] });
       // Takes the first open row, and where it was taken meanwhile writes the next one without looking.
