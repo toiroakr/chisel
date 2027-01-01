@@ -170,7 +170,9 @@ describe("what a review found", () => {
     const names: ("count" | "note" | "status")[] = [];
     // @ts-expect-error a list of names told only as it runs keeps what it names, which may be nothing
     const loose = (state: Given<State>): Whole<Given<State>> => keep(state, names);
-    void loose;
+    // @ts-expect-error a name that may be either of two keeps one of them
+    const either = (state: Given<State>, name: "count" | "note"): Whole<Given<State>> => ({ ...keep(state, [name]), status: "paid" });
+    void loose; void either;
   });
 
   it("takes an option of an effect written as undefined as one left out", () => {
@@ -182,6 +184,16 @@ describe("what a review found", () => {
     const Priced = c.object({ price: c.decimal(2) });
     const dearer = (state: Given<c.Infer<typeof Priced>>): boolean => state.price.plus(state.price).gt(state.price);
     expect(dearer({ price: new Decimal(1) })).toBe(true);
+  });
+
+  it("keeps the digits of a Decimal of the state from being changed in place", () => {
+    const priced = machine("priced", { state: c.object({ price: c.decimal(2) }), command: Go, initial: [{ price: new Decimal(1) }], update: state => { (state.price as unknown as { d: number[] }).d[0] = 2; return { state }; } });
+    expect(() => c.runMachine(priced, { price: new Decimal(1) }, { type: "go" })).toThrow(TypeError);
+  });
+
+  it("makes a start of a drawn value that is left out", () => {
+    const drawn = specify(machine("drawn", { state: c.object({ n: c.int() }), command: Go, initialFrom: { schema: c.int().optional(), where: value => value === undefined, state: () => ({ n: 7 }) }, update: state => ({ state }) }), { invariants: { "n is 7": state => state.n === 7 } });
+    expect(v.simulateMachine(drawn, { runs: 5, steps: 2 }).reason).toContain("no violation");
   });
 
   it("counts a command nothing came of as one the machine did not take", () => {
