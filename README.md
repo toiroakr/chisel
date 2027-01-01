@@ -23,7 +23,7 @@ Install with `npm install @toiroakr/chisel` (Node.js 22.22, 24.15, 26 or newer, 
 | `@toiroakr/chisel` | the function-based runtime: schemas, rules, `model`, `behavior`, `implement`, `perform`, `performSync` | production code that decides and validates |
 | `@toiroakr/chisel/full` | the method-based library with `check`, `generate`, `verify`, `test`, decimals, Temporal, dependencies and codecs | specifications and tests; it also takes declarations made with the root |
 | `@toiroakr/chisel/runtime` | the method-based runtime of 0.2.x: machines, decimals, Temporal, dependencies, `decode`/`encode` | production code that needs what the root lacks |
-| `@toiroakr/chisel/verification` | machine verification: `specifyMachine`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, `checkRecovery`, the TLA+ translation (`toTla`, `checkMachineTla`, `checkInterleavingsTla`, `proveMachine`), ITF (`toItf`, `fromItf`) and the Lean proofs (`proveEquivalent`, `proveProperty`) | verification modules, outside the production graph; `/full` no longer re-exports them |
+| `@toiroakr/chisel/verification` | machine verification: `specifyMachine`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, `checkRecovery`, `checkConcurrency`, the TLA+ translation (`toTla`, `checkMachineTla`, `checkInterleavingsTla`, `proveMachine`), ITF (`toItf`, `fromItf`) and the Lean proofs (`proveEquivalent`, `proveProperty`) | verification modules, outside the production graph; `/full` no longer re-exports them |
 | `@toiroakr/chisel/plain` | `machine` and `specify` taking ordinary functions of the values (`===`, `&&`, `?:`) instead of terms | verification modules whose machine is run and never read; see [a machine written with ordinary functions](#a-machine-written-with-ordinary-functions) |
 | `@toiroakr/chisel/source`, `@toiroakr/chisel/lift` | the Vite and Vitest plugin that gives functions their source, and `terms` and `mutants`, which read it; they need Vite 8 | proving, translating or mutating a machine written with `/plain` |
 | `@toiroakr/chisel/decimal` | side-effect import that loads decimal.js and lets the root compare `Decimal` values | production code holding decimals |
@@ -1164,6 +1164,42 @@ The fakes call `writing(name)` right before they apply a write, after their own 
 `accepts: ({ interrupted, state, rerun, actual, threw }) => boolean` takes a rerun that ends elsewhere as intended, such as one that refuses to go on until a person has looked; `report.accepted` counts them. Keep it narrow, since it hides whatever it answers `true` for. `maxStates` (10000 by default) bounds the search, and reaching it is `undetermined`, never `passed`.
 
 It assumes that a death falls between two writes, that a write is applied whole or not at all, and that nothing else writes meanwhile. Without `writeErrors` it does not try a write that fails while the process lives on. A change after the last call of `wrote`, a write after `run` ended, a `reset` that does not put the state back and a state holding what is not copied (a `Map`, an instance other than a `Date`, a `Decimal` or a Temporal value, a field keyed by a symbol) throw, since deaths would be missed. Two mistakes in a fake are not seen: a write that forgets `wrote` before another that calls it is taken as one write with it, and a write left running after `run` ended may be counted to the next run, or come after the report. Two states that differ only in the order of their fields are one state.
+
+### Running two operations at the same time
+
+`checkInterleavings` reads two machines. Where the question is whether the code itself is safe when two of its operations overlap (two people receive one delivery, a payment is made while it is cancelled), `checkConcurrency(subject, { operations })` runs the code and needs no model: whatever overlaps, the end has to be one that running the two one after the other gives.
+
+```ts
+import { checkConcurrency } from "@toiroakr/chisel/verification";
+
+const report = await checkConcurrency({
+  open: async () => {                                  // a world of its own for one run
+    const db = await databaseFromTemplate();           // such as PostgreSQL's `create database … template …`
+    const clients = { first: await db.connect(), second: await db.connect() };
+    return {
+      // each statement goes through `step`, which holds the operation before it until its turn
+      run: (operation: (db: Db) => Promise<unknown>, step, side) => // the type is what `operations` are checked against
+        operation({ query: (sql, values) => step(sql, () => clients[side].query(sql, values)) }),
+      waiting: side => db.waitsForLock(clients[side]), // wait_event_type = 'Lock' in pg_stat_activity
+      read: () => db.allRows(),                        // plain data, without times of writing
+      close: () => db.drop(),
+    };
+  },
+}, {
+  operations: { receive: db => receive(db, "D1"), cancel: db => cancel(db, "D1") },
+  generated: /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/, // ids each run makes anew
+});
+```
+
+Every pair of operations is tried, each with itself too (`pairs` names fewer). One of the two is held before a step while the other runs to its end, or as far as a lock lets it, for each step of either. The orders are chosen and not left to chance, so a mistake is found every time and at a named place: `With cancel run while receive was held before its step 3 (update "Delivery" …), the state is one neither serial order ends in: it differs at $.Delivery[0].status`. `kind` is `state` where no order of the operations that did not throw ends so, `answer` where the state is right and what the operations answered or threw is not, and `stuck` where each waits for the other for ever, or one goes on for ever after the other has ended. `failures` holds the first of each kind for each pair, `alike` how many more orders failed so, and `report.pairs` what was tried; `refused` there names an operation that threw in both serial orders, of which little was tried.
+
+An operation that waits by trying again and again (`nowait` or `pg_try_advisory_lock` in a loop) gives way to the other once it has begun more than twice the steps it has in a serial order, and 20. A lock the database waits for is seen through `waiting` alone.
+
+The store has to be a real one with a connection for each side. An in-memory database behind one connection runs the operations one after the other, and nothing is found.
+
+`accepts: ({ kind, answers, state }) => boolean` takes an end as intended, such as the second of two alike refused by a unique index with the database's own error. `generated` names texts that differ from run to run: they are compared by what refers to what, and lists of objects without their order. Anything else that differs, such as a time or a number from a sequence, `read` and `run` leave out; the first serial order is run twice, and one that ends apart is refused with the places it differs at. `parallel` opens several worlds at once, `maxOrders` (10000 by default) bounds the orders and reaching it is `undetermined`, and `stepTimeout` (10 seconds) is how long a step may take without `waiting` saying that it waits.
+
+It tries two operations at a time, with one switch made on purpose, between two steps: an operation put through `step` as a whole is never held, and a check that held none is `undetermined`. A mistake that takes three operations or two switches is not found, nor one in a start state nobody wrote.
 
 ### Checking a machine against an independent implementation
 

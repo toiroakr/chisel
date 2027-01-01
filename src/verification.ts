@@ -45,6 +45,8 @@ export type { CommandSequence, CoveringSequences, RecordedRun, RecordedStep, Rec
 export { replayMachine } from "./replay.js";
 export { checkRecovery } from "./recovery.js";
 export type { RecoverySubject, RecoveryStop, RecoveryFailure, RecoveryReport, RecoveryReportFields, FailedWrite, WriteErrors } from "./recovery.js";
+export { checkConcurrency } from "./concurrency.js";
+export type { ConcurrencySubject, ConcurrentWorld, ConcurrencySide, ConcurrencyStep, ConcurrencyAnswer, ConcurrencyEnd, ConcurrencyFinding, ConcurrencyFailure, ConcurrencyPair, ConcurrencyReport, ConcurrencyReportFields } from "./concurrency.js";
 export { verificationEvidence, compareTrust } from "./evidence.js";
 export type { VerificationSource, TrustEntry, EvidenceReport } from "./evidence.js";
 export { runMachineOutcomes } from "./machine.js";
