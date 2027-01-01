@@ -124,3 +124,8 @@ function mapsEqual(left: Map<unknown, unknown>, right: Map<unknown, unknown>, se
 function isObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;
 }
+
+// A field written as undefined is one left out, as it is once a state is read.
+export const withoutUndefined = (value: unknown): unknown => Array.isArray(value) ? value.map(withoutUndefined)
+  : typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype
+    ? Object.fromEntries(Object.entries(value).filter(([, held]) => held !== undefined).map(([key, held]) => [key, withoutUndefined(held)])) : value;

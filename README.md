@@ -23,7 +23,7 @@ Install with `npm install @toiroakr/chisel` (Node.js 22.22, 24.15, 26 or newer, 
 | `@toiroakr/chisel` | the function-based runtime: schemas, rules, `model`, `behavior`, `implement`, `perform`, `performSync` | production code that decides and validates |
 | `@toiroakr/chisel/full` | the method-based library with `check`, `generate`, `verify`, `test`, decimals, Temporal, dependencies and codecs | specifications and tests; it also takes declarations made with the root |
 | `@toiroakr/chisel/runtime` | the method-based runtime of 0.2.x: machines, decimals, Temporal, dependencies, `decode`/`encode` | production code that needs what the root lacks |
-| `@toiroakr/chisel/verification` | machine verification: `specifyMachine`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, `checkRecovery`, `checkConcurrency`, the TLA+ translation (`toTla`, `checkMachineTla`, `checkInterleavingsTla`, `proveMachine`), ITF (`toItf`, `fromItf`) and the Lean proofs (`proveEquivalent`, `proveProperty`) | verification modules, outside the production graph; `/full` no longer re-exports them |
+| `@toiroakr/chisel/verification` | machine verification: `specifyMachine`, `checkMachine`, `reach`, `simulateMachine`, `checkInterleavings`, `replayMachine`, `followRuns`, `checkRecovery`, `checkConcurrency`, the TLA+ translation (`toTla`, `checkMachineTla`, `checkInterleavingsTla`, `proveMachine`), ITF (`toItf`, `fromItf`) and the Lean proofs (`proveEquivalent`, `proveProperty`) | verification modules, outside the production graph; `/full` no longer re-exports them |
 | `@toiroakr/chisel/plain` | `machine` and `specify` taking ordinary functions of the values (`===`, `&&`, `?:`) instead of terms | verification modules whose machine is run and never read; see [a machine written with ordinary functions](#a-machine-written-with-ordinary-functions) |
 | `@toiroakr/chisel/source`, `@toiroakr/chisel/lift` | the Vite and Vitest plugin that gives functions their source, and `terms` and `mutants`, which read it; they need Vite 8 | proving, translating or mutating a machine written with `/plain` |
 | `@toiroakr/chisel/decimal` | side-effect import that loads decimal.js and lets the root compare `Decimal` values | production code holding decimals |
@@ -1104,6 +1104,33 @@ The report is `failed` when the machine does not take the trace (the named comma
 When the machine declares `reaches`, `replayMachine` also adds `report.reached`, one `{ name, status, trace?, step? }` per goal, read from the states the subject was read back to after each command (the state it was reset to is not read back, so a goal that holds only there is not counted). A goal some read-back state held is `reached`, with the `trace` (its place in `traces`; absent without `traces`, where the replayed sequences are explored instead) and the `step` (how many commands in) where it first held; one no read-back state held is `unreached` when the replay ran to its end, so a suite of traces that passes without ever touching the situation a goal names is visible. A replay that failed or is `undetermined`, or a goal that could not be evaluated, leaves an unfound goal `undetermined`, since a later step might have entered it. `report.status` never changes, and a machine that declares no goal gets the same report as before.
 
 
+### Following code that takes many steps in one call
+
+`replayMachine` asks the code for one command at a time. A deploy or a saga has no such entrance: one call goes through every step to the end. `followRuns(specification, subject)` draws runs of the machine as `simulateMachine` does, runs the code once for each, and compares the two wherever the code stands at a step of the machine:
+
+```ts
+import "@toiroakr/chisel/vitest";
+import { followRuns } from "@toiroakr/chisel/verification";
+
+const report = await followRuns(deploySpec, {
+  run: async ({ start }, reached) => {                 // one whole run of the code, from the drawn start
+    const cloud = fakeCloud(start);
+    cloud.onScript = number => reached(`script ${number}`, cloud.tables());
+    cloud.onCommit = number => reached(`commit ${number}`, cloud.tables());
+    await deploy(cloud);
+    reached("done", cloud.tables());
+  },
+  place: state => state.step === "done" ? "done" : `${state.step} ${state.number}`, // what `reached` names a state by
+  shows: state => state.tables,                        // what the code must show there
+}, { runs: 1000, seed: process.env.SEED ?? "1" });
+expect(report).toHavePassed();
+expect(report).toReachEveryGoal({ atLeast: 10 });      // the cases the drawn runs must cover, declared as `reaches`
+```
+
+The steps of a run are the states its commands lead to, in order; one that leaves the state as it was is none, and a state `place` answers `undefined` for is one the code cannot be seen in. The code must reach each in that order and show there what `shows` answers, where a field written as `undefined` is one left out. It fails where a value differs, a step is left out, added or out of order, or the code throws, so let an expectation of your own throw inside `run`. Each different run is run once, one after another, and every one is run: `failed` counts the disagreements, and `failures` keeps `maxFailures` (10) of them, those of the fewest steps and the smallest start first. Each says in `differences` every value shown otherwise, with its place, what was expected and what was there.
+
+`run.commands` and `run.steps` hold what the machine did, for code that is told which command comes next or which effect fails. `traces` takes runs already drawn in place of drawing them. A run ends where no command changes the state; where `steps` (20) cut it before that and the code goes on past it, the report is `undetermined` and says to raise `steps`. It is `undetermined` too, with the `counterexample`, where the machine breaks a law of its own, since then it says nothing of the code. `passed` holds for the runs drawn, which are a sample.
+
 ### Holding a mock to the service it stands in for
 
 `replayMachine` holds code to a model, so what the model gets wrong about a real service passes. Where the service itself can be called, run it once, keep what it did, and hold the mock to that. The machine then only says which commands to try, never what is right:
@@ -1537,16 +1564,23 @@ const report = await c.compareWithAsync(classifyOwnershipImplementation, {
 
 ## Asserting in a test that a model is verified
 
-`import "@toiroakr/chisel/vitest"` (once, in a setup file or a test file) adds three Vitest matchers that print the reason and the counterexample, one field per line, instead of leaving a report to be read as JSON:
+`import "@toiroakr/chisel/vitest"` (once, in a setup file or a test file) adds Vitest matchers that print the reason and the counterexample, one field per line, instead of leaving a report to be read as JSON:
 
 ```ts
 expect(implementation).toBeVerified();      // or a report from verify(); names the decision, the clause and the input
 const report = checkMachine(spec, { mutants });
 expect(report).toBeHeld();                  // on failure, the counterexample command by command
 expect(report).toKillAllMutants();          // on failure, each surviving mutant and the commands that show the difference
+
+expect(await replayMachine(machine, service)).toHavePassed();  // also followRuns, checkRecovery, checkConcurrency, replayRecording
+const sampled = simulateMachine(spec, { runs: 1000 });
+expect(sampled).toFindNoViolation();        // a sample never answers `held`, so `toBeHeld` is not for it
+expect(sampled).toReachEveryGoal({ atLeast: 10 }); // on failure, the goals too few runs entered
 ```
 
-`toKillAllMutants` counts a mutant as killed only when a property fails: a gap, an `equivalent` mutant (the replacement changed nothing, so it was probably written wrong) and an `undetermined` one (a limit cut the search) all fail it, each with what it means; an accepted gap is the caller's own decision and is left out, and a report with no mutants fails rather than passing for nothing. So `.not.toKillAllMutants()` passes for `undetermined` and for a report with no mutants as well as for a surviving mutant, and `.not.toBeVerified()` passes for `undetermined` as well as `refuted`. Counterexamples write Temporal values, Maps, Sets, bigints and `-0`, and mark a cycle as `[Circular]`. In Vitest, put `import "@toiroakr/chisel/vitest"` in a file listed under `setupFiles` of `vitest.config.ts`. The plain functions the matchers are made of (`whyNotVerified`, `whyMachineBroken`, `whyMutantsSurvived`, `survivingMutants`) are in `@toiroakr/chisel/matchers`, for another test runner. Vitest 5 or later is an optional peer dependency, needed only for the `vitest` entry (its matcher types are declared as Vitest 5 does, which an earlier Vitest's types do not merge with).
+`toHavePassed` fails for `undetermined` too, with its reason, and prints the first failure whole and the reasons of a few more. `toReachEveryGoal` reads the goals a specification declares in `reaches`, from any report that lists them; `atLeast` counts runs, which only `simulateMachine` and `followRuns` draw. Both throw for a promise, so a forgotten `await` does not pass.
+
+`toKillAllMutants` counts a mutant as killed only when a property fails: a gap, an `equivalent` mutant (the replacement changed nothing, so it was probably written wrong) and an `undetermined` one (a limit cut the search) all fail it, each with what it means; an accepted gap is the caller's own decision and is left out, and a report with no mutants fails rather than passing for nothing. So `.not.toKillAllMutants()` passes for `undetermined` and for a report with no mutants as well as for a surviving mutant, and `.not.toBeVerified()` passes for `undetermined` as well as `refuted`. Counterexamples write Temporal values, Maps, Sets, bigints and `-0`, and mark a cycle as `[Circular]`. In Vitest, put `import "@toiroakr/chisel/vitest"` in a file listed under `setupFiles` of `vitest.config.ts`. The plain functions the matchers are made of (`whyNotVerified`, `whyMachineBroken`, `whyMutantsSurvived`, `survivingMutants`, `whyNotPassed`, `whyViolated`, `whyNotReached`) are in `@toiroakr/chisel/matchers`, for another test runner. Vitest 5 or later is an optional peer dependency, needed only for the `vitest` entry (its matcher types are declared as Vitest 5 does, which an earlier Vitest's types do not merge with).
 
 ## Proving two models equal with Lean
 
