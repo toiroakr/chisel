@@ -43,6 +43,8 @@ export type { ItfDocument, ItfOptions, ItfTraceLike } from "./itf.js";
 export { coveringSequences, recordRuns, recordingOf, replayRecording } from "./recording.js";
 export type { CommandSequence, CoveringSequences, RecordedRun, RecordedStep, Recording, RecordingDifference, RecordingReport, RecordingReportFields, RecordingSubject } from "./recording.js";
 export { replayMachine } from "./replay.js";
+export { followRuns } from "./follow.js";
+export type { FollowSubject, FollowDifference, FollowFailure, FollowReport, FollowReportFields } from "./follow.js";
 export { checkRecovery } from "./recovery.js";
 export type { RecoverySubject, RecoveryStop, RecoveryFailure, RecoveryReport, RecoveryReportFields, FailedWrite, WriteErrors } from "./recovery.js";
 export { checkConcurrency } from "./concurrency.js";

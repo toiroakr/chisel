@@ -181,7 +181,7 @@ export const show = (value: unknown) => Object.is(value, -0) ? "-0" :
       typeof item === "symbol" ? String(item) : typeof item === "function" ? Function.prototype.toString.call(item) :
         item instanceof Map ? `Map(${item.size}) ${show([...item])}` : item instanceof Set ? `Set(${item.size}) ${show([...item])}` : item) ?? "undefined";
 // What the code answers may be anything, a value JSON cannot write among them.
-const shown = (value: unknown) => {
+export const shown = (value: unknown) => {
   try {
     if (typeof value === "bigint") return `${value}n`;
     if (typeof value === "number" && !Number.isFinite(value)) return String(value);
@@ -200,7 +200,7 @@ const shown = (value: unknown) => {
   }
 };
 // A copy where the value is data; one that holds itself is kept as it is.
-const kept = (value: unknown) => {
+export const kept = (value: unknown) => {
   try { return copyOf(value); }
   catch { return value; }
 };

@@ -2,7 +2,7 @@
 // a value that may be absent is an optional field, and TypeScript narrows it. The functions are run and never read, so what runs a machine takes one (`checkMachine`,
 // `simulateMachine`, `runMachine`, `replayMachine`), and what reads one (a proof, a translation, a mutant) refuses it until `terms` (`lift.ts`) has read the source.
 import { SpecificationError } from "./behavior.js";
-import { deepEqual } from "./equal.js";
+import { deepEqual, withoutUndefined } from "./equal.js";
 import { effect as writtenEffect, machine as written } from "./machine.js";
 import type { Effect, Machine } from "./machine.js";
 import { specifyMachine } from "./machine-check.js";
@@ -135,10 +135,6 @@ export function specify<State, Command>(definition: Machine<State, Command>, law
   } as never), laws);
 }
 
-// A field written as undefined is one left out, as it is once a state is read.
-const withoutUndefined = (value: unknown): unknown => Array.isArray(value) ? value.map(withoutUndefined)
-  : typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype
-    ? Object.fromEntries(Object.entries(value).filter(([, held]) => held !== undefined).map(([key, held]) => [key, withoutUndefined(held)])) : value;
 // Whether two values hold the same, as the search tells two states apart.
 export const same = (left: unknown, right: unknown): boolean => deepEqual(withoutUndefined(left), withoutUndefined(right));
 

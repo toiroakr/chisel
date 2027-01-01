@@ -8,7 +8,7 @@ description: Write, check and replay state machines with @toiroakr/chisel. Use w
 Import map (the package root is small on purpose):
 
 - `@toiroakr/chisel/runtime`: `machine`, `runMachine`, `decideMachine`, `driveMachine`, the schemas (`c.int()`, `c.enum([...])`), `c.choose`.
-- `@toiroakr/chisel/verification`: `specifyMachine`, `invariant`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkRecovery`, `checkConcurrency`, `proveMachine`, `checkMachineTla`, `fromItf`, `toItf`, `valuesOf`, `runMachineOutcomes`.
+- `@toiroakr/chisel/verification`: `specifyMachine`, `invariant`, `checkMachine`, `simulateMachine`, `replayMachine`, `followRuns`, `checkRecovery`, `checkConcurrency`, `proveMachine`, `checkMachineTla`, `fromItf`, `toItf`, `valuesOf`, `runMachineOutcomes`.
 - `@toiroakr/chisel/plain`: `machine` and `specify` taking ordinary functions of the values (`===`, `&&`, `?:`), for a machine that is only checked, simulated or replayed. Production code does not import it. To prove it, translate it to TLA+ or mutate it, read it first with `terms` (`mutants` for mistakes in the source) from `@toiroakr/chisel/lift`, in Vitest with the plugin `source()` from `@toiroakr/chisel/source`.
 
 ## Write an update
@@ -60,6 +60,10 @@ The replay ends at the first disagreement. To find the others without rewriting 
 const subject = { reset: state => { /* build the code in `state` */ }, run: async (command, faults) => { /* call it */ }, read: () => service.snapshot() };
 await replayMachine(orderFlow, subject); // { status: "passed", replayed: 6, states: 3 }
 ```
+
+Code that goes through many steps in one call (a deploy, a saga) cannot be asked for one command: use `followRuns(specification, { run, place, shows }, { runs, seed })`. `run({ start }, reached)` runs the code once and calls `reached(name, seen)` at each step, `place(state)` names a state as `reached` does, and `shows(state)` is what the code must show there. Declare the cases the drawn runs must cover as `reaches`.
+
+In Vitest, `import "@toiroakr/chisel/vitest"` and write `expect(report).toHavePassed()` for the report of any check of real code (`replayMachine`, `followRuns`, `checkRecovery`, `checkConcurrency`, `replayRecording`), `toBeHeld()` for `checkMachine`, `toFindNoViolation()` for `simulateMachine` and `toReachEveryGoal({ atLeast })` for its goals. They print what differs; do not compare `report.status` or format a failure by hand.
 
 ## Rerun a command after its process died
 
