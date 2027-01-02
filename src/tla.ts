@@ -821,12 +821,21 @@ export class Compiler {
         return `(IF (${units} % ${step}) = 0 THEN (${units} \\div ${step}) ELSE (CHOOSE refused \\in {} : TRUE))`;
       }
     }
-    if (isTerm(value)) return this.term(termData(value), names);
+    if (isTerm(value)) {
+      const data = termData(value), written = this.term(data, names);
+      if (!result || data.kind !== "position") return written;
+      // What a walk carried out as the answer of an update names its state alone, where a step names its commands too.
+      const answered = carriedBy(this.schemaRead(data.path, names) ?? this.stateSchema), shape = answered.kind === "object" ? (answered as ObjectSchema<ObjectShape>).shape : {};
+      if (shape.state === undefined || Object.keys(shape).some(key => key !== "state" && key !== "commands") || shape.commands?.kind === "optional") throw new SpecificationError("TLA+ translation cannot write an update that answers what it worked out as anything but a state");
+      return shape.commands === undefined ? `[state |-> ${written}.state, commands |-> <<>>]` : written;
+    }
     const node = nodeOf(value);
     if (node?.kind === "choose") return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.value(node.yes, names, result, target)} ELSE ${this.value(node.no, names, result, target)})`;
     if (node?.kind === "bind") {
       const data = isTerm(node.value) ? termData(node.value) : undefined;
-      if (data?.kind !== "position" || data.measure !== "value" || this.schemaAt(data.path) !== node.schema || this.mayBeLeftOut(data.path)) {
+      // A whole number or a boolean with no bound of its own, or a record of them, is one of its schema however it was worked out, a sum past the exact range being guarded where it is written.
+      const worked = this.recordOfPlain(node.schema as AnySchema) && this.workedAs(node.value, node.schema as AnySchema, names);
+      if (!worked && (data?.kind !== "position" || data.measure !== "value" || this.placed(data.path, names) !== node.schema || this.mayBeLeftOut(data.path))) {
         throw new SpecificationError("TLA+ translation cannot preserve bind schema validation");
       }
       const local = `local${this.next++}`;
@@ -841,26 +850,28 @@ export class Compiler {
       }
     }
     if (node?.kind === "map") {
-      const data = isTerm(node.values) ? termData(node.values) : undefined;
-      const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.schemaAt(data.path) : undefined;
-      if (array?.kind !== "array" || (array as ArraySchema<unknown>).element !== node.element ||
-          node.element !== node.output || !this.safeMappedBody(node.body, node.element as AnySchema, node.name)) {
-        throw new SpecificationError("TLA+ translation cannot preserve map element and output schema validation");
-      }
+      const array = this.arrayAt(node.values, names), refuse = () => { throw new SpecificationError("TLA+ translation cannot preserve map element and output schema validation"); };
+      if (array?.kind !== "array" || !this.holdsElement(array as ArraySchema<unknown>, node.element as AnySchema)) return refuse();
+      const same = (array as ArraySchema<unknown>).element === node.element && node.element === node.output && this.safeMappedBody(node.body, node.element as AnySchema, node.name);
       const sequence = this.value(node.values, names);
       const index = `index${this.next++}`;
-      const body = this.exactly(() => this.value(node.body, new Map([...names, [node.name, `${sequence}[${index}]`]]), false, node.output as AnySchema));
+      const inner = new Map([...names, [node.name, `${sequence}[${index}]`]]), outer = this.locals.get(node.name);
+      if (!same) this.locals.set(node.name, node.element as AnySchema);
+      let body: string;
+      try {
+        if (!same && !(this.recordOfPlain(node.output as AnySchema) && this.workedAs(node.body, node.output as AnySchema, inner))) return refuse();
+        body = this.exactly(() => this.value(node.body, inner, false, node.output as AnySchema));
+      } finally { if (outer === undefined) this.locals.delete(node.name); else this.locals.set(node.name, outer); }
       return `[${index} \\in 1..Len(${sequence}) |-> ${body}]`;
     }
     if (node?.kind === "fold") {
       if (this.proving) throw new SpecificationError("TLA+ translation cannot write a fold for the inductive proof: TLAPS does not support recursive operators (the prover reports `Recursive operators not supported by TLAPS`), so only checkMachineTla and checkInterleavingsTla read it");
-      const data = isTerm(node.values) ? termData(node.values) : undefined;
-      const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.schemaAt(data.path) : undefined;
+      const array = this.arrayAt(node.values, names);
       // TypeScript checks the accumulator against its schema after every step, so an invariant of an integer or a boolean accumulator is checked
       // inside the recursive operator on each value it is handed, the seed and every step; any other kind is refused.
       const kind = (node.output as AnySchema).kind;
-      const plain = kind === "integer" || kind === "boolean";
-      if (array?.kind !== "array" || (array as ArraySchema<unknown>).element !== node.element || !plain || node.name === node.accumulator) {
+      const scalar = kind === "integer" || kind === "boolean", plain = scalar || this.recordOfPlain(node.output as AnySchema);
+      if (array?.kind !== "array" || !this.holdsElement(array as ArraySchema<unknown>, node.element as AnySchema) || !plain || node.name === node.accumulator) {
         throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
       }
       const sequence = this.value(node.values, names);
@@ -874,7 +885,8 @@ export class Compiler {
       this.locals.set(node.name, node.element as AnySchema);
       this.locals.set(node.accumulator, node.output as AnySchema);
       try {
-        if (!this.foldKind(node.initial, kind as "integer" | "boolean", names) || !this.foldKind(node.body, kind as "integer" | "boolean", inner)) {
+        const fits = (value: unknown, known: Names) => scalar && this.foldKind(value, kind as "integer" | "boolean", known) || (!scalar || (node.output as AnySchema).invariants.length === 0) && this.workedAs(value, node.output as AnySchema, known);
+        if (!fits(node.initial, names) || !fits(node.body, inner)) {
           throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
         }
         // A simple additive fold over a bounded array has a bounded accumulator,
@@ -925,9 +937,9 @@ export class Compiler {
     }
     if (node?.kind === "operation") {
       if (node.operator === "append") {
-        const array = this.arrayOf(node.left);
+        const array = this.arrayOf(node.left, names) ?? (target?.kind === "array" && this.recordOfPlain((target as ArraySchema<unknown>).element as AnySchema) ? target as ArraySchema<unknown> : undefined);
         if (array === undefined) throw new SpecificationError("TLA+ translation cannot preserve append of anything but an array field of the state or the command, or an append to one: the element is written in the scale and kind its schema gives it");
-        return `Append(${this.value(node.left, names)}, ${this.value(node.right, names, false, array.element as AnySchema)})`;
+        return `Append(${this.value(node.left, names, false, array as AnySchema)}, ${this.exactly(() => this.value(node.right, names, false, array.element as AnySchema))})`;
       }
       // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
       // so that TLA+ computes only what TypeScript computes; guard unsafe number intermediates.
@@ -1008,12 +1020,51 @@ export class Compiler {
   }
 
   // An instant moved by a whole number of clock units, as its nanoseconds. A time of day wraps at midnight, a date or date-time is not carried, and `between` counts toward zero where `\\div` floors.
-  private arrayOf(node: unknown): ArraySchema<unknown> | undefined {
-    const operation = nodeOf(node) as { readonly kind: string; readonly operator?: string; readonly left?: unknown } | undefined;
-    if (operation?.kind === "operation" && operation.operator === "append") return this.arrayOf(operation.left);
-    const data = isTerm(node) ? termData(node) : undefined;
-    const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.schemaAt(data.path) : undefined;
+  private arrayOf(node: unknown, names: Names): ArraySchema<unknown> | undefined {
+    const operation = nodeOf(node);
+    if (operation?.kind === "operation" && operation.operator === "append") return this.arrayOf(operation.left, names);
+    if (operation?.kind === "choose") {
+      const yes = this.arrayOf(operation.yes, names), no = this.arrayOf(operation.no, names);
+      // An element is written as the schema of the list says, so the two lists have to write theirs alike; one written out here is written as the other.
+      if (yes === undefined || no === undefined) return Array.isArray(yes === undefined ? operation.yes : operation.no) ? yes ?? no : undefined;
+      const [a, b] = [yes.element as AnySchema, no.element as AnySchema];
+      return a === b || this.recordOfPlain(a) && this.recordOfPlain(b) ? yes : undefined;
+    }
+    const array = operation?.kind === "fold" ? operation.output as AnySchema : this.arrayAt(node, names);
     return array?.kind === "array" ? array as ArraySchema<unknown> : undefined;
+  }
+  // The schema of a list a term reads where the state, the command or a local holds it, never left out.
+  private arrayAt(node: unknown, names: Names): AnySchema | undefined {
+    const data = isTerm(node) ? termData(node) : undefined;
+    if (data?.kind !== "position" || data.measure !== "value") return undefined;
+    return this.isLocal(data.path, names) ? this.neverLeftOut(data.path) ? this.schemaRead(data.path, names) : undefined : this.mayBeLeftOut(data.path) ? undefined : this.placed(data.path, names);
+  }
+  private isLocal(path: readonly string[], names: Names): boolean {
+    return path[0] !== undefined && path[0] !== "state" && path[0] !== "command" && names.has(path[0]) && this.locals.has(path[0]);
+  }
+  // Whether every field on the way to a place of a local is there: none is optional, and each is declared by the object it stands in.
+  private neverLeftOut(path: readonly string[]): boolean {
+    let schema: AnySchema | undefined = this.locals.get(path[0]!);
+    for (const [index, key] of path.slice(1).entries()) {
+      if (schema?.kind !== "object") return false;
+      schema = (schema as ObjectSchema<ObjectShape>).shape[key] as AnySchema | undefined;
+      if (schema?.kind === "optional" && this.there.has(JSON.stringify(path.slice(0, index + 2)))) schema = carriedBy(schema);
+    }
+    return schema !== undefined && schema.kind !== "optional";
+  }
+  // The fields of a local a choice around what is read has found there.
+  private there: ReadonlySet<string> = new Set();
+  private finding<T>(condition: unknown, read: () => T): T {
+    const outer = this.there, found = new Set(outer);
+    const learn = (rule: Rule): void => {
+      if (rule.kind === "and") rule.rules.forEach(learn);
+      if (rule.kind !== "relation" || rule.relation !== "hasKey" || typeof rule.other !== "string" || !isTerm(rule.subject)) return;
+      const data = termData(rule.subject);
+      if (data.kind === "position" && data.measure === "value") found.add(JSON.stringify([...data.path, rule.other]));
+    };
+    learn(condition as Rule);
+    this.there = found;
+    try { return read(); } finally { this.there = outer; }
   }
   private moved(node: { readonly operator: string; readonly left: unknown; readonly right: unknown; readonly unit: string }, names: Names): string {
     if (node.operator === "between") throw new SpecificationError("Inductive proof does not support between of temporal values (it counts whole units toward zero, which TLA+ `\\div` does not)");
@@ -1186,6 +1237,9 @@ export class Compiler {
 
   // Whether a fold's initial value or step answers the kind its accumulator holds: a whole number, or a boolean written as a constant, a field or a choice between such.
   private foldKind(value: unknown, kind: "integer" | "boolean", names: Names): boolean {
+    // A fold is held to its own accumulator, and its elements, where it is written.
+    const walk = nodeOf(value);
+    if (walk?.kind === "fold") return (walk.output as AnySchema).kind === kind;
     if (kind === "integer") return this.wholeNumber(value, names);
     const node = nodeOf(value);
     if (node?.kind === "choose") return this.foldKind(node.yes, kind, names) && this.foldKind(node.no, kind, names);
@@ -1200,6 +1254,69 @@ export class Compiler {
   private wholeSchema(schema: AnySchema | undefined): boolean {
     if (schema?.kind === "integer") return true;
     return schema?.kind === "literal" && Number.isSafeInteger((schema as unknown as { value: unknown }).value);
+  }
+
+  // An integer, a boolean or one of a few names, or a list or an object of such. What its own rules may refuse is left to `workedAs`.
+  private recordOfPlain(schema: AnySchema): boolean {
+    if (schema.kind === "array") return this.recordOfPlain((schema as ArraySchema<unknown>).element as AnySchema);
+    return schema.kind === "integer" || schema.kind === "boolean" || schema.kind === "enum" || schema.kind === "object" && Object.values((schema as ObjectSchema<ObjectShape>).shape).every(field => this.recordOfPlain(carriedBy(field as AnySchema)));
+  }
+
+  // Whether a value is one of such a schema however its choices turn out.
+  private workedAs(value: unknown, schema: AnySchema, names: Names): boolean {
+    const node = nodeOf(value);
+    if (node?.kind === "choose") return this.finding(node.condition, () => this.workedAs(node.yes, schema, names)) && this.workedAs(node.no, schema, names);
+    if (node?.kind === "fold" && (node.output === schema || this.goesInto(node.output as AnySchema, schema))) return true;
+    if (node?.kind === "map") return schema.kind === "array" && schema.invariants.length === 0 && this.goesInto(node.output as AnySchema, (schema as ArraySchema<unknown>).element as AnySchema);
+    if (node?.kind === "bind") {
+      const outer = this.locals.get(node.name);
+      this.locals.set(node.name, node.schema as AnySchema);
+      try { return this.workedAs(node.body, schema, new Map([...names, [node.name, node.name]])); } finally { if (outer === undefined) this.locals.delete(node.name); else this.locals.set(node.name, outer); }
+    }
+    // What a rule of its own may refuse is a value written in the source that it takes, or one a place of the same schema holds.
+    if (schema.invariants.length > 0 && !isTerm(value)) return node === undefined && !holdsTerm(value) && schema.parse(value).success;
+    if (schema.invariants.length === 0 && (schema.kind === "integer" || schema.kind === "boolean")) return this.foldKind(value, schema.kind, names) && this.neverAbsent(value, names);
+    if (isTerm(value)) {
+      const data = termData(value), held = data.kind === "position" && data.measure === "value" ? this.schemaRead(data.path, names) : undefined;
+      return held !== undefined && this.neverAbsent(value, names) && this.goesInto(carriedBy(held), schema);
+    }
+    if (schema.kind === "enum") return typeof value === "string" && (schema as EnumSchema<string>).values.includes(value);
+    if (schema.kind === "array") {
+      const { element } = schema as ArraySchema<unknown>;
+      if (node?.kind === "operation") return node.operator === "append" && this.workedAs(node.left, schema, names) && this.workedAs(node.right, element as AnySchema, names);
+      return Array.isArray(value) && value.every(item => this.workedAs(item, element as AnySchema, names));
+    }
+    if (node !== undefined || typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    const { shape } = schema as ObjectSchema<ObjectShape>, keys = Object.keys(value);
+    return Object.keys(shape).every(key => Object.hasOwn(value, key) || shape[key]!.kind === "optional") && keys.every(key => Object.hasOwn(shape, key) && this.workedAs((value as Record<string, unknown>)[key], carriedBy(shape[key] as AnySchema), names));
+  }
+
+  // Whether every value of one schema is one of another, which refuses none of its kind, and is parsed by it as it is.
+  private goesInto(from: AnySchema, to: AnySchema): boolean {
+    if (from.kind !== to.kind) return false;
+    if (from === to) return true;
+    if (to.invariants.length > 0) return false;
+    if (to.kind === "enum") return (from as EnumSchema<string>).values.every(value => (to as EnumSchema<string>).values.includes(value));
+    if (to.kind === "array") return this.goesInto((from as ArraySchema<unknown>).element as AnySchema, (to as ArraySchema<unknown>).element as AnySchema);
+    if (to.kind !== "object") return to.kind === "integer" || to.kind === "boolean";
+    const held = (from as ObjectSchema<ObjectShape>).shape, taken = (to as ObjectSchema<ObjectShape>).shape;
+    return Object.keys(held).every(key => Object.hasOwn(taken, key)) && Object.entries(taken).every(([key, field]) => !Object.hasOwn(held, key) ? field.kind === "optional"
+      : (held[key]!.kind !== "optional" || field.kind === "optional") && this.goesInto(carriedBy(held[key] as AnySchema), carriedBy(field as AnySchema)));
+  }
+  private holdsElement(array: ArraySchema<unknown>, element: AnySchema): boolean {
+    return array.element === element || this.recordOfPlain(element) && this.goesInto(array.element as AnySchema, element);
+  }
+
+  // Whether what is worked out reads no field that may be left out. A fold is held to that where it is written.
+  private neverAbsent(value: unknown, names: Names): boolean {
+    if (isTerm(value)) {
+      const data = termData(value);
+      return data.kind === "position" && (names.has(data.path[0]!) && !["state", "command"].includes(data.path[0]!) ? this.locals.has(data.path[0]!) && this.neverLeftOut(data.path) : !this.mayBeLeftOut(data.path));
+    }
+    const node = nodeOf(value);
+    if (node?.kind === "choose") return this.neverAbsent(node.yes, names) && this.neverAbsent(node.no, names);
+    if (node?.kind === "operation") return this.neverAbsent(node.left, names) && this.neverAbsent(node.right, names);
+    return node === undefined || node.kind === "fold";
   }
 
   // Whether the field at the path, or an object on the way to it, is optional: a bind of it fails on its absence, which the translation does not model.
@@ -1241,6 +1358,11 @@ export class Compiler {
   atTheState<T>(compile: () => T): T {
     this.atState = true;
     try { return compile(); } finally { this.atState = false; }
+  }
+
+  // The schema of a field of the state or the command, which a law over the state reads by its name alone.
+  private placed(path: readonly string[], names: Names): AnySchema | undefined {
+    return this.schemaAt(this.atState && !names.has(path[0]!) ? ["state", ...path] : path);
   }
 
   private schemaAt(path: readonly string[]): AnySchema | undefined {
@@ -1619,6 +1741,10 @@ export class Compiler {
   }
 }
 
+const holdsTerm = (value: unknown): boolean => isTerm(value) || nodeOf(value) !== undefined || typeof value === "object" && value !== null && Object.values(value).some(holdsTerm);
+// What a field holds where it is there. A field that may be left out is copied with the record around it only: read on its own, TLC would work out
+// which fields a record has without noticing that what one of them holds is absent.
+const carriedBy = (schema: AnySchema): AnySchema => schema.kind === "optional" ? (schema as OptionalSchema<unknown>).schema as AnySchema : schema;
 // The scale of the decimal a schema holds (through an optional), where it has one.
 function decimalScaleOf(schema: AnySchema | undefined): number | undefined {
   const inner = unwrapped(schema);

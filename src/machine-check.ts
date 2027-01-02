@@ -1,3 +1,4 @@
+import { allowSteps, STEP_LIMIT, stepLimitOf } from "./step-limit.js";
 import { externalWrites, type ExternalWrite } from "./external.js";
 import { domainOf } from "./domain.js";
 import { commandConstants, valuesWritten } from "./machine-constants.js";
@@ -1339,12 +1340,32 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
   return { status: "same" };
 }
 
+// The mistakes of the source a machine was read from (`mutants` in `lift.ts`), by its update: one of them is one mistake, where a change of the terms is one of the many
+// places a line of the source comes to stand at.
+export const sourceMutants = new WeakMap<object, () => Iterable<{ readonly description: string; readonly machine: unknown; readonly assumes: readonly unknown[] }>>();
 function withMutants<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>,
   options: MachineCheckOptions, maxMutants: number): MachineReport<State, Command> {
   if (report.status === "broken") return { ...report, mutants: [], reason: "The machine is broken, so changes to it are not tried" };
-  const all = mutationsOf(specification.machine.recording ?? specification.machine.update);
-  const mutants = all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: withUpdate(specification.machine, mutation.update) }, mutation.description, options));
-  return { ...report, mutants, ...all.length > maxMutants ? { mutantsOmitted: all.length - maxMutants } : {} };
+  const mutants: MutantReport<State, Command>[] = [], written = sourceMutants.get(specification.machine.update as object);
+  let omitted = 0;
+  if (written !== undefined) for (const { description, machine, assumes } of written()) {
+    if (mutants.length === maxMutants) { omitted++; continue; }
+    const judgedAs = judged(specification, report, { ...specification, machine: machine as Machine<State, Command> }, description, options);
+    // The model read does not stop where the changed source throws, so one that reaches the same states is not shown to be the same.
+    mutants.push(assumes.length === 0 ? judgedAs : judgedAs.status === "gap" ? { ...judgedAs, reason: `${judgedAs.reason}; the changed source may also stop with an error, which is not searched for` }
+      : judgedAs.status === "equivalent" ? { ...judgedAs, status: "undetermined", reason: "It reaches the same states, but the changed source may stop with an error, which is not searched for" } : judgedAs);
+  } else {
+    const template = specification.machine.recording ?? specification.machine.update, all = mutationsOf(template), steps = stepLimitOf(template);
+    // The changed update may take as many steps as the one it was made of.
+    const changed = (update: unknown) => {
+      const machine = withUpdate(specification.machine, update);
+      if (steps !== STEP_LIMIT) for (const one of [machine.update, machine.recording]) allowSteps(one, steps);
+      return machine;
+    };
+    mutants.push(...all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: changed(mutation.update) }, mutation.description, options)));
+    omitted = all.length - mutants.length;
+  }
+  return { ...report, mutants, ...omitted > 0 ? { mutantsOmitted: omitted } : {} };
 }
 
 // What checking `mutant` says against the original: killed when a property fails, otherwise whether it does anything the original does not. `original` has its

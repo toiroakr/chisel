@@ -86,10 +86,10 @@ describe("a machine written with values, read as terms", () => {
   });
 
   it("refuses what it does not read, saying where", () => {
-    const sum = (list: readonly number[]) => { let total = 0; for (const item of list) total += item; return total; };
+    const sum = (list: readonly number[]) => { let total = 0; do total += list.length; while (total < 3); return total; };
     const spec = specify(machine("list", { state: c.object({ items: c.array(c.int()).max(3) }), command: c.enum(["go"]), initial: [{ items: [] }],
       update: state => ({ state: { items: sum(state.items) > 3 ? [] : [...state.items, 1] } }) }), {});
-    expect(() => terms(spec)).toThrow(/lift\.test\.ts:\d+: a loop over anything but a list written in the source/);
+    expect(() => terms(spec)).toThrow(/lift\.test\.ts:\d+: a DoWhileStatement/);
   });
 
   it("never runs code whose source it does not see on a value of the state", () => {
@@ -107,13 +107,13 @@ describe("a machine written with values, read as terms", () => {
   it("refuses what would be run once for both sides of a choice, or compares by identity", () => {
     const S = c.object({ on: c.boolean(), n: c.int().min(0).max(3), price: c.decimal(2), note: c.object({ by: c.string() }).optional() });
     const reading = (update: (state: any) => unknown) => () => terms(specify(machine("odd", { state: S, command: c.enum(["go"]), initial: [{ on: true, n: 0, price: new Decimal("1") }], update: update as never }), {}));
-    expect(reading(state => { const out: number[] = []; if (state.on) out.push(1); return { state: { ...state, n: out.length } }; })).toThrow("push, which changes a value in place");
+    expect(reading(state => { const out: number[] = [], same = out; if (state.on) out.push(1); return { state: { ...state, n: same.length } }; })).toThrow("out changed in place, after or while something else holds it");
     expect(reading(state => ({ state: { ...state, n: [1, 2].flatMap(n => state.on ? [n] : []).length } }))).not.toThrow();
     expect(reading(state => ({ state: { ...state, on: state.price === new Decimal("1") } }))).toThrow(/NewExpression|compares two objects by identity/);
     expect(reading(state => ({ state: { ...state, on: state.price === state.price } }))).toThrow("compares two objects by identity");
     expect(reading(state => ({ state: { ...state, n: Math.random() > 2 ? 1 : 0 } }))).toThrow("random, which answers otherwise each time");
     expect(reading(state => ({ state: { ...state, ...{ note: state.on ? undefined : { by: "a" } } } }))).toThrow("a field that may be undefined spread over one that has the field");
-    expect(reading(state => { let n = 0; for (const one of [1, 2]) n += one; return { state: { ...state, n } }; })).toThrow("changed in place");
+    expect(reading(state => { let n = 0; for (const one of [1, 2]) n += one; return { state: { ...state, n } }; })).not.toThrow();
   });
 
   it("reads goals, preconditions and terminal states, and what none of the functions may throw for", () => {

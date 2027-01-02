@@ -37,7 +37,7 @@ import { encodeExecution, runRepl } from "./repl.js";
 import { createInterface } from "node:readline";
 import type { Machine } from "./machine.js";
 import { checkInterleavings } from "./interleave.js";
-import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification } from "./machine-check.js";
+import { checkMachine, checkMachineGroup, checkMachineParallel, isMachineSpecification, isPlain } from "./machine-check.js";
 import type { GroupSummary } from "./machine-check.js";
 import { SINGLE_INPUT } from "./single-input.js";
 import { explainMachine, renderExplanation } from "./explain.js";
@@ -446,7 +446,9 @@ const explainCommand = defineCommand({
     domainLimit: arg(z.coerce.number().int().positive().optional(), { description: "The most commands to list (default 10000)" }),
   }),
   run: async args => {
-    const machines = await loadSpecifications(args.file, args.name);
+    const loaded = await loadSpecifications(args.file, args.name), read = args.mutate ? await asTerms(args.file, loaded) : loaded.map((declaration): Read => ({ declaration }));
+    for (const { readAssumes } of read) for (const line of assumptionLines(readAssumes, "")) console.error(line.slice(2));
+    const machines = read.map(({ declaration }) => declaration);
     const options = {
       ...(args.mutate ? { mutate: true } : {}),
       ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
@@ -463,7 +465,7 @@ const explainCommand = defineCommand({
       if (unique.length > 0) throw new Error(`${unique.length} sentence${unique.length === 1 ? " claims" : "s claim"} more than the evidence shows`);
       return;
     }
-    if (args.json) console.log(JSON.stringify(explanations, jsonReplacer, 2));
+    if (args.json) console.log(JSON.stringify(explanations.map((explanation, index) => read[index]!.readAssumes === undefined ? explanation : { ...explanation, readAssumes: read[index]!.readAssumes }), jsonReplacer, 2));
     else console.log(explanations.map(renderExplanation).join("\n").trimEnd());
   },
 });
@@ -689,7 +691,9 @@ const modelCheckCommand = defineCommand({
     if (!simulating && (args.traces !== undefined || args.draw !== undefined)) throw new Error("--traces and --draw are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
-    const machines = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except);
+    const loaded = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except), read = args.engine === "tla" || args.mutate ? await asTerms(args.file, loaded) : loaded.map((declaration): Read => ({ declaration }));
+    const machines = read.map(item => item.declaration);
+    const assumedOf = (name: string) => { const assumed = read.find(item => item.declaration.name === name)?.readAssumes; return assumed === undefined ? {} : { readAssumes: assumed }; };
     if (collecting && machines.some(declaration => declaration.interleavings !== undefined)) throw new Error("--counterexamples each-law and each-state are not supported for specifications declaring interleavings");
     if (args.accepted !== undefined && machines.length > 1) throw new Error("--accepted applies to one machine; select it with --name");
     const live = machines.find(declaration => declaration.liveness.length > 0);
@@ -794,7 +798,7 @@ const modelCheckCommand = defineCommand({
           ...(args.maxStates === undefined ? {} : { maxStates: args.maxStates }),
           ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
         };
-        return [{ name: declaration.name, ...checked },
+        return [{ name: declaration.name, ...assumedOf(declaration.name), ...checked },
           ...(interleavingOptions === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
             ...checkInterleavings({ ...declaration, events: [] }, interleavingOptions), ...(interleavingOptions.faults === false ? { faults: false as const } : {}),
             ...(declaration.events === undefined ? {} : { eventLawsNotRead: declaration.events.map(law => law.name) }) }])];
@@ -803,7 +807,7 @@ const modelCheckCommand = defineCommand({
         { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
           ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
           ...(args.validationLimit === undefined ? {} : { validationLimit: args.validationLimit }) });
-      return [{ name: declaration.name, ...report },
+      return [{ name: declaration.name, ...assumedOf(declaration.name), ...report },
         ...(declaration.interleavings === undefined ? [] : [await (async () => {
           const { module: _interleaved, ...interleaved } = await checkInterleavingsTla(declaration, { ...declaration.interleavings!, ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }), ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }), ...(args.validationLimit === undefined ? {} : { validationLimit: args.validationLimit }) });
           return { name: `${declaration.name} (interleavings)`, ...interleaved };
@@ -831,6 +835,7 @@ const modelCheckCommand = defineCommand({
     else for (const report of reports) {
       console.log(`${report.name}: ${report.status} (${report.states} states, ${"generatedStates" in report ? `${report.generatedStates} generated states` : "transitions" in report ? `${report.transitions} transitions` : "interleaved"})`);
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
+      if ("readAssumes" in report) for (const line of assumptionLines(report.readAssumes as Read["readAssumes"], " (--json lists them all)")) console.log(line);
       if ("groups" in report && report.groups) console.log(`  searched in ${(report.groups as { count: number }).count} groups of starts, the largest of ${(report.groups as { largest: number }).largest} states`);
       if ("symmetry" in report && report.symmetry) console.log(`  one state of each orbit of the ${(report.symmetry as { permutations: number }).permutations} permutations of the declared names (the declaration was checked on a sample, so held is not a proof)`);
       const slice = "slice" in report ? report.slice as SliceReport | undefined : undefined;
@@ -905,7 +910,9 @@ const tlaCommand = defineCommand({
   run: async args => {
     const declarations = await loadSpecifications(args.file, args.name);
     if (declarations.length !== 1) throw new Error("Cannot choose a single machine. Name one with --name");
-    const module = toTla(declarations[0]!, {
+    const [{ declaration, readAssumes }] = await asTerms(args.file, declarations) as readonly [Read];
+    for (const line of assumptionLines(readAssumes, "")) console.error(line.slice(2));
+    const module = toTla(declaration, {
       ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
       ...(args.maxCommands === undefined ? {} : { maxCommands: args.maxCommands }),
     });
@@ -969,10 +976,10 @@ const proveMachineCommand = defineCommand({
     z3: arg(z.string().optional(), { description: "The Z3 executable for SMT proofs (default: $CHISEL_Z3, PATH, or managed download on Linux/macOS)" }),
   }),
   run: async args => {
-    const declarations = await loadSpecifications(args.file, args.name);
+    const declarations = await asTerms(args.file, await loadSpecifications(args.file, args.name));
     // Lean runs one declaration at a time, so the backend's own limit on parallel `lean` processes holds for the whole file.
-    const prove = async (declaration: (typeof declarations)[number]) => ({
-      name: declaration.name, ...(args.backend === "lean" ? await proveMachine(declaration, { backend: "lean", timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) }) : await proveMachine(declaration, { backend: args.backend, timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }), ...(args.z3 === undefined ? {} : { z3: args.z3 }) })),
+    const prove = async ({ declaration, readAssumes }: Read) => ({
+      name: declaration.name, ...readAssumes === undefined ? {} : { readAssumes }, ...(args.backend === "lean" ? await proveMachine(declaration, { backend: "lean", timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }) }) : await proveMachine(declaration, { backend: args.backend, timeoutMs: args.timeout, ...(args.lean === undefined ? {} : { lean: args.lean }), ...(args.z3 === undefined ? {} : { z3: args.z3 }) })),
     });
     const reports = await declarations.reduce<Promise<Awaited<ReturnType<typeof prove>>[]>>(async (done, declaration) => [...await done, await prove(declaration)], Promise.resolve([]));
     if (args.json) console.log(JSON.stringify(reports, jsonReplacer, 2));
@@ -981,6 +988,7 @@ const proveMachineCommand = defineCommand({
       if ("reason" in report && report.reason) console.log(`  ${report.reason}`);
       if ("counterexample" in report) console.log(`  counterexample: ${JSON.stringify({ start: report.counterexample.start, commands: report.counterexample.commands }, jsonReplacer)}`);
       if ("induction" in report && report.induction) console.log(`  counterexample to induction: state ${JSON.stringify(report.induction.state, jsonReplacer)}, command ${JSON.stringify(report.induction.command, jsonReplacer)} → ${JSON.stringify(report.induction.next, jsonReplacer)} breaks ${report.induction.invariant} (${report.induction.reached === false ? "state not reached" : "state not known to be reached"}); ${report.induction.reason}`);
+      for (const line of assumptionLines(report.readAssumes, " (--json lists them all)")) console.log(line);
       for (const obligation of report.obligations) console.log(`  ${obligation.name}: ${obligation.status}${obligation.reason ? ` — ${obligation.reason}` : ""}`);
     }
     if (reports.some(report => report.status !== "proved")) throw new Error("Some machine could not be proved");
@@ -1145,6 +1153,25 @@ async function loadSpecifications(file: string, name?: string): Promise<readonly
   const selected = declarations.filter(declaration => declaration.name === name);
   if (selected.length === 0) throw new Error(`No machine ${name}. Available machines: ${declarations.map(item => item.name).join(", ")}`);
   return selected;
+}
+
+// For a command that reads the machine rather than runs it: one written with functions of values is read as terms first (`terms` in `lift.ts`), with what the reading assumes.
+type Read = { readonly declaration: MachineSpecification<unknown, unknown>; readonly readAssumes?: readonly { readonly in: string; readonly condition: string }[] };
+async function asTerms(file: string, declarations: readonly MachineSpecification<unknown, unknown>[]): Promise<readonly Read[]> {
+  if (!declarations.some(isPlain)) return declarations.map(declaration => ({ declaration }));
+  const read = await (await import("./plain-file.js")).readFile(file);
+  return declarations.map(declaration => {
+    if (!isPlain(declaration)) return { declaration };
+    const { specification, assumes } = read(declaration);
+    return { declaration: specification, readAssumes: assumes.map(item => ({ in: item.in, condition: item.condition })) };
+  });
+}
+const SHOWN_ASSUMPTIONS = 10, SHOWN_CONDITION = 300;
+function assumptionLines(assumes: Read["readAssumes"], rest: string): readonly string[] {
+  if (assumes === undefined || assumes.length === 0) return [];
+  return ["  read from its functions, which throw an error where one of these fails:",
+    ...assumes.slice(0, SHOWN_ASSUMPTIONS).map(item => `    ${item.in}: ${item.condition.length > SHOWN_CONDITION ? `${item.condition.slice(0, SHOWN_CONDITION)}…` : item.condition}`),
+    ...assumes.length > SHOWN_ASSUMPTIONS ? [`    and ${assumes.length - SHOWN_ASSUMPTIONS} more${rest}`] : []];
 }
 
 async function loadTargets(file: string, behavior?: string, includeImplementations = false): Promise<readonly LoadedTarget[]> {

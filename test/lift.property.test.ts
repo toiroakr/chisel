@@ -32,7 +32,7 @@ function compared(seed: number): number | undefined {
   const functions = new Function("Tags", "each", "keep", "same", "effect", `${attach(written, "drawn.js")}return { update, law };`)(Tags, each, keep, same, effect) as { update: (state: unknown, command: unknown) => unknown; law: (state: unknown) => boolean };
   const spec = specify(machine("drawn", { state: State, command: Command, initial: [{ s: "a", n: 0, step: { at: "idle" }, on: false, log: [], tags: Tags.of() }], update: functions.update as never }), { invariants: { law: functions.law } });
   let read;
-  try { read = terms(spec).specification; } catch (error) { if (error instanceof Unread) return undefined; throw new Error(`${(error as Error).message}\n${written}`, { cause: error }); }
+  try { read = terms(spec).specification; } catch (error) { if (error instanceof Unread) { if (process.env.CHISEL_TERMS_REFUSED) console.log(seed, error.message); return undefined; } throw new Error(`${(error as Error).message}\n${written}`, { cause: error }); }
   const [states, commands] = [sampler(State as never, [], next), sampler(Command as never, [], next)];
   let answers = 0;
   for (let index = 0; index < 60; index++) {

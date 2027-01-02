@@ -644,9 +644,10 @@ export function interpret(template: unknown, scope: unknown, options: {
   readonly onPending?: (pending: PromiseLike<unknown>) => never;
 } = {}): unknown {
   const compiled = fast.compiled?.(template, options);
-  if (compiled) return compiled(scope, { remaining: options.steps ?? 100000 });
-  let remaining = options.steps ?? 100000;
-  const choices = choicesOf(template);
+  const steps = options.steps ?? fast.steps?.(template) ?? 100000;
+  if (compiled) return compiled(scope, { remaining: steps });
+  let remaining = steps;
+  const choices = options.arm === undefined ? [] : choicesOf(template);
   let distinguishing = options.distinguish;
   function parsed(schema: Schema<unknown>, value: unknown): unknown {
     const result = schema.parse(value);

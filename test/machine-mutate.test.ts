@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
 import * as v from "../src/verification.js";
+import { allowSteps } from "../src/step-limit.js";
 import { cli } from "../src/cli.js";
 import { runCommand } from "@politty/zod";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -25,6 +26,15 @@ const mutant = (report: v.MachineReport<unknown, unknown>, text: string) => {
 };
 
 describe("mutating a machine", () => {
+  it("gives a changed update as many steps as the one it was made of", { timeout: 60_000 }, () => {
+    const State = c.object({ xs: c.array(c.boolean()), all: c.boolean() });
+    const long = c.machine("long", { state: State, command: c.variants("type", { go: c.object({}) }), initial: [{ xs: Array.from({ length: 50_000 }, () => true), all: false }],
+      update: state => ({ state: { ...state, all: c.fold(c.boolean(), c.boolean(), state.xs, true, (all, x) => c.choose(all.$eq(true), x, false)) as never } }) });
+    allowSteps(long.update, 10_000_000);
+    const { status, mutants = [] } = v.checkMachine(v.specifyMachine(long), { mutate: true });
+    expect([status, mutants.length > 0, mutants.filter(item => item.status === "undetermined")]).toStrictEqual(["held", true, []]);
+  });
+
   it("reports a guard no invariant relies on as a gap, with the shortest commands that show it", () => {
     const report = v.checkMachine(order(), { mutate: true });
     expect(report.status).toBe("held");

@@ -235,7 +235,7 @@ export const specification = specify(order, {
 checkMachine(specification, { faults: false });
 ```
 
-What `machine` answers is a machine and what `specify` answers a specification, so whatever *runs* one takes it: `runMachine`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkInterleavings` and `chisel model-check`. The functions are never read as they stand, so whatever reads a model does not: `proveMachine` is `undetermined`, the TLA+ translation and `mutate` refuse the machine, `stateSpace` gives no advice about it, and `simulateMachine` cannot draw the constants the update compares with, so a rule that turns at exactly 123,457 is likely missed there. [`terms`](#reading-those-functions-as-terms) reads the source of the functions and gives these back.
+What `machine` answers is a machine and what `specify` answers a specification, so whatever *runs* one takes it: `runMachine`, `checkMachine`, `simulateMachine`, `replayMachine`, `checkInterleavings` and `chisel model-check`. The functions are never read as they stand, so whatever reads a model does not: `proveMachine` is `undetermined`, the TLA+ translation and `mutate` refuse the machine, `stateSpace` gives no advice about it, and `simulateMachine` cannot draw the constants the update compares with, so a rule that turns at exactly 123,457 is likely missed there. [`terms`](#reading-those-functions-as-terms) reads the source of the functions and gives these back, and the `chisel` command reads it by itself where it needs to.
 
 A state handed to a function is frozen, a `Date` in it included, so changing it in place throws. An update answers one of `{ state }`, `{ effects }` and `{ refused }`, and two of them together are an error; `simulateMachine` counts a command nothing came of as one the machine did not take. A law answering anything but `true` or `false` (a `&&` that ended in `undefined`) is an error, not a law that holds. The functions must answer the same for the same values: one that reads the clock or a variable that changes makes the check mean nothing. `liveness`, `conditions` and the notes of a law take terms, as in `specifyMachine`; the other options of `specifyMachine` are passed on as they are.
 
@@ -252,7 +252,18 @@ The entry reaches the checks, so keep it out of production code; a machine that 
 
 ## Reading those functions as terms
 
-`terms(specification)` from `@toiroakr/chisel/lift` reads the source of a machine written with `/plain` and answers the same specification written with terms, which the proofs, the TLA+ translation and the simulation's choice of constants read. The source comes from a plugin of Vite, so run it in Vitest:
+The commands that need the source of a machine written with `/plain` read it themselves, with nothing to set up but Vite 8 as a dependency of the project:
+
+```sh
+chisel model-check order.spec.ts --mutate        # one mistake at a time in the source: order.spec.ts:12: > becomes >= in `state.count > 0`
+chisel model-check order.spec.ts --engine tla    # and chisel tla, which prints the module
+chisel prove-machine order.spec.ts --backend lean   # needs a Lean toolchain: --lean <path> or $CHISEL_LEAN
+chisel explain order.spec.ts --mutate
+```
+
+(What Lean needs is in [Proving a machine](machine-proofs.md#tla-z3-and-lean).) They print what they assumed where the functions throw (`readAssumes` in `--json`), and stop at the file and line of what they cannot read. `model-check` alone runs the functions as they are. With `--only` or `--except`, only the laws asked for are read. A change of `--mutate` that reaches the same states but may make the functions throw is `undetermined`, since the throw is not searched for.
+
+In code, `terms(specification)` from `@toiroakr/chisel/lift` answers the same specification written with terms, which the proofs, the TLA+ translation and the simulation's choice of constants read. The source comes from a plugin of Vite, so run it in Vitest:
 
 ```ts
 // vitest.config.ts
@@ -275,9 +286,29 @@ for (const { description, specification: changed } of mutants(specification)) {
 
 The plugin notes the functions of every file that imports `/plain`; a file of helpers the machine calls is named in `source({ include: ["helpers.ts"] })`. The functions run as they were written. Write `update` and the laws as functions (`update: (state, command) => …`): one written as a method (`update(state, command) { … }`) cannot be noted, and `terms` says so.
 
-`terms` follows each function over a state that stands for any state, taking both sides of a condition that turns on it. Constants, helpers, tables and lists of the program are what the program holds, so `if`, `switch`, `?.`, `??`, destructuring, spreads, `for … of` over a written list and the callbacks of `map`, `some`, `every`, `find` and `reduce` are read. Of a list the state holds, `map`, `filter`, `flatMap`, `find`, `findIndex`, `reduce` with what it begins from, `some`, `every`, `concat` and a spread anywhere in a list are read too, as a `map` or a `fold` bound where it is read; `slice`, `sort` and the like are not, nor is a callback that is handed the whole list, a text put together in a walk of texts that are not plain ASCII, or an accumulator begun from `Infinity`. `checkMachine`, `simulateMachine` and `mutants` take such a walk; Lean and the TLA+ translation refuse most laws that hold one. A sum inside a walk that passes the exact whole numbers stops the terms with an error, and no assumption says so. What it does not read it refuses, saying the file and the line, and never guesses: a variable or a list changed in place, a loop (`for … of`) over a list the state holds, an error thrown while such a list is walked or for what the walk answers, a comparison of a product of two values of the state, a regular expression, the length of a text, `===` between two objects (write `same`), and a function whose source it does not see, given a value of the state. Before it answers, it runs what it read beside the functions, on the steps of 200 drawn runs and on 500 states drawn from the schema whether a run reaches them or not, and throws where the two differ, or where a function throws and `assumes` does not say so; that guards against a mistake of the reader and proves nothing.
+`terms` follows each function over a state that stands for any state, taking both sides of a condition that turns on it. Constants, helpers, tables and lists of the program are what the program holds, so `if`, `switch`, `?.`, `??`, destructuring and spreads are read as they run. A list the state holds is walked:
 
-Two things the terms do not say: an error a function throws, and a sum that passes the whole numbers JavaScript adds exactly (`state.count + 1` of a count with no upper bound), which a rule adds without rounding. `assumes` lists the conditions under which neither happens (`{ in, holds, condition }`, by the function and as text), and what is proved or checked of the terms holds where they do. `checkMachine` on the specification as written still stops at such an error.
+- `for (const line of state.lines)`, `.entries()` and `for (let i = 0; i < list.length; i++)`, with `break`, `continue` and `return` in them, and one loop inside another;
+- `map`, `filter`, `flatMap`, `forEach`, `find`, `findIndex`, `some`, `every`, `concat` and `reduce` with what it begins from, a spread anywhere in a list, and `slice` and `at` with bounds written out.
+
+What the function changes on the way is followed too, as long as it made it: a variable given another value (`total += line.amount`), a list pushed to, a field written, deleted or counted up (`counts[line.kind] += 1`, where the names are those of an enum). So this is read:
+
+```ts
+const totals = (lines: readonly Line[]) => {
+  const sums = { debit: 0, credit: 0 };
+  for (const line of lines) {
+    if (line.amount === 0) throw new Error("an empty line");
+    sums[line.side] += line.amount;
+  }
+  return sums;
+};
+```
+
+What it does not read it refuses, saying the file and the line, and never guesses: a list or an object changed while another name or another value holds it too, a change of the state itself, a loop whose end turns on a number of the state, `while` and `do` over what the state says, `sort` and `reverse`, a callback that is handed the whole list, a key that is any text, a comparison of a product of two values of the state, a regular expression, the length of a text, a text put together in a walk of texts that are not plain ASCII, `===` between two objects (write `same`), whether a field a loop wrote as `undefined` is there, and a function whose source it does not see, given a value of the state. Before it answers, it runs what it read beside the functions, on the steps of 200 drawn runs and on 500 states drawn from the schema whether a run reaches them or not, and throws where the two differ, or where a function throws and `assumes` does not say so; that guards against a mistake of the reader and proves nothing. A law that takes long is asked of fewer of those.
+
+A loop becomes a `fold`, bound where it is read. `checkMachine`, `simulateMachine` and `mutants` take every such walk. The TLA+ translation takes one that carries whole numbers, truths, names of an enum, and lists and objects of them, and refuses one that carries a text, a decimal, a rational or a sum of cases; `prove-machine` with TLAPS takes none, and Lean [some](./machine-proofs.md). A function that walks lists within lists many times over makes a large model: checking the functions as written is then much faster than checking the terms.
+
+Two things the terms do not say: an error a function throws, and a sum that passes the whole numbers JavaScript adds exactly (`state.count + 1` of a count with no upper bound), which a rule adds without rounding. A sum inside a walk that passes them stops the terms with an error instead, and no assumption says so. `assumes` lists the conditions under which neither happens (`{ in, holds, condition }`, by the function and as text), and what is proved or checked of the terms holds where they do. `checkMachine` on the specification as written still stops at such an error.
 
 `mutants` makes one mistake at a time in the source of the update and the helpers it calls (an operator exchanged, a condition negated, a constant moved by one) and words it by its line. A mutant may throw where the model does not, which its terms do not say either: `assumes` of the mutant holds the conditions for that, so one that no law notices and that assumes something may be caught by an error. Each backend reads of these terms what it reads of a machine written with terms, so `checkMachineTla` still refuses `terminal`, and a rule on an optional field inside another one may be beyond Lean. Use `mutants` in place of `mutate`, which on the terms counts one mistake of the source many times.
 

@@ -9,7 +9,7 @@ Import map (the package root is small on purpose):
 
 - `@toiroakr/chisel/runtime`: `machine`, `runMachine`, `decideMachine`, `driveMachine`, the schemas (`c.int()`, `c.enum([...])`), `c.choose`.
 - `@toiroakr/chisel/verification`: `specifyMachine`, `invariant`, `checkMachine`, `simulateMachine`, `replayMachine`, `followRuns`, `checkRecovery`, `checkConcurrency`, `proveMachine`, `checkMachineTla`, `fromItf`, `toItf`, `valuesOf`, `runMachineOutcomes`.
-- `@toiroakr/chisel/plain`: `machine` and `specify` taking ordinary functions of the values (`===`, `&&`, `?:`), for a machine that is only checked, simulated or replayed. Production code does not import it. To prove it, translate it to TLA+ or mutate it, read it first with `terms` (`mutants` for mistakes in the source) from `@toiroakr/chisel/lift`, in Vitest with the plugin `source()` from `@toiroakr/chisel/source`.
+- `@toiroakr/chisel/plain`: `machine` and `specify` taking ordinary functions of the values (`===`, `&&`, `?:`), for a machine that is only checked, simulated or replayed. Production code does not import it. `chisel model-check --mutate`, `--engine tla`, `chisel tla`, `chisel prove-machine` and `chisel explain --mutate` read its source by themselves (Vite 8 installed). To do so in code, read it first with `terms` (`mutants` for mistakes in the source) from `@toiroakr/chisel/lift`, in Vitest with the plugin `source()` from `@toiroakr/chisel/source`.
 
 ## Write an update
 

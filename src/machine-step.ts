@@ -11,6 +11,7 @@ import { int, rational } from "./schema.js";
 import type { Schema } from "./schema.js";
 import { elementType, eitherOf, fieldType, fits, narrowed, schemaIs } from "./machine-types.js";
 import type { Type } from "./machine-types.js";
+import { stepLimitOf } from "./step-limit.js";
 
 type AnySchema = Schema<unknown>;
 type Frame = unknown[];
@@ -31,12 +32,12 @@ interface Reading {
 const NOT_READ = new Error("not read by the compiled step");
 const refuse = (): never => { throw NOT_READ; };
 
-// As many nodes as the general path takes steps: a template within it runs out of no budget there, so the two answer alike.
-const STEP_LIMIT = 100_000;
+// As many nodes as the general path takes steps: a template within it runs out of no budget there, so the two answer alike (`stepLimitOf`).
 // All programs of one search together, so a machine with many commands and an update that does not turn on them is left to the general path.
 const NODE_LIMIT = 2_000_000;
 
 class Reader {
+  constructor(private readonly limit: number) {}
   slots = 0;
   nodes = 0;
   // The steps the general path takes through what was read since the last branch or walk, charged as a run enters it, so the two run out of budget alike.
@@ -46,8 +47,8 @@ class Reader {
   // Whether anything read so far is a place of what the program is given, rather than a value or a local.
   given = false;
 
-  private count(): void { this.cost++; if (++this.nodes > STEP_LIMIT) refuse(); }
-  spend(steps: number): void { if ((this.spent += steps) > STEP_LIMIT) refuse(); }
+  private count(): void { this.cost++; if (++this.nodes > this.limit) refuse(); }
+  spend(steps: number): void { if ((this.spent += steps) > this.limit) refuse(); }
   // Reads a part a run may skip or repeat, and answers what one run of it costs beside it.
   private apart<T>(read: () => T): { readonly part: T; readonly cost: number } {
     const before = this.cost;
@@ -343,20 +344,23 @@ function operationType(operator: string, left: Value, right: Value): Type | unde
 }
 const KINDS: Readonly<Record<"rational" | "integer", AnySchema>> = { rational: rational(), integer: int() };
 
-const framed = <Answer>(reader: Reader, run: (frame: Frame) => Answer): ((...given: unknown[]) => Answer | undefined) => {
+// `counted`: the steps taken by the runs so far, for a caller that stops asking past some number of them.
+export interface Counted { steps: number }
+const framed = <Answer>(reader: Reader, run: (frame: Frame) => Answer, counted?: Counted): ((...given: unknown[]) => Answer | undefined) => {
   const frame: Frame = new Array(reader.slots).fill(undefined), { cost } = reader;
   return (...given) => {
     for (let index = 0; index < given.length; index++) frame[index] = given[index];
     reader.spent = 0;
     try { reader.spend(cost); return run(frame); }
     catch { return undefined; }
+    finally { if (counted !== undefined) counted.steps += reader.spent; }
   };
 };
 
 // A condition of a law over named values (`{ before, after }`), or over one value itself (`whole`, its schema); `undefined` where it is not read, or where a run of it is not.
 // A condition that reads none of them, such as a law over constants a search asks of every state, is worked out once.
-export function lawOf(condition: unknown, roots: Readonly<Record<string, AnySchema>>, whole?: AnySchema): ((...given: unknown[]) => boolean | undefined) | undefined {
-  const reader = new Reader();
+export function lawOf(condition: unknown, roots: Readonly<Record<string, AnySchema>>, whole?: AnySchema, counted?: Counted): ((...given: unknown[]) => boolean | undefined) | undefined {
+  const reader = new Reader(stepLimitOf(condition));
   const once = (ask: (...given: unknown[]) => boolean | undefined) => {
     if (reader.given) return ask;
     let answer: { readonly held: boolean | undefined } | undefined;
@@ -368,37 +372,43 @@ export function lawOf(condition: unknown, roots: Readonly<Record<string, AnySche
     const node = nodeOf(condition);
     if (node === undefined) {
       const held = reader.truth(condition as Rule, { names, ...self });
-      return once(framed(reader, frame => typeof held === "function" ? held(frame) : held));
+      return once(framed(reader, frame => typeof held === "function" ? held(frame) : held, counted));
     }
     const run = reader.run(reader.read(condition, { names, ...self }));
-    return once(framed(reader, frame => { const answer = run(frame); return typeof answer === "boolean" ? answer : undefined; }));
+    return once(framed(reader, frame => { const answer = run(frame); return typeof answer === "boolean" ? answer : undefined; }, counted));
   } catch { return undefined; }
 }
 
 // What each command of `commands` leaves of a state: the state itself where the command leaves it as it is, another value before it is parsed, or `undefined`
 // (`wrote` is handed the events written beside it, as they are), where the command is to be run as `runMachine` runs it (it emits commands, has effects or is not read here).
-export function compiledSteps<State, Command>(machine: { readonly state: Schema<State>; readonly command: Schema<Command>; readonly update: unknown; readonly recording?: unknown }, commands: readonly Command[],
-  wrote: (events: unknown) => void = () => {}): (state: State, index: number) => unknown {
+export function compiledSteps<State, Command>(machine: Steps<State, Command> & { readonly recording?: unknown }, commands: readonly Command[], wrote: (events: unknown) => void = () => {}): (state: State, index: number) => unknown {
+  const output = compiledOutputs({ state: machine.state, command: machine.command, update: machine.recording ?? machine.update }, commands);
+  return (state, index) => {
+    const answer = output(state, index) as { readonly state?: unknown; readonly events?: unknown } | null | undefined;
+    if (typeof answer !== "object" || answer === null || !Object.hasOwn(answer, "state") || Object.keys(answer).some(key => key !== "state" && key !== "events")) return undefined;
+    wrote(answer.events);
+    return answer.state;
+  };
+}
+interface Steps<State, Command> { readonly state: Schema<State>; readonly command: Schema<Command>; readonly update: unknown }
+// What the update itself answers.
+export function compiledOutputs<State, Command>(machine: Steps<State, Command>, commands: readonly Command[], counted?: Counted): (state: State, index: number) => unknown {
   let nodes = 0;
   const programs: (((state: unknown) => unknown) | null | undefined)[] = [];
   const program = (index: number) => {
     if (nodes > NODE_LIMIT) return null;
-    const reader = new Reader();
+    const reader = new Reader(stepLimitOf(machine.update));
     try {
       const command = machine.command.parse(commands[index]);
       if (!command.success) return null;
       const names = new Map<string, Place>([["state", { slot: reader.slot(), path: [], type: { schema: machine.state as AnySchema } }], ["command", { value: command.value, type: { schema: machine.command as AnySchema } }]]);
-      const run = reader.run(reader.read(machine.recording ?? machine.update, { names }));
-      return framed(reader, run);
+      const run = reader.run(reader.read(machine.update, { names }));
+      return framed(reader, run, counted);
     } catch { return null; }
     finally { nodes += reader.nodes; }
   };
   return (state, index) => {
     const step = programs[index] === undefined ? programs[index] = program(index) : programs[index];
-    const output = step?.(state) as { readonly state?: unknown; readonly events?: unknown } | null | undefined;
-    if (typeof output !== "object" || output === null || !Object.hasOwn(output, "state") || Object.keys(output).some(key => key !== "state" && key !== "events")) return undefined;
-    wrote(output.events);
-    return output.state;
+    return step?.(state);
   };
 }
-

@@ -1,58 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { Decimal } from "decimal.js";
-import * as c from "../src/index.js";
-import { effect, keep, machine, same, specify } from "../src/plain.js";
-import { mutants, terms, Unread } from "../src/lift.js";
-import { attach } from "../src/source.js";
-import { runMachineOutcomes } from "../src/verification.js";
-import { checks, mulberry32, sampler } from "../src/world.js";
-
-// What JavaScript says of each of these is easy to read wrongly: each is read as the function answers, or refused.
-const State = c.object({
-  log: c.array(c.enum(["x", "y"])).max(3), n: c.int().min(0).max(14), on: c.boolean(), k: c.enum(["x", "y"]).optional(), dig: c.enum(["0", "1"]), str: c.string(),
-  t: c.object({ m: c.int().min(0).max(3), u: c.object({ w: c.int().min(0).max(1) }).optional() }).optional(),
-  ll: c.array(c.object({ in: c.array(c.enum(["x", "y"])).max(2) })).max(2), a: c.int().min(0), b: c.int().min(0), z: c.int64(), q: c.number(),
-  price: c.decimal(2), ps: c.array(c.decimal(2)).max(2), cur: c.object({ q: c.int().min(0).max(1) }), os: c.array(c.object({ q: c.int().min(0).max(1) })).max(2),
-  bs: c.array(c.boolean()).max(2), ns: c.array(c.int()).max(3), ss: c.array(c.string()).max(2), zs: c.array(c.int64()).max(2), rs: c.array(c.record(c.int())).max(2), day: c.jsDate(), days: c.array(c.jsDate()).max(2),
-  more: c.object({ l: c.array(c.int().min(0).max(3)).max(3) }).optional(),
-  vs: c.array(c.variants("at", { idle: c.object({}), busy: c.object({ i: c.int().min(0).max(3) }) })).max(2),
-});
-const Command = c.variants("type", { go: c.object({}) });
-const start: c.Infer<typeof State> = { log: [], n: 0, on: false, dig: "0", str: "", ll: [], a: 0, b: 0, z: 0n, q: 0, price: new Decimal(0), ps: [], cur: { q: 0 }, os: [], bs: [], ns: [], ss: [], zs: [], rs: [], day: new Date(0), days: [], vs: [] };
-const PRELUDE = `const TAB = { x: 1, y: 2 }, LIST = ["p", "q"];\n`;
-function specified(update: string, law: string) {
-  const functions = new Function("keep", "same", "effect", `${attach(`${PRELUDE}const update = ${update};\nconst law = ${law};\n`, "written.js")}return { update, law };`)(keep, same, effect) as { update: never; law: never };
-  return specify(machine("written", { state: State, command: Command, initial: [start], update: functions.update }), { invariants: { law: functions.law } });
-}
-// "refused", or "read" where every answer over many states is the function's, an assumption failing wherever it throws.
-function reading(update: string, law: string, given: readonly Partial<Record<keyof typeof start, unknown>>[] = []): string {
-  const spec = specified(update, law);
-  let read;
-  try { read = terms(spec); } catch (error) { if (error instanceof Unread) return "refused"; throw error; }
-  const draw = sampler(State as never, [], mulberry32(7)), command = { type: "go" } as const;
-  const ran = (run: () => unknown) => { try { return { answer: run() }; } catch { return "throws"; } };
-  for (const state of [...given.map(one => ({ ...start, ...one })), ...Array.from({ length: 1500 }, () => draw())] as c.Infer<typeof State>[]) {
-    for (const [what, scope, ask] of [["update", { state, command }, (one: typeof spec) => outcomesOf(one.machine, state, command)], ["law", state, (one: typeof spec) => checks(one.invariants[0]!.holds, state)]] as const) {
-      // The one that answers the same whatever the state is not what is asked about.
-      if (what === "update" ? update === stays : law === holds) continue;
-      if (read.assumes.some(one => one.in === what && ran(() => checks(one.holds, scope)) !== "throws" ? !checks(one.holds, scope) : one.in === what)) continue;
-      expect(ran(() => ask(read.specification)), `${what} of ${law}\n${update}`).toStrictEqual(ran(() => ask(spec)));
-    }
-  }
-  return "read";
-}
-function outcomesOf(...asked: Parameters<typeof runMachineOutcomes>) { const outcomes = runMachineOutcomes(...asked); if (outcomes.some(one => one.error !== undefined)) throw new Error("stopped"); return outcomes; }
-const stays = "s => ({ state: s })", holds = "s => true";
+import { mutants } from "../src/lift.js";
+import { holds, reading, specified, stays } from "./support/reading.js";
+import type { Given } from "./support/reading.js";
 
 describe("a law is read as its function answers, or refused", () => {
-  it.each<[string, string, Partial<Record<keyof typeof start, unknown>>?]>([
+  it.each<[string, string, Given?]>([
     ["s => !s.log.some((k, i) => i > 0 && k === 'x')", "read"],
     ["s => s.log.filter((k, i) => i + 1 < s.log.length).length < 1", "read", { log: ["x", "y"] }],
-    ["s => s.log.filter(k => { if (k === 'y') throw new Error('e'); return true; }).length < 2", "refused"],
-    ["s => s.log.map(k => { throw new Error('e'); }).length < 1", "refused"],
-    ["s => { if (s.log.filter(k => k === 'x').length > 1) throw new Error('e'); return true; }", "refused"],
+    ["s => s.log.filter(k => { if (k === 'y') throw new Error('e'); return true; }).length < 2", "read", { log: ["y", "x"] }],
+    ["s => s.log.map(k => { throw new Error('e'); }).length < 1", "read", { log: ["y"] }],
+    ["s => { if (s.log.filter(k => k === 'x').length > 1) throw new Error('e'); return true; }", "read", { log: ["x", "x"] }],
     ["s => s.log.map(Boolean).length < 2", "refused"],
-    ["s => s.log.reduce((last, k) => k, undefined) !== 'x'", "refused"],
+    ["s => s.log.reduce((last, k) => k, undefined) !== 'x'", "read", { log: ["y", "x"] }],
     ["s => { const l = s.log.map(k => ({ k, d: s.on ? 1 : undefined })); return l.some(o => 'd' in o); }", "refused"],
     ["s => { const o = s.log.map(k => ({ k, d: s.on ? 1 : undefined })).find(o => o.k === 'x'); return !o || Object.keys(o).length === 2; }", "refused"],
     ["s => { const o = s.log.map(k => ({ k, d: s.on ? 1 : undefined })).find(o => o.k === 'x'); return !o || ({ d: 5, ...o }).d !== 5; }", "refused"],
@@ -99,8 +59,8 @@ describe("a law is read as its function answers, or refused", () => {
     ["s => { const w = s.more ? s.more.l.filter(n => n > 0) : []; return s.ns.every(n => !w.includes(n)); }", "read", { more: { l: [1] }, ns: [1] }],
     ["s => { const w = s.more ? s.more.l.filter(n => n > 0) : undefined; return !s.ns.some(n => w !== undefined && w.length > n); }", "read", { more: { l: [1] }, ns: [0] }],
     ["s => { const w = s.on ? s.ns.map(n => n + 9007199254740991) : []; return s.on || s.log.filter(m => w.length > 0).length < 1; }", "read", { ns: [1], log: ["x"] }],
-    ["s => s.log.filter(k => k === 'x').every(k => { if (s.on) throw new Error('e'); return true; })", "refused"],
-    ["s => s.log.map(k => ({ k })).every(o => { if (o.k === 'x') throw new Error('e'); return true; })", "refused"],
+    ["s => s.log.filter(k => k === 'x').every(k => { if (s.on) throw new Error('e'); return true; })", "read", { on: true, log: ["y", "x"] }],
+    ["s => s.log.map(k => ({ k })).every(o => { if (o.k === 'x') throw new Error('e'); return true; })", "read", { log: ["y", "x"] }],
     ["s => s.on || s.ns.every(v => { throw new Error('e'); })", "read", { on: true, ns: [1] }],
     ["s => s.log.map(k => k === 'x' ? { o: { a: 1, b: 2 } } : { o: { b: 2, a: 1 } }).every(w => Object.keys(w.o)[0] === 'a')", "refused"],
     ["s => s.log.map(k => k === 'x' ? { o: { a: 1, b: 2 } } : { o: { b: 2, a: 1 } }).every(w => w.o.a < 1)", "read", { log: ["x"] }],
@@ -111,7 +71,7 @@ describe("a law is read as its function answers, or refused", () => {
     ["s => s.log.findIndex(k => k === 'y') !== 1", "read", { log: ["x", "y"] }],
     ["s => s.log.find(k => k !== 'x') !== 'y'", "read", { log: ["x", "y"] }],
     ["s => s.log.reduce((n, k, i) => k === 'x' ? n + i : n, 0) < 1", "read", { log: ["y", "x"] }],
-    ["s => same(s.log.map(k => ({ k })), [{ k: 'x' }, ...s.log.slice(0, 0).map(k => ({ k }))])", "refused"],
+    ["s => same(s.log.map(k => ({ k })), [{ k: 'x' }, ...s.log.slice(0, 0).map(k => ({ k }))])", "read", { log: ["x"] }],
     ["s => !same([...s.log.map(k => ({ k, on: s.on })), { k: 'x', on: true }], [{ k: 'x', on: true }, ...s.log.map(k => ({ k, on: s.on }))])", "read", { log: ["y", "x"], on: false }],
     ["s => s.log.flatMap((k, i) => i > 0 ? [k, k] : []).length !== 2", "read", { log: ["x", "y"] }],
     ["s => s.log.some(k => s.log.filter(l => l === k).length > 1) === false", "read", { log: ["x", "x"] }],
@@ -128,7 +88,7 @@ describe("a law is read as its function answers, or refused", () => {
     ["s => s.log.length === 0 || s.log.includes('y', 1)", "refused"],
     ["s => ['x', 'y'].includes(s.log[0], 1)", "refused"],
     ["s => s.n < 13 || s.log.at(s.n - 14) !== 'x'", "refused"],
-    ["s => s.log.at(s.on ? -1 : 0) === 'x'", "refused"],
+    ["s => s.log.at(s.on ? -1 : 0) === 'x'", "read", { on: true, log: ["y", "x"] }],
     ["s => s.log.at(s.n) === 'x'", "read"],
     ["s => ['x'].concat(s.log).length < 3", "read"],
     ["s => 'a'.concat(s.log[0] ?? 'q') === 'aq'", "refused"],
