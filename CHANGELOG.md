@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.9.50
+
+### Patch Changes
+
+- 4d4161c: `checkMachine` checks a machine that `terms` read off functions several times faster. Names bound one after another whose values are chosen by the same condition ask it once, a value already as its schema answers it is not parsed into another, and a large update is read once for all of the commands instead of once for each. The verdicts, counts and counterexamples are the same.
+- 7ccfd24: `checkMachine` searches a machine written with `@toiroakr/chisel/plain` many times faster: a command that is refused, or that leads to a state found already, runs its function once. `c.among(schema, values)` holds a schema to a few of its values, which a search lists instead of the product of its fields.
+- 8d7fc31: `terms` reads what a machine written as functions asks of JavaScript's own functions of a value of the state: the length of a text and its other methods, regular expressions, `sort`, `Set`, `Map`, records read and written by any text, `%` and rounded quotients, products, decimals, Temporal values, and loops as long as a number within 64 turns. It also reads lists of unlike values (`[...byId.entries()]`), a key taken from the command (`{ ...state, [command.of]: moved }`), lists of characters, and functions held in an object the source makes. The terms call the very functions the source calls, so they mean the same. TLC checks such terms, and the Lean backend proves laws that turn on a remainder, a rounded quotient or the same question asked of a text. A refusal returned from inside a loop no longer stops `terms`.
+
 ## 0.9.49
 
 ### Patch Changes
