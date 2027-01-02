@@ -4,6 +4,7 @@ import { deepEqual } from "./equal.js";
 import { fractionOf, isRational } from "./exact.js";
 import { interpret, nodeOf } from "./model.js";
 import type { ObjectSchema, ObjectShape } from "./schema.js";
+import { boolean } from "./schema.js";
 import { holds, isDecimal, isTerm, pathsOf, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
 import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
@@ -659,7 +660,7 @@ function lawOf(value: unknown, scope: Scope): string {
       return bound(node, scope, () => lawOf(node.body, scope));
     }
     case "fold": {
-      const may = mayThrow(value, { kind: "boolean" }, scope);
+      const may = mayThrow(value, boolean(), scope);
       if (may !== undefined) return refuse(`a law that may throw: ${may}`);
       return `(${expression(value, scope)} = true)`;
     }

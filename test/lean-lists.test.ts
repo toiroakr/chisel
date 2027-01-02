@@ -247,6 +247,20 @@ describe("a list written as another kind of list, in Lean", () => {
   }, 120_000);
 });
 
+describe("a law that is a fold over the state, in Lean", () => {
+  const State = c.object({ xs: c.array(c.int()).max(2) });
+  type State = c.Infer<typeof State>;
+  const flat = c.machine("flat", { state: State, command: c.variants("op", { clear: c.object({}) }), initial: [{ xs: [] }], update: () => ({ state: { xs: [] } }) });
+  const law = (output: unknown, seed: boolean) => invariant<State>("law", state => c.fold(c.int(), output as ReturnType<typeof c.boolean>, state.xs, seed, kept => kept as never));
+  const statusOf = async (output: unknown, seed: boolean) => statuses(await proveMachine(specifyMachine(flat, { invariants: [law(output, seed)] }), { backend: "lean", lean, search: false, timeoutMs: 20_000 })).law;
+
+  withLean("is read where it answers a boolean, or a literal that is one", async () => {
+    expect(await statusOf(c.boolean(), true)).toBe("proved");
+    expect(await statusOf(c.literal(true), true)).toBe("proved");
+    expect(await statusOf(c.literal(false), false)).not.toBe("proved");
+  }, 120_000);
+});
+
 // The folds `terms` writes are matched by their text, so this holds the two together.
 describe("a machine written with functions of values, in Lean", () => {
   const Book = c.object({ name: c.enum(["a", "b"]) });
