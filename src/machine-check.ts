@@ -946,7 +946,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     if (to !== index) for (const law of quickLaws) if (law?.(current, next) !== true) return undefined;
     if (recorded !== undefined || quickEvents.length > 0) {
       // An event its schema refuses is worded by the run of the command, as a broken law is.
-      const events = eventSchema?.parse(recorded ?? []);
+      const events = eventSchema === undefined ? undefined : parsedWith(eventSchema, recorded === undefined ? [] : recorded);
       if (!events?.success) return undefined;
       for (const law of quickEvents) if (law?.(current, commandList[commandIndex], next, events.value) !== true) return undefined;
     }

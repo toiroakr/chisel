@@ -796,7 +796,8 @@ const modelCheckCommand = defineCommand({
         };
         return [{ name: declaration.name, ...checked },
           ...(interleavingOptions === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
-            ...checkInterleavings({ ...declaration, events: [] }, interleavingOptions), ...(interleavingOptions.faults === false ? { faults: false as const } : {}) }])];
+            ...checkInterleavings({ ...declaration, events: [] }, interleavingOptions), ...(interleavingOptions.faults === false ? { faults: false as const } : {}),
+            ...(declaration.events === undefined ? {} : { eventLawsNotRead: declaration.events.map(law => law.name) }) }])];
       }
       const { module: _module, ...report } = await checkMachineTla(declaration,
         { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
@@ -848,6 +849,7 @@ const modelCheckCommand = defineCommand({
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
       }
       if ("faults" in report && report.faults === false) console.log(`  no effect was failed and no process died (--no-faults)${report.status === "held" ? ", so held says nothing of a run where one does" : ""}`);
+      if ("eventLawsNotRead" in report) console.log(`  laws of events are not read over interleavings, so this says nothing of ${(report.eventLawsNotRead as readonly string[]).join(", ")}`);
       const listed = "counterexamples" in report ? report.counterexamples as readonly LawNotes[] | undefined : undefined;
       if (listed) console.log(`  ${listed.length} counterexample${listed.length === 1 ? "" : "s"}, the shortest for ${args.counterexamples === "each-law" ? "each law broken" : "each state that breaks a law"}:`);
       for (const found of listed ?? ("counterexample" in report && report.counterexample ? [report.counterexample as LawNotes] : [])) {

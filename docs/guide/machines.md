@@ -363,7 +363,7 @@ Without `ifUnchanged` both copies read a stock of 1 and both write, the report i
 
 Pass `{ copies, faults: true }` to `checkInterleavings` or `checkInterleavingsTla` to explore faults.
 The default explores successful execution and guard refusals only. For the CLI, declare
-`interleavings: { copies, faults: true }` in `specifyMachine`. The CLI checks it as `<name> (interleavings)`.
+`interleavings: { copies, faults: true }` in `specifyMachine`. The CLI checks it as `<name> (interleavings)`, and names there the laws of events it does not read over interleavings.
 Optional `starts` and `maxCopies` apply to both engines.
 
 - `failed` ends the command, skips its emissions and keeps already queued siblings. A declared `failure` replaces

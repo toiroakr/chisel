@@ -115,6 +115,24 @@ describe("the events a machine records", () => {
     expect(checkMachine(specification, { mutants: { "told wrong": { told: { what: "stayed" } } } })).toMatchObject({ status: "held", mutants: [{ description: "told wrong", status: "killed" }] });
   });
 
+  it("calls no changed machine that records something a refusal", () => {
+    const found = checkMachine(specifyMachine(c.machine("switch", {
+      state: c.boolean(), command: c.literal("go"), event: c.string(), initial: [false],
+      update: (state, _command) => c.choose(state, { state, events: ["x"] }, { refused: "no" }),
+    }), { events: { "nothing is recorded": ({ events }) => events.$length().$eq(0) } }), { mutate: true });
+    const steps = (found.mutants ?? []).flatMap(mutant => mutant.counterexample?.steps ?? []);
+    expect(steps.some(step => step.events !== undefined)).toBe(true);
+    expect(steps.filter(step => step.events !== undefined && step.refused !== undefined)).toStrictEqual([]);
+  });
+
+  it("reports an event schema that throws as a broken run", () => {
+    const Throwing = { ...c.string(), parse: () => { throw new Error("no reading"); } } as unknown as c.Schema<string>;
+    const found = checkMachine(specifyMachine(c.machine("throws", {
+      state: c.boolean(), command: c.literal("go"), event: Throwing, initial: [false], update: (state, _command) => ({ state, events: ["x"] }),
+    })));
+    expect(found.status).toBe("broken");
+  });
+
   it("joins the events of the commands a command emits", () => {
     const chain = c.machine("chain", { state: c.int().min(0).max(2), command: c.enum(["first", "second"]), event: c.enum(["a", "b"]), initial: [0],
       update: (_state, command) => c.choose(command.$eq("first"), { state: 1, commands: ["second"], events: ["a"] }, { state: 2, events: ["b"] }) });
@@ -200,6 +218,7 @@ describe("the events of a machine written with functions", () => {
 
   it("are read as terms", () => {
     const { specification } = terms(specified());
+    expectTypeOf(specification.machine.event).toEqualTypeOf(specified().machine.event);
     expect(checkMachine(specification)).toMatchObject({ status: "held", states: 5 });
     expect(specification.events!.map(law => law.name)).toStrictEqual(["what is spent leaves the card", "what changes is recorded"]);
     expect(c.decideMachine(specification.machine, { charged: true, left: 2 }, { op: "spend", amount: 2 })).toStrictEqual(c.decideMachine(card(), { charged: true, left: 2 }, { op: "spend", amount: 2 }));

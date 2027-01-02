@@ -401,7 +401,7 @@ function* follow<State, Command, Event>(definition: Machine<State, Command, Even
         if (!stopped && declaredEffects.length > 0 && (yield { kind: "dies", completed: declaredEffects.length, command: input }) === true) { died = { after: declaredEffects.length }; stopped = true; }
       } else next = parsed && fast.same?.(output.state, current) ? current : parse(definition.state, output.state, `Command ${steps.length + 1} next state`);
       // A mutant or a caller may hold an update that no longer refuses where the reasons say, so a step that did something is no refusal.
-      const refused = definition.refusals === undefined || performed !== undefined || !(next === current || deepEqual(next, current)) ? null
+      const refused = definition.refusals === undefined || performed !== undefined || recorded.length > 0 || !(next === current || deepEqual(next, current)) ? null
         : interpret(definition.refusals, { state: current, command: input });
       if (refused !== null && (typeof refused !== "string" || refused.trim() === "")) throw new SpecificationError(`Machine ${definition.name} refuses a command for a reason that is no text: ${JSON.stringify(refused)}`);
       steps.push({ command: input, before: current, after: next, ...(refused === null ? {} : { refused }), ...(recorded.length === 0 ? {} : { events: recorded }), ...(performed === undefined ? {} : { performed }), ...(died === undefined ? {} : { died }) });

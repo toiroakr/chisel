@@ -1102,8 +1102,8 @@ const settledLists = (schema: Any): Any => !holdsNever(schema) ? schema : schema
 
 // A condition under which a function of the model throws none of its errors.
 export interface Assumption { readonly in: string; readonly holds: Rule; readonly condition: string }
-export interface Lifted<State, Command> {
-  readonly specification: MachineSpecification<State, Command>;
+export interface Lifted<State, Command, Event = unknown> {
+  readonly specification: MachineSpecification<State, Command, Event>;
   // Where one of these fails the model as written may stop with an error, and the one read here does not say so.
   readonly assumes: readonly Assumption[];
 }
@@ -1111,7 +1111,7 @@ const WRITTEN = Symbol.for("chisel.written");
 type Laws = Readonly<Record<string, (...values: Any[]) => unknown>>;
 
 // The same specification, written with terms: what proves, translates and mutates a model reads this one.
-export function terms<State, Command>(specification: MachineSpecification<State, Command>): Lifted<State, Command> {
+export function terms<State, Command, Event = unknown>(specification: MachineSpecification<State, Command, Event>): Lifted<State, Command, Event> {
   const read = lifted(specification, new Reader());
   held(specification, read);
   return read;
@@ -1164,7 +1164,7 @@ function held<State, Command>(specification: MachineSpecification<State, Command
     });
   }
 }
-function lifted<State, Command>(specification: MachineSpecification<State, Command>, updating: Reader): Lifted<State, Command> {
+function lifted<State, Command, Event>(specification: MachineSpecification<State, Command, Event>, updating: Reader): Lifted<State, Command, Event> {
   registerAt();
   const laws = (specification as Any)[WRITTEN], machine = specification.machine as Any, functions = machine[WRITTEN];
   if (laws === undefined || functions === undefined) throw new SpecificationError("terms takes a specification written with @toiroakr/chisel/plain");
@@ -1201,7 +1201,7 @@ function lifted<State, Command>(specification: MachineSpecification<State, Comma
     reaches: Object.entries(reaches).map(([name, fn]) => reach(name, law(name, fn) as Any)),
     requires: Object.fromEntries(Object.entries(requires).map(([tag, fn]) => [tag, law(`the precondition of ${tag}`, fn, tag)])),
     ...terminal === undefined ? {} : { terminal: law("terminal", terminal) },
-  } as Any) as MachineSpecification<State, Command>;
+  } as Any) as MachineSpecification<State, Command, Event>;
   return { specification: asTerms, assumes: readers.flatMap(([name, reader]) => [...reader.assumed.values()].map(holds => ({ in: name, holds, condition: describeRule(holds) }))) };
 }
 
