@@ -1434,3 +1434,57 @@ describe("chisel prove-machine --backend lean", () => {
     expect((await run(["prove-machine", spec, "--backend", "coq"])).exitCode).toBe(2);
   });
 });
+
+describe("a machine written with functions of values", () => {
+  const order = fixture("test/fixtures/plain-order.spec.ts"), stock = fixture("test/fixtures/plain-stock.spec.ts");
+
+  it("is read as terms by the commands that need them, a helper that names no entry of chisel included", { timeout: 60_000 }, async () => {
+    const checked = await run(["model-check", order]), held = await run(["model-check", order, "--engine", "tla", "--json"]), module = await run(["tla", order]);
+    expect(stdoutOf(checked)).toContain("plain-order: held");
+    expect(held.exitCode, held.error?.message).toBe(0);
+    expect(JSON.parse(stdoutOf(held))).toMatchObject([{ name: "plain-order", status: "held", readAssumes: [], reached: [{ name: "shipped", status: "reached" }] }]);
+    expect(stdoutOf(module)).toContain("LET RECURSIVE");
+  });
+
+  it("says what was assumed where the functions throw", { timeout: 60_000 }, async () => {
+    const text = await run(["model-check", stock, "--engine", "tla"]), json = await run(["model-check", stock, "--engine", "tla", "--json"]);
+    expect(text.exitCode, stdoutOf(text)).toBe(0);
+    expect(stdoutOf(text)).toContain("read from its functions, which throw an error where one of these fails:");
+    expect(stdoutOf(text)).toContain("    atMostThree: `for (const box of boxes) {` does not throw");
+    expect(JSON.parse(stdoutOf(json))[0].readAssumes).toContainEqual({ in: "atMostThree", condition: "`for (const box of boxes) {` does not throw" });
+  });
+
+  it("changes its source one place at a time with --mutate, each named by its file and line", { timeout: 60_000 }, async () => {
+    const result = await run(["model-check", order, "--mutate", "--json"]), [{ mutants }] = JSON.parse(stdoutOf(result)) as [{ mutants: { description: string; status: string }[] }];
+    const described = mutants.map(mutant => mutant.description);
+    expect(described.some(text => /^test\/fixtures\/plain-order\.spec\.ts:19: /.test(text))).toBe(true);
+    expect(described.some(text => /^test\/fixtures\/plain-order\.helper\.ts:2: /.test(text))).toBe(true);
+    expect(new Set(described).size).toBe(described.length);
+    expect(mutants.some(mutant => mutant.status === "killed")).toBe(true);
+    expect(stdoutOf(await run(["explain", order, "--mutate"]))).toMatch(/plain-order\.spec\.ts:\d+/);
+  });
+
+  it("is proved as terms, or said not to be", { timeout: 60_000 }, async () => {
+    const [proved] = JSON.parse(stdoutOf(await run(["prove-machine", stock, "--json"]))) as [{ name: string; status: string; readAssumes: unknown[] }];
+    expect(proved.name).toBe("plain-stock");
+    expect(["proved", "undetermined"]).toContain(proved.status);
+    expect(proved.readAssumes.length).toBeGreaterThan(0);
+  });
+
+  it("names the place no term says", async () => {
+    const directory = await mkdtemp(join(repoRoot, "test", "fixtures", "plain-"));
+    try {
+      const file = join(directory, "text.spec.ts");
+      await writeFile(file, `import * as c from "../../../src/index.js";
+import { machine, specify } from "../../../src/plain.js";
+export const text = specify(machine("text", { state: c.object({ on: c.boolean() }), command: c.variants("type", { go: c.object({}) }), initial: [{ on: false }],
+  update: state => ({ state: { on: /t/.test(String(state.on)) } }),
+}), {});
+`);
+      const refused = await run(["model-check", file, "--engine", "tla"]);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.error?.message).toMatch(/text\.spec\.ts:4: /);
+      expect((await run(["model-check", file])).exitCode).toBe(0);
+    } finally { await rm(directory, { recursive: true }); }
+  });
+});

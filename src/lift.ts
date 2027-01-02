@@ -425,7 +425,7 @@ class Reader {
     const element = this.elementOf(list), refuse = (what: string) => this.refuse(what);
     if (element === NEVER) return seed;
     if (wrapped(element)) return this.refuse("a list whose elements may be left out");
-    const since = this.made, key = ++this.made, base = this.store, outer = this.assumed, cells: Cell[] = [];
+    const at = this.at, since = this.made, key = ++this.made, base = this.store, outer = this.assumed, cells: Cell[] = [];
     const one = this.place(termOf(`#one${key}`), element);
     let boxed = false, flagged = false, last: unknown;
     // One variable changed by a step that answers nothing is carried as it is, so a sum is a fold to a number.
@@ -461,6 +461,7 @@ class Reader {
       }
     } finally { this.assumed = outer; this.store = base; }
     const first = pack(seed, base, false);
+    this.at = at;
     const answer = this.later(schema, facts, () => fold(settledLists(element), settledLists(schema), this.emit(list, facts) as Any, this.emit(first, facts) as Any, (carried: Any, held: Any) =>
       this.naming({ [`#carried${key}`]: carried, [`#one${key}`]: held }, () => this.scoped(facts, () => this.emit(last, facts))) as Any), () => { this.emit(list, facts); this.emit(first, facts); this.emit(last, facts); }, since);
     if (!boxed) return answer;
@@ -668,7 +669,13 @@ class Reader {
   // What an assumption says: a rule, or where it reads what is worked out from a list, an expression that works that out first, worded by the source that does.
   assumption(rule: Rule): Omit<Assumption, "in"> {
     const inside = insideOf(rule).length > 0;
-    return { holds: inside ? this.lawOf(new Bool(rule)) as Assumption["holds"] : rule, condition: describeRule(rule).replace(/(?:\$\.)?(#let[\d.]*\d)/g, (_, name: string) => `(${this.lets.get(name)?.said ?? name})`) };
+    return { holds: inside ? this.lawOf(new Bool(rule)) as Assumption["holds"] : rule, condition: this.worded(describeRule(rule)) };
+  }
+  // The names of the reader as the source they stand for: a walk throws, or what it makes is read.
+  private worded(condition: string): string {
+    const said = (name: string) => `\`${this.lets.get(name)?.said ?? name}\``;
+    return condition.replace(/(?:\$\.)?(#let[\d.]*\d)\.threw (==|!=) (true|false)/g, (_, name: string, operator: string, side: string) => `${said(name)} ${(operator === "==") === (side === "true") ? "throws" : "does not throw"}`)
+      .replace(/(?:\$\.)?(#let[\d.]*\d)(?:\.(?:value|of\d+)\b)?/g, (_, name: string) => `(${said(name)})`);
   }
   truthful(name: string, answer: unknown): boolean | Bool { return isBoolean(answer) ? answer : this.refuse(`${name} answers something else than true or false`); }
 
@@ -1272,6 +1279,7 @@ class Reader {
           this.bindTo(node.left.declarations[0].id, counted ? [index, one] : one, inside, known);
           return inside;
         };
+        this.at = node;
         return this.looped(list, counted, node.body, named, facts, rest, out);
       }
       case "ForStatement": case "WhileStatement": {
@@ -1289,7 +1297,9 @@ class Reader {
             if (over === undefined) return this.refuse("a loop whose end turns on the state; write for … of, or for (let i = 0; i < list.length; i++)");
             const cell = this.cellOf(first, over.root), held = cell && this.store.get(cell);
             const named = (_: unknown, index: unknown): Env => cell !== undefined && this.store.get(cell) !== held ? this.refuse(`${over.root}, which the loop over it changes`) : { names: new Map([[over.name, index]]), outer: env };
-            return this.looped(this.eval(over.list, first, known), true, node.body, named, known, rest, out);
+            const list = this.eval(over.list, first, known);
+            this.at = node;
+            return this.looped(list, true, node.body, named, known, rest, out);
           }
           // Each turn has variables of its own, which a function made in it keeps.
           const next = (known: Facts | undefined): unknown => {
@@ -1323,6 +1333,7 @@ class Reader {
   // The body of a loop over each element. `indexed`: whether the body is handed the place of the element.
   private looped(list: unknown, indexed: boolean, body: Ast, named: (one: unknown, index: unknown, known: Facts | undefined) => Env, facts: Facts | undefined, rest: (facts: Facts | undefined) => unknown, out: Out): unknown {
     const leaves = leavesOf(body), back = leaves.has("return"), onward = back || leaves.has("break"), nothing = () => undefined;
+    let nothingAnswered = false;
     const each = (list: unknown, facts: Facts | undefined): unknown => {
       if (Array.isArray(list)) {
         const step = (index: number, known: Facts | undefined): unknown => {
@@ -1337,14 +1348,18 @@ class Reader {
       if (!this.listLike(list)) return this.refuse("a loop over anything but a list");
       const on = { how: "on" };
       const walk = (carried: unknown, one: unknown, index: unknown, known: Facts | undefined): unknown => {
-        const turn = (known: Facts | undefined) => this.run([body], 0, named(one, index, known), known, () => onward ? on : undefined, { next: () => onward ? on : undefined, leave: () => ({ how: "left" }), back: value => value === undefined ? { how: "back" } : { how: "back", value } });
+        const turn = (known: Facts | undefined) => this.run([body], 0, named(one, index, known), known, () => onward ? on : undefined, { next: () => onward ? on : undefined, leave: () => ({ how: "left" }), back: value => this.over(value, known, value => value === undefined ? (nothingAnswered = true, { how: "none" }) : { how: "back", value }) });
         return onward ? this.branch(this.strictly(this.read(carried, "how", known), "on", known), known, turn, () => carried) : turn(known);
       };
       const place = this.placed(list, facts), within = (index: unknown, known: Facts | undefined) => assume(known, this.within((index as Place).term, place.term), true);
       const end = indexed ? this.walkedWith(place, onward ? on : undefined, (carried, one, index, known) => walk(carried, one, index, index instanceof Place ? within(index, known) : known), facts)
         : this.walked(place, onward ? on : undefined, (carried, one, known) => walk(carried, one, undefined, known), facts);
       if (!onward) return undefined;
-      return back ? this.branch(this.strictly(this.read(end, "how", facts), "back", facts), facts, known => { const value = this.read(end, "value", known); return out.back === undefined ? value : out.back(value); }, rest) : rest(facts);
+      if (!back) return rest(facts);
+      const answer = (value: unknown) => out.back === undefined ? value : out.back(value), how = (one: string, known: Facts | undefined) => this.strictly(this.read(end, "how", known), one, known);
+      // What it answered is there whenever it says it answered something.
+      return this.branch(how("back", facts), facts, known => answer(this.read(end, "value", end instanceof Place && isTerm(end.term.value) ? assume(known, { kind: "relation", relation: "hasKey", subject: end.term, other: "value" } as Rule, true) : known)),
+        known => nothingAnswered ? this.branch(how("none", known), known, () => answer(undefined), rest) : rest(known));
     };
     if (onward) return this.over(this.gathered(list, facts), facts, each);
     this.over(this.gathered(list, facts), facts, (list, known) => { each(list, known); return undefined; });
