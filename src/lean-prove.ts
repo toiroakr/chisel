@@ -4,6 +4,7 @@ import { deepEqual } from "./equal.js";
 import { fractionOf, isRational } from "./exact.js";
 import { interpret, nodeOf } from "./model.js";
 import type { ObjectSchema, ObjectShape } from "./schema.js";
+import { boolean } from "./schema.js";
 import { holds, isDecimal, isTerm, pathsOf, termData } from "./rule.js";
 import type { Rule } from "./rule.js";
 import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
@@ -182,8 +183,10 @@ function bindingAt(path: readonly string[], scope: Scope): Binding {
     if (current.schema.kind !== "optional") return;
     if (scope.present.has(current.text)) { current = { text: `(${current.text}.getD default)`, schema: current.schema.schema as AnySchema }; return; }
     if (scope.through === undefined) return;
-    const name = fresh("w", scope);
-    scope.through.push({ name, optional: current.text });
+    // A rule reads a place more than once, and asks of it once.
+    const asked = scope.through.find(item => "optional" in item && item.optional === current.text) as { readonly name: string } | undefined;
+    const name = asked?.name ?? fresh("w", scope);
+    if (asked === undefined) scope.through.push({ name, optional: current.text });
     current = { text: name, schema: current.schema.schema as AnySchema };
   };
   for (const key of rest) {
@@ -196,7 +199,8 @@ function bindingAt(path: readonly string[], scope: Scope): Binding {
     if (current.schema.kind === "variants" && key !== current.schema.discriminant && scope.through !== undefined) {
       const sum = current.schema, tags = sum.variantTags as readonly string[], left = scope.left.get(project(current.text, 0, fields.length)) ?? tags;
       const having = left.every(tag => Object.hasOwn(sum.variants[tag]!.shape as object, key)) ? tags : tags.filter(tag => Object.hasOwn(sum.variants[tag]!.shape as object, key));
-      if (having.length < tags.length) scope.through.push({ among: `(${having.map(tag => `${project(current.text, 0, fields.length)} = ${text(tag)}`).join(" ∨ ")})` });
+      const among = `(${having.map(tag => `${project(current.text, 0, fields.length)} = ${text(tag)}`).join(" ∨ ")})`;
+      if (having.length < tags.length && !scope.through.some(item => "among" in item && item.among === among)) scope.through.push({ among });
       if (having.length < tags.length && having.some(tag => (sum.variants[tag]!.shape as Record<string, AnySchema>)[key]!.kind === "optional") !== having.every(tag => (sum.variants[tag]!.shape as Record<string, AnySchema>)[key]!.kind === "optional")) return refuse(`the field ${key}, which only some cases of a sum may leave out`);
     }
     current = { text: project(current.text, index, fields.length), schema: fields[index]!.schema };
@@ -297,7 +301,18 @@ function claimed(rule: Rule, scope: Scope): string {
       for (const side of [rule.left, rule.right]) if (isTerm(side) && termData(side).kind === "position" && carriesRecord(place((termData(side) as { path: readonly string[] }).path, "value", scope).schema) && (termData(side) as { measure: string }).measure === "value") return refuse("a comparison of a record (the entries have no order, and a list of them has one)");
       if (left.kind === "other" && right.kind === "other" && isTerm(rule.left) && isTerm(rule.right)) {
         const at = (side: unknown) => place((termData(side as never) as { path: readonly string[] }).path, "value", scope).schema;
-        if (!sameConstructionShape(at(rule.left), at(rule.right))) return refuse("a comparison of two values whose schema shapes differ");
+        const [one, other] = [at(rule.left), at(rule.right)];
+        // Two lists whose elements no value is one of both are equal where both are empty, which is how a list written as [] is compared.
+        if (one.kind === "array" && other.kind === "array" && (rule.operator === "==" || rule.operator === "!=") && (one.element.kind === "object") !== (other.element.kind === "object") && [one, other].some(list => kindOf(list.element) !== "other")) {
+          const empty = `(${left.text} = [] ∧ ${right.text} = [])`;
+          return rule.operator === "==" ? empty : `(¬ ${empty})`;
+        }
+        if (!sameConstructionShape(one, other)) {
+          // A value that always has a field equals one that may leave it out where that field is there and the same.
+          const turned = fieldwise(one, other, left.text, scope), back = turned === undefined ? fieldwise(other, one, right.text, scope) : undefined;
+          if (turned === undefined && back === undefined) return refuse("a comparison of two values whose schema shapes differ");
+          if (turned !== undefined) left = { ...left, text: turned }; else right = { ...right, text: back! };
+        }
       }
       if (left.kind !== "other" && right.kind !== "other" && !alike(left.kind, right.kind)) return refuse(`a comparison of a ${left.kind} with a ${right.kind}`);
       if (rule.operator !== "==" && rule.operator !== "!=" && !NUMERIC.has(left.kind) && !CARRIED.has(left.kind)) {
@@ -395,10 +410,29 @@ function walked(node: { readonly values: unknown; readonly element: unknown }, s
 // What a value already held to `source` is once `target` parses it. Text inside an object or a list is normalised by the parse, which changes
 // nothing where the source holds NFC text, and is not written where it may.
 function reparsed(source: AnySchema, target: AnySchema, value: string, scope: Scope): string {
-  if (!sameConstructionShape(source, target, kindOf(target) === "other")) return refuse("a copied value whose schema shape differs from its destination");
+  if (!sameConstructionShape(source, target, kindOf(target) === "other")) return fieldwise(source, target, value, scope) ?? refuse("a copied value whose schema shape differs from its destination");
   tyText(target);
   if (target.kind === "string") { scope.nfc = true; return `(nfc ${value})`; }
   return value;
+}
+
+// An object taken where a field it always has may be left out, or where a field it lacks may be: written again, field by field, as is each one of a list.
+function fieldwise(source: AnySchema, target: AnySchema, value: string, scope: Scope): string | undefined {
+  if (sameConstructionShape(source, target, true)) return value;
+  if (target.kind === "optional" && source.kind !== "optional") { const held = fieldwise(source, target.schema, value, scope); return held === undefined ? undefined : `(some ${held})`; }
+  if (source.kind === "array" && target.kind === "array") {
+    const element = fresh("l", scope), held = fieldwise(source.element, target.element, element, scope);
+    return held === undefined ? undefined : `(List.map (fun ${element} => ${held}) ${value})`;
+  }
+  if (source.kind !== "object" || target.kind !== "object") return undefined;
+  const from = fieldsOf(source)!, to = fieldsOf(target)!;
+  if (to.length === 0 || from.some(field => !to.some(item => item.name === field.name))) return undefined;
+  const parts = to.map(field => {
+    const index = from.findIndex(item => item.name === field.name);
+    if (index < 0) return field.schema.kind === "optional" ? `(none : ${tyText(field.schema)})` : undefined;
+    return fieldwise(from[index]!.schema, field.schema, project(value, index, from.length), scope);
+  });
+  return parts.includes(undefined) ? undefined : parts.length === 1 ? parts[0] : `(${parts.join(", ")})`;
 }
 
 // Whether a text reads no name bound around it: every one of the translation's own names in it is bound in it.
@@ -626,7 +660,7 @@ function lawOf(value: unknown, scope: Scope): string {
       return bound(node, scope, () => lawOf(node.body, scope));
     }
     case "fold": {
-      const may = mayThrow(value, { kind: "boolean" }, scope);
+      const may = mayThrow(value, boolean(), scope);
       if (may !== undefined) return refuse(`a law that may throw: ${may}`);
       return `(${expression(value, scope)} = true)`;
     }
@@ -634,8 +668,49 @@ function lawOf(value: unknown, scope: Scope): string {
   }
 }
 
+// The sums of a fold's step that only count: a whole number of the accumulator that every step writes as a constant, as another such number, or as
+// one of them and a constant. A list holds fewer than 2^32 elements, so what such a number comes to is known without reading the list.
+const LONGEST = 2 ** 32;
+function countsIn(node: { readonly accumulator: string; readonly output: AnySchema; readonly initial: unknown; readonly body: unknown }): readonly unknown[] {
+  const whole = node.output.kind === "integer";
+  const fields = whole ? [""] : node.output.kind === "object" ? Object.keys(node.output.shape).filter(key => node.output.shape[key].kind === "integer") : [];
+  const at = (value: unknown, key: string): unknown => whole ? value : typeof value === "object" && value !== null && !isTerm(value) && nodeOf(value) === undefined ? (value as Record<string, unknown>)[key] : undefined;
+  const readOf = (value: unknown): string | undefined => {
+    if (!isTerm(value)) return undefined;
+    const data = termData(value);
+    return data.kind === "position" && data.measure === "value" && data.path[0] === node.accumulator && data.path.length === (whole ? 1 : 2) ? data.path[1] ?? "" : undefined;
+  };
+  interface Write { readonly from?: string; readonly by: number; readonly sum?: unknown }
+  // What the step writes into one field on each way through it, or undefined where one of them is anything else.
+  const writes = (value: unknown, key: string, inField = false): readonly Write[] | undefined => {
+    const choice = nodeOf(value);
+    if (choice?.kind === "choose") {
+      const yes = writes(choice.yes, key, inField), no = writes(choice.no, key, inField);
+      return yes === undefined || no === undefined ? undefined : [...yes, ...no];
+    }
+    if (!inField && !whole) return isTerm(value) && termData(value).kind === "position" && (termData(value) as { path: readonly string[] }).path.join("\0") === node.accumulator ? [{ from: key, by: 0 }] : writes(at(value, key), key, true);
+    if (typeof value === "number") return Number.isSafeInteger(value) ? [{ by: Math.abs(value) }] : undefined;
+    const from = readOf(value);
+    if (from !== undefined) return [{ from, by: 0 }];
+    if (choice?.kind !== "operation" || (choice.operator !== "add" && choice.operator !== "subtract")) return undefined;
+    const [left, right] = typeof choice.left === "number" && choice.operator === "add" ? [choice.right, choice.left] : [choice.left, choice.right];
+    const counter = readOf(left);
+    return counter !== undefined && typeof right === "number" && Number.isSafeInteger(right) ? [{ from: counter, by: Math.abs(right), sum: choice }] : undefined;
+  };
+  let counters = new Map(fields.flatMap(key => { const all = writes(node.body, key); return all !== undefined && Number.isSafeInteger(at(node.initial, key)) ? [[key, all] as const] : []; }));
+  for (;;) {
+    const left = new Map([...counters].filter(([, all]) => all.every(item => item.from === undefined || counters.has(item.from))));
+    if (left.size === counters.size) break;
+    counters = left;
+  }
+  const all = [...counters.values()].flat();
+  const start = Math.max(0, ...[...counters.keys()].map(key => Math.abs(at(node.initial, key) as number)), ...all.filter(item => item.from === undefined).map(item => item.by));
+  const step = Math.max(0, ...all.filter(item => item.from !== undefined).map(item => item.by));
+  return start + step * LONGEST <= Number.MAX_SAFE_INTEGER ? all.flatMap(item => item.sum === undefined ? [] : [item.sum]) : [];
+}
+
 // Why a value may be one that `schema` refuses, or may not be worked out at all, or undefined where neither can be.
-function mayThrow(value: unknown, schema: AnySchema, scope: Scope): string | undefined {
+function mayThrow(value: unknown, schema: AnySchema, scope: Scope, counted: readonly unknown[] = []): string | undefined {
   const held = ownInvariants(schema) ? "it binds a value under a schema with an invariant of its own" : undefined;
   const taken = (source: AnySchema): string | undefined => takes(schema, source) ? undefined : "it binds a value whose schema is wider than the one it is bound under";
   if (isTerm(value)) {
@@ -649,32 +724,33 @@ function mayThrow(value: unknown, schema: AnySchema, scope: Scope): string | und
   const node = nodeOf(value);
   const inside = (name: string, held: AnySchema, run: () => string | undefined) => withLocal(name, { text: fresh("m", scope), schema: held }, scope, run);
   if (node !== undefined) switch (node.kind) {
-    case "choose": { const [yes, no] = sides(node, scope, value => mayThrow(value, schema, scope)); return yes ?? no; }
-    case "bind": return mayThrow(node.value, node.schema as AnySchema, scope) ?? inside(node.name, node.schema as AnySchema, () => mayThrow(node.body, schema, scope));
-    case "construct": return mayThrow(node.value, node.schema as AnySchema, scope) ?? taken(node.schema as AnySchema);
+    case "choose": { const [yes, no] = sides(node, scope, value => mayThrow(value, schema, scope, counted)); return yes ?? no; }
+    case "bind": return mayThrow(node.value, node.schema as AnySchema, scope, counted) ?? inside(node.name, node.schema as AnySchema, () => mayThrow(node.body, schema, scope, counted));
+    case "construct": return mayThrow(node.value, node.schema as AnySchema, scope, counted) ?? taken(node.schema as AnySchema);
     case "fold": case "map": {
       const element = node.element as AnySchema, output = node.output as AnySchema;
-      const list = mayThrow(node.values, { kind: "array", element, invariants: [] }, scope);
+      const list = mayThrow(node.values, { kind: "array", element, invariants: [] }, scope, counted);
       if (list !== undefined) return list;
-      if (node.kind === "map") return inside(node.name, element, () => mayThrow(node.body, output, scope)) ?? taken({ kind: "array", element: output, invariants: [] });
-      return mayThrow(node.initial, output, scope) ?? inside(node.accumulator, output, () => inside(node.name, element, () => mayThrow(node.body, output, scope))) ?? taken(output);
+      if (node.kind === "map") return inside(node.name, element, () => mayThrow(node.body, output, scope, counted)) ?? taken({ kind: "array", element: output, invariants: [] });
+      return mayThrow(node.initial, output, scope, counted) ?? inside(node.accumulator, output, () => inside(node.name, element, () => mayThrow(node.body, output, scope, [...counted, ...countsIn(node as never)]))) ?? taken(output);
     }
     case "operation":
-      if (node.operator === "append" && schema.kind === "array") return held ?? mayThrow(node.left, schema, scope) ?? mayThrow(node.right, schema.element, scope);
+      if (node.operator === "append" && schema.kind === "array") return held ?? mayThrow(node.left, schema, scope, counted) ?? mayThrow(node.right, schema.element, scope, counted);
+      if (schema.kind === "integer" && counted.includes(node)) return held;
       return `it works out ${node.operator}`;
     default: return `it reads a ${node.kind}`;
   }
   // A value written out, whose places stand under the schema's own.
-  if (schema.kind === "optional") return value === undefined ? undefined : mayThrow(value, schema.schema, scope);
+  if (schema.kind === "optional") return value === undefined ? undefined : mayThrow(value, schema.schema, scope, counted);
   if (held !== undefined && typeof value === "object" && value !== null && !isDecimal(value) && !isRational(value)) return held;
-  if (schema.kind === "array" && Array.isArray(value)) { for (const item of value) { const may = mayThrow(item, schema.element, scope); if (may !== undefined) return may; } return undefined; }
+  if (schema.kind === "array" && Array.isArray(value)) { for (const item of value) { const may = mayThrow(item, schema.element, scope, counted); if (may !== undefined) return may; } return undefined; }
   if ((schema.kind === "object" || schema.kind === "variants") && typeof value === "object" && value !== null && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
     const shape = (schema.kind === "object" ? schema.shape : schema.variants[record[schema.discriminant] as string]?.shape) as Record<string, AnySchema> | undefined;
     if (shape === undefined) return "it writes a case the sum does not have";
     if (schema.kind === "variants" && ownInvariants(schema.variants[record[schema.discriminant] as string])) return "it writes a case with an invariant of its own";
     if (Object.keys(record).some(key => !Object.hasOwn(shape, key) && !(schema.kind === "variants" && key === schema.discriminant))) return "it writes a field the schema does not have";
-    for (const [key, field] of Object.entries(shape)) { const may = mayThrow(record[key], field, scope); if (may !== undefined) return may; }
+    for (const [key, field] of Object.entries(shape)) { const may = mayThrow(record[key], field, scope, counted); if (may !== undefined) return may; }
     return undefined;
   }
   return (schema as unknown as { parse(value: unknown): { success: boolean } }).parse(value).success ? undefined : "it writes a value the schema refuses";
@@ -685,6 +761,7 @@ const ownInvariants = (schema: AnySchema): boolean => ((schema as { invariants?:
 // Whether `target` takes every value of `source`. An invariant is told from another by the schema that holds it alone.
 function takes(target: AnySchema, source: AnySchema): boolean {
   if (target === source) return true;
+  if (source.kind === "literal") return (target as unknown as { parse(value: unknown): { success: boolean } }).parse(source.value).success;
   if (ownInvariants(target)) return false;
   if (target.kind === "optional") return takes(target.schema, source.kind === "optional" ? source.schema : source);
   const fields = (a: Record<string, AnySchema>, b: Record<string, AnySchema>) => Object.keys(b).every(key => Object.hasOwn(a, key)) && Object.entries(a).every(([key, field]) => Object.hasOwn(b, key) ? takes(field, b[key]!) : field.kind === "optional");
