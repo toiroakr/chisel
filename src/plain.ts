@@ -86,6 +86,8 @@ export function machine<State, Command, Drawn = State, Event = unknown>(name: st
     if (typeof answer === "object" && answer !== null) {
       const forms = ["state", "effects", "refused"].filter(key => (answer as Record<string, unknown>)[key] !== undefined);
       if (forms.length > 1) throw new SpecificationError(`Machine ${name} answers ${forms.join(" and ")} together: an update answers the next state, the effects that lead to it, or why it refuses`);
+      const { refused } = answer as { refused?: unknown };
+      if (refused !== undefined && refused !== null && (typeof refused !== "string" || refused.trim() === "")) throw new SpecificationError(`Machine ${name} refuses a command for a reason that is no text: ${JSON.stringify(refused)}`);
       if (forms[0] === "refused" && (answer as { commands?: unknown }).commands !== undefined) throw new SpecificationError(`Machine ${name} refuses a command and emits commands: a refused command does nothing`);
       if (forms[0] !== "state" && (answer as { events?: unknown }).events !== undefined) throw new SpecificationError(`Machine ${name} answers events beside ${forms[0] ?? "no state"}: events are written beside a state only`);
     }

@@ -7,7 +7,7 @@ import type { AnySchema, AnyVariantsSchema, ArraySchema, Schema, EnumSchema, Lit
 import { bordersOf } from "./border.js";
 import { carrierOf } from "./partition.js";
 import type { Measure, Rule } from "./rule.js";
-import { conjuncts, isTerm, positionData, termData, counts } from "./rule.js";
+import { conjuncts, isDecimal, isTerm, positionData, termData, counts } from "./rule.js";
 
 export interface Domain {
   readonly values: readonly unknown[];
@@ -23,6 +23,33 @@ export { constantsOf } from "./rule.js";
 import { constantsOf } from "./rule.js";
 import { taggedFields } from "./single-input.js";
 import { SpecificationError } from "./errors.js";
+
+// The values a rule names where it says that the whole value is one of them (`v == a or v == b`).
+function valuesNamed(rule: Rule): readonly unknown[] | undefined {
+  if (rule.kind === "or") {
+    const each = rule.rules.map(valuesNamed);
+    return each.length > 0 && each.every(values => values !== undefined) ? each.flat() : undefined;
+  }
+  if (rule.kind !== "compare" || rule.operator !== "==" || !isTerm(rule.left) || isTerm(rule.right) || rule.right === undefined) return undefined;
+  const at = positionData(rule.left);
+  return at !== undefined && at.path.length === 0 && at.measure === "value" ? [rule.right] : undefined;
+}
+
+// Whether a comparison with the value is passed by that value alone, among those a schema of the kind holds.
+function holdsAlone(kind: AnySchema["kind"], value: unknown): boolean {
+  switch (kind) {
+    case "integer": case "number": return typeof value === "number";
+    case "string": case "enum": return typeof value === "string";
+    case "boolean": return typeof value === "boolean";
+    case "int64": return typeof value === "bigint";
+    case "rational": return isRational(value);
+    case "decimal": return isDecimal(value);
+    case "jsDate": return value instanceof Date;
+    case "instant": case "time": return Object.prototype.toString.call(value) === (kind === "instant" ? "[object Temporal.Instant]" : "[object Temporal.PlainTime]");
+    case "object": case "variants": case "array": case "record": return typeof value === "object" && value !== null;
+    default: return false;
+  }
+}
 
 export function domainOf(schema: AnySchema, limit: number, constants: readonly unknown[] = [], options: { signedZero?: boolean; wholeLimit?: number } = {}): Domain {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Domain limit must be a positive safe integer");
@@ -55,6 +82,12 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       }
       return { values: unique, exhaustive: typeof exhaustive === "function" ? exhaustive() : exhaustive };
     };
+    // A schema held to a few values written out is listed by them, however wide what it is made of: an integer with no bound, or a product past the limit.
+    const written = current.invariants.flatMap(conjuncts).map(valuesNamed).find(values => values !== undefined);
+    // Only where no value but those passes the rule: a comparison takes 1 for the decimal 1, and a date for the same date of another calendar, and a schema of such a rule is read as any other. `-0` and 0 pass alike, so both are listed.
+    if (written?.every(value => holdsAlone(current.kind, value))) {
+      return finish(written.includes(0) ? [...written.map(value => value === 0 ? 0 : value), ...options.signedZero ? [-0] : []] : written, true);
+    }
     switch (current.kind) {
       case "boolean": return finish([false, true], true);
       case "enum": return finish((current as EnumSchema<string>).values, true);

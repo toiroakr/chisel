@@ -931,14 +931,23 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     const condition = tag === undefined ? undefined : specification.requires[tag];
     return condition === undefined ? undefined : lawOf(condition, { state: stateSchema, command: specification.machine.command as AnySchema }) ?? (() => undefined);
   });
-  // A state as an update writes it may name its fields in another order than the schema, so the key it has is remembered beside the state it was read as.
-  const written = new Map<string, number>();
-  const settledAt = (next: unknown, current: State, index: number, commandIndex: number): number | undefined => {
-    if (next === undefined) return undefined;
-    let to = index;
+  // A state as an update writes it may name its fields in another order than the schema, so the key it has is remembered beside the state it was read as, whose order is what a law is given.
+  const written = new Map<string, { readonly to: number; readonly state: State }>();
+  const settledAt = (wrote: unknown, current: State, index: number, commandIndex: number): number | undefined => {
+    if (wrote === undefined) return undefined;
+    let to = index, next: unknown = wrote;
     if (!Object.is(next, current)) {
-      const { key, plain } = keys.of(next);
-      const known = plain ? exactSeen.get(key) ?? written.get(key) : undefined;
+      const { key, plain } = keyed(next);
+      let known = plain ? exactSeen.get(key) : undefined;
+      if (plain && known === undefined) {
+        const before = written.get(key);
+        if (before !== undefined) { known = before.to; next = before.state; }
+      }
+      // A state that is no plain data (it holds a rational, or a field written as `undefined`) is looked up as its schema reads it.
+      if (!plain) {
+        const read = parsedWith(specification.machine.state, next);
+        if (read?.success) { next = read.value; known = indexOf(read.value); }
+      }
       if (known === undefined) return undefined;
       to = known;
     }
@@ -953,6 +962,8 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     }
     return to;
   };
+  // What a function answers may hold itself, which has no key; its schema says what is wrong with it.
+  const keyed = (next: unknown): { readonly key: string; readonly plain: boolean } => { try { return keys.of(next); } catch { return { key: "", plain: false }; } };
   // A schema of the caller's own may throw, which the run reports.
   const parsedWith = <T>(schema: Schema<T>, value: unknown) => { try { return schema.parse(value); } catch { return undefined; } };
   const parsedCommands = quick === undefined ? [] : commandList.map(command => parsedWith(specification.machine.command as Schema<Command>, command));
@@ -965,8 +976,8 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   };
   const rememberWritten = (next: unknown, state: State, to: number) => {
     if (next === undefined || written.size >= WRITTEN_LIMIT) return;
-    const { key, plain } = keys.of(next);
-    if (plain && !exactSeen.has(key) && !written.has(key) && deepEqual(next, state)) written.set(key, to);
+    const { key, plain } = keyed(next);
+    if (plain && !exactSeen.has(key) && !written.has(key) && deepEqual(next, state)) written.set(key, { to, state });
   };
   for (let index = 0; !over && index < queue.length; index++) {
     if (index % 256 === 0) {
