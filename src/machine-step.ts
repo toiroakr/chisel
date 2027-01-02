@@ -10,7 +10,7 @@ import { fieldOf, isTerm, measured, relationHolds, termData } from "./rule.js";
 import type { LinearTermData, Measure, PositionTermData, Rule, TermData } from "./rule.js";
 import { int, rational } from "./schema.js";
 import type { Schema } from "./schema.js";
-import { elementType, eitherOf, fieldType, fits, narrowed, plainSchema, schemaIs } from "./machine-types.js";
+import { elementType, eitherOf, fieldType, fits, narrowed, plainSchema, schemaIs, takes } from "./machine-types.js";
 import type { Type } from "./machine-types.js";
 import { stepLimitOf } from "./step-limit.js";
 
@@ -24,7 +24,13 @@ type Test = (frame: Frame) => boolean;
 // slots, so they are made into one program and worked out once. `free`: the slots what is read turns on, of what the program is given and of the walks around it.
 interface Known { readonly id: number; readonly free: readonly number[] }
 // What a template comes to: a value known already, or one read from the frame.
-type Value = ({ readonly value: unknown } | { readonly run: Run }) & Known & { readonly type?: Type };
+// `choice` and `lets`: how a value that is a choice, or is worked out after others are named, is made, for what names several in a row (`workOf`).
+type Value = ({ readonly value: unknown } | { readonly run: Run }) & Known & { readonly type?: Type; readonly choice?: Choice; readonly lets?: { readonly kept: readonly Kept[]; readonly body: Value } };
+interface Choice { readonly condition: Extract<Truth, { test: Test }>; readonly yes: Apart; readonly no: Apart }
+interface Apart { readonly part: Value; readonly cost: number }
+// A value a name stands for, kept in its slot as the schema parses it.
+interface Kept { readonly slot: number; readonly schema: AnySchema; readonly value: Value }
+type Work = (frame: Frame) => void;
 type Truth = ({ readonly held: boolean } | { readonly test: Test }) & Known;
 // Where a name leads: a value known already, or a place in a slot of the frame, with what is known of the value there (`machine-types.ts`).
 type Place = ({ readonly value: unknown } | { readonly slot: number; readonly path: readonly string[] }) & Known & { readonly type?: Type };
@@ -43,6 +49,8 @@ const refuse = (): never => { throw NOT_READ; };
 // As many nodes as the general path takes steps: a template within it runs out of no budget there, so the two answer alike (`stepLimitOf`).
 // All programs of one search together, so a machine with many commands and an update that does not turn on them is left to the general path.
 const NODE_LIMIT = 2_000_000;
+// How many times one run of names is parted by a condition: a value written once and read on both sides of many choices would be written out for each way through them.
+const PARTED_LIMIT = 10_000;
 
 class Reader {
   constructor(private readonly limit: number) {}
@@ -76,9 +84,9 @@ class Reader {
     return answer;
   }
   // A run that answers what it did last time where every slot it turns on holds what it held then, and charges what that took.
-  private remembered(free: readonly number[], run: Run): Run {
+  private remembered<Answer>(free: readonly number[], run: (frame: Frame) => Answer): (frame: Frame) => Answer {
     const held: unknown[] = new Array(free.length).fill(undefined);
-    let known = false, answer: unknown, took = 0;
+    let known = false, answer: Answer, took = 0;
     return frame => {
       if (known) {
         let same = true;
@@ -206,8 +214,9 @@ class Reader {
         if (parts.length === 0) return this.settled(!settles);
         if (parts.length === 1) return parts[0]!;
         return this.one(`${rule.kind}|${parts.map(part => part.id).join()}`, () => {
-          const tests = parts.map(part => "test" in part ? part.test : () => part.held);
-          return { free: freeOf(parts), test: (frame: Frame) => { for (const test of tests) if (test(frame) === settles) return settles; return !settles; } };
+          const tests = parts.map(part => "test" in part ? part.test : () => part.held), free = freeOf(parts);
+          // One condition is asked by many of the values that stand under it, and again in each turn of the walks it does not turn on.
+          return { free, test: this.remembered(free, frame => { for (const test of tests) if (test(frame) === settles) return settles; return !settles; }) };
         });
       }
       case "not": {
@@ -275,21 +284,66 @@ class Reader {
   // The value as `schema` parses it. One whose type shows that parsing it answers the same is not parsed: a walk writes the same few shapes again and again.
   private taking(schema: AnySchema, { type }: { readonly type?: Type }, run: Run): Run {
     if (type !== undefined && fits(type, schema)) return run;
+    const taken = takes(schema);
     return frame => {
-      const result = schema.parse(run(frame));
-      return result.success ? snapshotValue(result.value) : refuse();
+      const found = run(frame);
+      return taken(found) ? found : this.parsed(schema, found);
     };
   }
-  private bound(schema: AnySchema, value: unknown, reading: Reading): { readonly place: Place; readonly before?: (frame: Frame) => void } {
+  private parsed(schema: AnySchema, value: unknown): unknown {
+    const result = schema.parse(value);
+    return result.success ? snapshotValue(result.value) : refuse();
+  }
+  private bound(schema: AnySchema, value: unknown, reading: Reading): { readonly place: Place; readonly kept?: Kept } {
     const already = this.parsedAs(value, schema, reading);
     if (already !== undefined) { this.count(); return { place: already }; }
     const read = this.read(value, reading), type: Type = { schema };
-    if ("value" in read) return { place: this.constant(this.taking(schema, {}, () => read.value)(this.frame), type) };
+    if ("value" in read) return { place: this.constant(this.parsed(schema, read.value), type) };
     return this.one(`bound|${read.id}|${schemaKey(schema)}`, () => {
-      const slot = this.slot(), { free } = read, run = this.remembered(free, this.taking(schema, read, read.run));
+      const slot = this.slot(), { free } = read;
       const place: Place = this.one(`held|${slot}`, () => ({ slot, path: [], type, free }));
-      return { place, before: (frame: Frame) => { frame[slot] = run(frame); } };
+      return { place, kept: { slot, schema, value: read } };
     });
+  }
+  // Works out the values named one after another and keeps each in its slot. A model read off functions names every value a function works out and writes around each the choices
+  // that led to it, so hundreds in a row stand under the same conditions: each condition is asked once for all that follow one another under it.
+  // Made as it is first run, since most of what is read becomes a part of something larger.
+  private workOf(names: readonly Kept[]): Work {
+    let work: Work | undefined;
+    return frame => (work ??= this.worked(names, { left: PARTED_LIMIT }))(frame);
+  }
+  private worked(names: readonly Kept[], parted: { left: number }): Work {
+    const all: Kept[] = [], works: Work[] = [];
+    const inOrder = ({ value, ...kept }: Kept): void => {
+      if (value.lets === undefined) { all.push({ ...kept, value }); return; }
+      value.lets.kept.forEach(inOrder);
+      inOrder({ ...kept, value: value.lets.body });
+    };
+    names.forEach(inOrder);
+    for (let index = 0; index < all.length;) {
+      const { choice } = all[index]!.value;
+      let end = index + 1;
+      if (choice !== undefined) while (all[end]?.value.choice?.condition.id === choice.condition.id) end++;
+      // A name that stands alone under its condition is worked out as it is written.
+      if (choice === undefined || end === index + 1 || parted.left < end - index) { works.push(this.keeping(all[index++]!)); continue; }
+      const under = all.slice(index, end);
+      index = end;
+      parted.left -= under.length;
+      const side = (of: "yes" | "no") => ({ work: this.worked(under.map(kept => ({ ...kept, value: kept.value.choice![of].part })), parted), cost: under.reduce((sum, { value }) => sum + value.choice![of].cost, 0) });
+      const yes = side("yes"), no = side("no"), { test } = choice.condition;
+      works.push(frame => { const { work, cost } = test(frame) ? yes : no; this.spend(cost); work(frame); });
+    }
+    return works.length === 1 ? works[0]! : frame => { for (const work of works) work(frame); };
+  }
+  private keeping({ slot, schema, value }: Kept): Work {
+    if ("value" in value) {
+      let known: unknown;
+      // One its schema refuses is refused where a run comes to it.
+      try { known = this.parsed(schema, value.value); } catch { return refuse; }
+      return frame => { frame[slot] = known; };
+    }
+    const { run } = this.one(`keeping|${value.id}|${schemaKey(schema)}`, () => ({ run: this.remembered(value.free, this.taking(schema, value, value.run)) }));
+    return frame => { frame[slot] = run(frame); };
   }
   // What each branch of a choice knows of a sum whose case the condition asks for, as `matchValue` writes it.
   private cases(condition: Rule, reading: Reading, held: boolean): Reading {
@@ -307,11 +361,13 @@ class Reader {
     if (isTerm(value)) return this.term(termData(value), reading);
     const node = nodeOf(value);
     if (node?.kind === "bind") {
-      const { place, before } = this.bound(node.schema, node.value, reading);
+      const { place, kept } = this.bound(node.schema, node.value, reading);
       const body = this.read(node.body, { ...reading, names: new Map(reading.names).set(node.name, place) });
-      if (before === undefined) return body;
-      const run = this.run(body);
-      return this.one(`bind|${place.id}|${body.id}`, () => ({ free: freeOf([place, body]), run: (frame: Frame) => { before(frame); return run(frame); }, ...typeOf(body) }));
+      if (kept === undefined) return body;
+      return this.one(`bind|${place.id}|${body.id}`, () => {
+        const lets = { kept: [kept, ...body.lets?.kept ?? []], body: body.lets?.body ?? body }, work = this.workOf(lets.kept), run = this.run(lets.body);
+        return { free: freeOf([place, body]), lets, run: (frame: Frame) => { work(frame); return run(frame); }, ...typeOf(body) };
+      });
     }
     if (node?.kind === "choose") {
       const condition = this.truth(node.condition, reading);
@@ -319,7 +375,7 @@ class Reader {
       const yes = this.apart(() => this.read(node.yes, this.cases(node.condition, reading, true)));
       const no = this.apart(() => this.read(node.no, this.cases(node.condition, reading, false)));
       const whenHeld = this.run(yes.part), otherwise = this.run(no.part), { test } = condition;
-      return this.one(`choose|${condition.id}|${yes.part.id}|${yes.cost}|${no.part.id}|${no.cost}`, () => { const type = eitherOf([yes.part.type, no.part.type]); return { free: freeOf([condition, yes.part, no.part]), ...type === undefined ? {} : { type }, run: (frame: Frame) => {
+      return this.one(`choose|${condition.id}|${yes.part.id}|${yes.cost}|${no.part.id}|${no.cost}`, () => { const type = eitherOf([yes.part.type, no.part.type]); return { free: freeOf([condition, yes.part, no.part]), choice: { condition, yes: { part: yes.part, cost: yes.cost }, no: { part: no.part, cost: no.cost } }, ...type === undefined ? {} : { type }, run: (frame: Frame) => {
         if (test(frame)) { this.spend(yes.cost); return whenHeld(frame); }
         this.spend(no.cost);
         return otherwise(frame);

@@ -2,6 +2,7 @@
 // A type is given only where the value is certainly there, so a place that may be left out, or an element an index may miss, has none.
 import { DATA } from "./data.js";
 import { deepEqual } from "./equal.js";
+import { Rational } from "./exact.js";
 import { PARSER } from "./schema.js";
 import type { ObjectShape, Schema } from "./schema.js";
 
@@ -86,6 +87,59 @@ const invariantsOf = (schema: AnySchema): readonly unknown[] | undefined => (sch
 const ownParser = (schema: AnySchema): boolean => invariantsOf(schema) !== undefined && (schema.parse as { [PARSER]?: unknown })[PARSER] === invariantsOf(schema);
 // Whether a schema does what its kind says and no more: an invariant is read of the value, and one made by `data` or given another parser may do anything.
 export const plainSchema = (schema: AnySchema): boolean => invariantsOf(schema)?.length === 0 && !(DATA in schema) && ownParser(schema);
+
+// Tells of a value that `schema` would answer it as it is, without making another to compare. False where it does not know, and the value is then parsed.
+type Taken = (value: unknown) => boolean;
+const taken = new WeakMap<AnySchema, Taken>();
+export function takes(schema: AnySchema): Taken {
+  let found = taken.get(schema);
+  if (found === undefined) taken.set(schema, found = plainSchema(schema) ? takenBy(schema) : unknownTo);
+  return found;
+}
+const unknownTo: Taken = () => false;
+function takenBy(given: AnySchema): Taken {
+  const { kind, element, shape, values, discriminant, variants, schema, value: written } = given as Shaped & { readonly schema?: AnySchema };
+  switch (kind) {
+    case "boolean": return value => typeof value === "boolean";
+    case "integer": return value => Number.isSafeInteger(value);
+    case "rational": return value => value instanceof Rational && value.denominator > 0n;
+    case "enum": { const named = new Set<unknown>(values); return value => named.has(value); }
+    case "literal": return value => Object.is(value, written) && typeof value !== "object";
+    case "optional": { const inner = takes(schema!); return value => value === undefined || inner(value); }
+    case "array": {
+      const inner = takes(element!);
+      return value => {
+        if (!Array.isArray(value)) return false;
+        for (const item of value as readonly unknown[]) if (item === undefined || !inner(item)) return false;
+        return true;
+      };
+    }
+    case "object": return fieldsTaken(shape!);
+    case "variants": {
+      if (typeof discriminant !== "string") return unknownTo;
+      const cases = new Map(Object.entries(variants!).map(([tag, variant]) => {
+        const { shape: fields } = variant as Shaped;
+        return [tag as unknown, plainSchema(variant) && !Object.hasOwn(fields!, discriminant) ? fieldsTaken(fields!, discriminant) : unknownTo] as const;
+      }));
+      return value => typeof value === "object" && value !== null && Object.hasOwn(value, discriminant) && (cases.get((value as Record<string, unknown>)[discriminant]) ?? unknownTo)(value);
+    }
+    default: return unknownTo;
+  }
+}
+// `beside`: a key the value has beside the fields of the shape.
+function fieldsTaken(shape: ObjectShape, beside?: string): Taken {
+  const fields = Object.keys(shape).map(key => ({ key, holds: takes(shape[key]!), needed: shape[key]!.kind !== "optional" }));
+  return value => {
+    if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return false;
+    let found = beside === undefined ? 0 : 1;
+    for (const { key, holds, needed } of fields) {
+      const item = (value as Record<string, unknown>)[key];
+      if (item === undefined ? needed || Object.hasOwn(value, key) : !Object.hasOwn(value, key) || !holds(item)) return false;
+      if (item !== undefined) found++;
+    }
+    return Object.keys(value).length === found;
+  };
+}
 const included = new WeakMap<AnySchema, WeakMap<AnySchema, boolean>>();
 
 // Whether `schema` answers every value of the type as it is. False where it does not follow from the types alone.
