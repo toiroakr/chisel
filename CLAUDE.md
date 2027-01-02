@@ -223,7 +223,7 @@ What `choose` and `cond` answer where they choose on a condition is `Chosen<T>` 
 
 `src/plain-file.ts` is what the commands read such a file with: `readFile` loads it once more with Vite's `runnerImport` and `source({ include: [/./] })`, in the worker, since tsx has no such plugin, and registers in `sourceMutants` (`src/machine-check.ts`, by the update that was read) the mistakes of its source, which `mutate` tries in place of those of the terms. `asTerms` in `src/cli.ts` calls it only for a specification `isPlain` holds of, and only for the commands that read a model.
 
-`src/tla.ts` takes a fold or a bind of something worked out where `recordOfPlain` holds of its schema (integers, booleans, enums, lists and objects of them, optional fields) and `workedAs` shows that every value it may be is one the schema takes as it is (`goesInto`), since TLA+ does not parse it again; a field that may be left out is read on its own only where a choice around it found it there (`finding`), as TLC tells the domain of a record without working out its fields. `test/tla-plain.test.ts` compares the states TLC reaches with `checkMachine`'s, goal by goal.
+`src/tla.ts` takes a fold or a bind of something worked out where `recordOfPlain` holds of its schema (integers, booleans, enums, lists and objects of them, optional fields) and `workedAs` shows that every value it may be is one the schema takes as it is (`goesInto`), since TLA+ does not parse it again; a field that may be left out is read on its own only where a choice around it found it there (`finding`), as TLC tells the domain of a record without working out its fields. `test/tla-plain.test.ts` asks TLC for no state but those `checkMachine` finds, and for two of them.
 
 ## Lists and laws in the Lean translation
 
