@@ -56,11 +56,12 @@ function compared(seed: number): number | undefined {
 const FROM = Number(process.env.CHISEL_TERMS_SEED ?? 1), PROGRAMS = Number(process.env.CHISEL_TERMS_PROGRAMS ?? 30);
 // More of them: CHISEL_TERMS_SEED=1000 CHISEL_TERMS_PROGRAMS=500.
 describe("programs drawn at random, read as terms", () => {
-  it("answer what the programs answer", () => {
+  it.each([0, 1, 2])("answer what the programs answer, part %i", part => {
     let answers = 0, refused = 0;
-    for (let seed = FROM; seed < FROM + PROGRAMS; seed++) { const count = compared(seed); if (count === undefined) refused++; else answers += count; }
+    const each = Math.ceil(PROGRAMS / 3);
+    for (let seed = FROM + part * each; seed < FROM + (part + 1) * each; seed++) { const count = compared(seed); if (count === undefined) refused++; else answers += count; }
     // A reader that refused most programs would be held to nothing.
-    expect(refused, `${refused} refused`).toBeLessThan(PROGRAMS / 2);
-    expect(answers).toBeGreaterThan(PROGRAMS * 50);
-  }, 120_000);
+    expect(refused, `${refused} refused`).toBeLessThan(each / 2);
+    expect(answers).toBeGreaterThan(each * 50);
+  }, Math.max(120_000, PROGRAMS * 4000));
 });

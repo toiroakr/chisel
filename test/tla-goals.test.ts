@@ -154,7 +154,7 @@ describe("what the translation refuses", () => {
       update: state => ({ state: { name: state.name, n: c.choose(state.n.$lt(2), state.n.$plus(1), state.n) } }) });
     const report = await v.checkMachineTla(v.specifyMachine(machine, {
       invariants: [c.invariant<c.Infer<typeof State>>("n small", state => state.n.$lt(2))],
-      reaches: [v.reach<c.Infer<typeof State>>("a name", state => (state.name as never as { $startsWith(x: string): never }).$startsWith("a")), v.reach<c.Infer<typeof State>>("at 1", state => state.n.$eq(1))] }));
-    expect(report).toMatchObject({ status: "broken", reason: "n small", reached: [{ name: "a name", status: "undetermined", reason: "TLA+ translation does not read startsWith: strings are no sequences there" }, { name: "at 1", status: "reached" }] });
+      reaches: [v.reach<c.Infer<typeof State>>("a name", state => (state.name as never as c.TermOf<string>).$trim().$eq("a")), v.reach<c.Infer<typeof State>>("at 1", state => state.n.$eq(1))] }));
+    expect(report).toMatchObject({ status: "broken", reason: "n small", reached: [{ name: "a name", status: "undetermined", reason: "TLA+ translation does not support measure trim:value" }, { name: "at 1", status: "reached" }] });
   });
 });
