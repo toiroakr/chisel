@@ -1350,7 +1350,9 @@ function withMutants<State, Command>(specification: MachineSpecification<State, 
   if (written !== undefined) for (const { description, machine, assumes } of written()) {
     if (mutants.length === maxMutants) { omitted++; continue; }
     const judgedAs = judged(specification, report, { ...specification, machine: machine as Machine<State, Command> }, description, options);
-    mutants.push(judgedAs.status !== "gap" || assumes.length === 0 ? judgedAs : { ...judgedAs, reason: `${judgedAs.reason}; the changed source may also stop with an error, which is not searched for` });
+    // The model read does not stop where the changed source throws, so one that reaches the same states is not shown to be the same.
+    mutants.push(assumes.length === 0 ? judgedAs : judgedAs.status === "gap" ? { ...judgedAs, reason: `${judgedAs.reason}; the changed source may also stop with an error, which is not searched for` }
+      : judgedAs.status === "equivalent" ? { ...judgedAs, status: "undetermined", reason: "It reaches the same states, but the changed source may stop with an error, which is not searched for" } : judgedAs);
   } else {
     const all = mutationsOf(specification.machine.recording ?? specification.machine.update);
     mutants.push(...all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: withUpdate(specification.machine, mutation.update) }, mutation.description, options)));

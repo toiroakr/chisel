@@ -8,7 +8,19 @@ import type { Assumption } from "./lift.js";
 
 export interface ReadMachine { readonly specification: MachineSpecification<unknown, unknown>; readonly assumes: readonly Assumption[] }
 
-export async function readFile(file: string): Promise<(name: string) => ReadMachine> {
+// The laws the command was asked for (`--only`, `--except`), both as the specification holds them and as they were written: one left out is not read, so it need not be one that can be.
+function askedFor(found: MachineSpecification<unknown, unknown>, asked: MachineSpecification<unknown, unknown>): MachineSpecification<unknown, unknown> {
+  const WRITTEN = Symbol.for("chisel.written"), written = { ...(found as unknown as Record<symbol, Record<string, unknown>>)[WRITTEN] }, kept: Record<string, unknown> = {};
+  for (const kind of ["invariants", "transitions", "events", "reaches", "liveness"] as const) {
+    const names = new Set((asked[kind] ?? []).map(law => law.name)), of = written[kind];
+    if (found[kind] !== undefined) kept[kind] = found[kind].filter(law => names.has(law.name));
+    if (Array.isArray(of)) written[kind] = of.filter((law: { readonly name: string }) => names.has(law.name));
+    else if (typeof of === "object" && of !== null) written[kind] = Object.fromEntries(Object.entries(of).filter(([name]) => names.has(name)));
+  }
+  return Object.defineProperty({ ...found, ...kept }, WRITTEN, { value: written });
+}
+
+export async function readFile(file: string): Promise<(asked: MachineSpecification<unknown, unknown>) => ReadMachine> {
   const tools = async () => {
     try { return await Promise.all([import("vite"), import("./source.js"), import("./lift.js")]); } catch (error) {
       if ((error as { code?: string }).code !== "ERR_MODULE_NOT_FOUND" || !/'vite'/.test((error as Error).message)) throw error;
@@ -20,10 +32,10 @@ export async function readFile(file: string): Promise<(name: string) => ReadMach
   const { module } = await runnerImport<Readonly<Record<string, unknown>>>(path, {
     root: dirname(path), configFile: false, envFile: false, logLevel: "error", resolve: { tsconfigPaths: true }, plugins: [source({ include: [/./] })],
   });
-  return name => {
-    const found = Object.values(module).find((value): value is MachineSpecification<unknown, unknown> => isMachineSpecification(value) && value.name === name);
-    if (found === undefined) throw new SpecificationError(`${file} exports no machine specification named ${name} when its source is read`);
-    const read = terms(found);
+  return asked => {
+    const { name } = asked, declared = Object.values(module).find((value): value is MachineSpecification<unknown, unknown> => isMachineSpecification(value) && value.name === name);
+    if (declared === undefined) throw new SpecificationError(`${file} exports no machine specification named ${name} when its source is read`);
+    const found = askedFor(declared, asked), read = terms(found);
     sourceMutants.set(read.specification.machine.update as object, function* () {
       // Two mistakes on one line may read alike, and an accepted one is known by what it reads.
       const said = new Map<string, number>();

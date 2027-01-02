@@ -257,11 +257,11 @@ The commands that need the source of a machine written with `/plain` read it the
 ```sh
 chisel model-check order.spec.ts --mutate        # one mistake at a time in the source: order.spec.ts:12: > becomes >= in `state.count > 0`
 chisel model-check order.spec.ts --engine tla    # and chisel tla, which prints the module
-chisel prove-machine order.spec.ts --backend lean
+chisel prove-machine order.spec.ts --backend lean   # needs a Lean toolchain: --lean <path> or $CHISEL_LEAN
 chisel explain order.spec.ts --mutate
 ```
 
-They print what they assumed where the functions throw (`readAssumes` in `--json`), and stop at the file and line of what they cannot read. `model-check` alone runs the functions as they are.
+(What Lean needs is in [Proving a machine](machine-proofs.md#tla-z3-and-lean).) They print what they assumed where the functions throw (`readAssumes` in `--json`), and stop at the file and line of what they cannot read. `model-check` alone runs the functions as they are. With `--only` or `--except`, only the laws asked for are read. A change of `--mutate` that reaches the same states but may make the functions throw is `undetermined`, since the throw is not searched for.
 
 In code, `terms(specification)` from `@toiroakr/chisel/lift` answers the same specification written with terms, which the proofs, the TLA+ translation and the simulation's choice of constants read. The source comes from a plugin of Vite, so run it in Vitest:
 

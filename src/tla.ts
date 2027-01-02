@@ -1023,7 +1023,13 @@ export class Compiler {
   private arrayOf(node: unknown, names: Names): ArraySchema<unknown> | undefined {
     const operation = nodeOf(node);
     if (operation?.kind === "operation" && operation.operator === "append") return this.arrayOf(operation.left, names);
-    if (operation?.kind === "choose") return this.arrayOf(operation.yes, names) ?? this.arrayOf(operation.no, names);
+    if (operation?.kind === "choose") {
+      const yes = this.arrayOf(operation.yes, names), no = this.arrayOf(operation.no, names);
+      // An element is written as the schema of the list says, so the two lists have to write theirs alike; one written out here is written as the other.
+      if (yes === undefined || no === undefined) return Array.isArray(yes === undefined ? operation.yes : operation.no) ? yes ?? no : undefined;
+      const [a, b] = [yes.element as AnySchema, no.element as AnySchema];
+      return a === b || this.recordOfPlain(a) && this.recordOfPlain(b) ? yes : undefined;
+    }
     const array = operation?.kind === "fold" ? operation.output as AnySchema : this.arrayAt(node, names);
     return array?.kind === "array" ? array as ArraySchema<unknown> : undefined;
   }
@@ -1261,7 +1267,7 @@ export class Compiler {
     const node = nodeOf(value);
     if (node?.kind === "choose") return this.finding(node.condition, () => this.workedAs(node.yes, schema, names)) && this.workedAs(node.no, schema, names);
     if (node?.kind === "fold" && (node.output === schema || this.goesInto(node.output as AnySchema, schema))) return true;
-    if (node?.kind === "map") return schema.kind === "array" && this.goesInto(node.output as AnySchema, (schema as ArraySchema<unknown>).element as AnySchema);
+    if (node?.kind === "map") return schema.kind === "array" && schema.invariants.length === 0 && this.goesInto(node.output as AnySchema, (schema as ArraySchema<unknown>).element as AnySchema);
     if (node?.kind === "bind") {
       const outer = this.locals.get(node.name);
       this.locals.set(node.name, node.schema as AnySchema);

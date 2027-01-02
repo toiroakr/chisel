@@ -465,7 +465,7 @@ const explainCommand = defineCommand({
       if (unique.length > 0) throw new Error(`${unique.length} sentence${unique.length === 1 ? " claims" : "s claim"} more than the evidence shows`);
       return;
     }
-    if (args.json) console.log(JSON.stringify(explanations, jsonReplacer, 2));
+    if (args.json) console.log(JSON.stringify(explanations.map((explanation, index) => read[index]!.readAssumes === undefined ? explanation : { ...explanation, readAssumes: read[index]!.readAssumes }), jsonReplacer, 2));
     else console.log(explanations.map(renderExplanation).join("\n").trimEnd());
   },
 });
@@ -691,8 +691,8 @@ const modelCheckCommand = defineCommand({
     if (!simulating && (args.traces !== undefined || args.draw !== undefined)) throw new Error("--traces and --draw are only used with --simulate or --seed");
     if (simulating && args.maxStates !== undefined) throw new Error("--max-states is not used with --simulate");
     if (simulating && args.engine !== "chisel") throw new Error("--simulate and --seed are only used with --engine chisel");
-    const loaded = await loadSpecifications(args.file, args.name), read = args.engine === "tla" || args.mutate ? await asTerms(args.file, loaded) : loaded.map((declaration): Read => ({ declaration }));
-    const machines = selectedProperties(read.map(item => item.declaration), args.only, args.except);
+    const loaded = selectedProperties(await loadSpecifications(args.file, args.name), args.only, args.except), read = args.engine === "tla" || args.mutate ? await asTerms(args.file, loaded) : loaded.map((declaration): Read => ({ declaration }));
+    const machines = read.map(item => item.declaration);
     const assumedOf = (name: string) => { const assumed = read.find(item => item.declaration.name === name)?.readAssumes; return assumed === undefined ? {} : { readAssumes: assumed }; };
     if (collecting && machines.some(declaration => declaration.interleavings !== undefined)) throw new Error("--counterexamples each-law and each-state are not supported for specifications declaring interleavings");
     if (args.accepted !== undefined && machines.length > 1) throw new Error("--accepted applies to one machine; select it with --name");
@@ -1162,7 +1162,7 @@ async function asTerms(file: string, declarations: readonly MachineSpecification
   const read = await (await import("./plain-file.js")).readFile(file);
   return declarations.map(declaration => {
     if (!isPlain(declaration)) return { declaration };
-    const { specification, assumes } = read(declaration.name);
+    const { specification, assumes } = read(declaration);
     return { declaration: specification, readAssumes: assumes.map(item => ({ in: item.in, condition: item.condition })) };
   });
 }

@@ -53,6 +53,16 @@ describe("a loop, and a value changed in place, is read as it runs, or refused",
     ["s => { const size = list => list.length, out = []; if (s.on) out.push('x'); const was = size(out); out.push('y'); return was === 1 && size(out) === 2; }", "read"],
     ["s => { const out = [s.cur]; out[0].q = 1; return s.cur.q === 1; }", "refused"],
     ["s => { s.cur.q = 1; return true; }", "refused"],
+    // What is put into a list is held there, and changed through its own name.
+    ["s => { const o = { a: 1 }, l = []; l.push(o); if (s.on) o.a = 2; return l[0].a === 2; }", "refused"],
+    ["s => { const o = [], l = []; l.unshift(o); if (s.on) o.push('x'); return l[0].length === 1; }", "refused"],
+    ["s => { const o = { a: 1 }, l = []; if (s.on) o.a = 2; l.push(o); return l[0].a === 2; }", "read"],
+    // What is changed is what the variable held before the right side and the arguments were worked out.
+    ["s => { let o = { a: 1 }; o.a = (() => { o = { a: 5 }; return s.n; })(); return o.a === 5; }", "refused"],
+    ["s => { let out = []; out.push((() => { out = []; return s.n; })()); return out.length === 0; }", "refused"],
+    ["s => { const o = { a: 1, b: 1 }; o.a = o.b = s.n; return o.a === o.b; }", "read"],
+    // What a reduce begins from is what it answers where there is nothing to walk.
+    ["s => { const out = []; const all = s.log.reduce((l, k) => l, out); out.push('x'); return all.length === 1; }", "refused"],
     ["s => { const copy = { ...s.cur }; copy.q = 1; return s.cur.q === 0; }", "read"],
     ["s => { s.log.push('x'); return true; }", "refused"],
     // Parts of a list.

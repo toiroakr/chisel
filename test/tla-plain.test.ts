@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { Decimal } from "decimal.js";
 import * as c from "../src/index.js";
 import { machine, same, specify } from "../src/plain.js";
 import { terms } from "../src/lift.js";
@@ -43,5 +44,23 @@ describe("a loop that carries a list or an object, in TLA+", { timeout: 60_000 }
     const asked = v.specifyMachine(read, { invariants: [c.invariant<S>("one of those", held => c.or(...found.map(state => (held as never as { $eq(other: unknown): never }).$eq(state))) as never)], reaches: [found.at(-1)!, found[Math.floor(found.length / 2)]!].map(goal) });
     const theirs = await v.checkMachineTla(asked);
     expect(theirs, theirs.reason).toMatchObject({ status: "held", reached: [{ status: "reached" }, { status: "reached" }] });
+  });
+});
+
+// TypeScript parses what a bind holds under its schema, and writes an element as the schema of its list says: TLA+ does neither, so a translation that would need it is refused.
+describe("a list bound or chosen under a schema of its own, in TLA+", { timeout: 60_000 }, () => {
+  const One = c.int().min(0).max(2), Short = c.array(One).max(1), Long = c.array(One).max(2);
+  it("does not take a map into a list whose own rule may refuse it", async () => {
+    const Held = c.object({ ns: Long, n: c.int().min(0).max(2) }), Go = c.variants("type", { go: c.object({}) });
+    const specification = (made: typeof Short) => v.specifyMachine(c.machine("mapped", { state: Held, command: Go, initial: [{ ns: [1, 2], n: 0 }],
+      update: state => ({ state: { ...state, n: c.bind(made, c.map(One, One, state.ns, n => n) as never, kept => kept.$length()) as never } }) }));
+    expect(await v.checkMachineTla(specification(Short))).toMatchObject({ status: "undetermined", reason: expect.stringContaining("bind schema validation") as string });
+  });
+  it("does not append to a choice between lists whose decimals are written in two scales", async () => {
+    const Cents = c.array(c.decimal(2).min(new Decimal(0)).max(new Decimal("0.02"))).max(1), Mills = c.array(c.decimal(3).min(new Decimal(0)).max(new Decimal("0.002"))).max(1);
+    const Held = c.object({ on: c.boolean(), a: Cents, b: Mills }), Go = c.variants("type", { go: c.object({}) });
+    const specification = v.specifyMachine(c.machine("chosen", { state: Held, command: Go, initial: [{ on: false, a: [], b: [] }],
+      update: state => ({ state: { ...state, a: c.choose(state.a.$length().$eq(0), c.append(c.choose(state.on, state.a, state.b) as never, new Decimal("0.01") as never) as never, state.a) as never } }) }));
+    expect(await v.checkMachineTla(specification)).toMatchObject({ status: "undetermined", reason: expect.stringContaining("preserve append") as string });
   });
 });

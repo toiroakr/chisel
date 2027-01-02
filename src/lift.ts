@@ -22,7 +22,7 @@ import type { AnySchema } from "./schema.js";
 import { array, boolean, date, datetime, decimal, enumOf, instant, int, int64, jsDate, literal, number, object, rational as rationals, rawString, record, string, time, variants } from "./schema.js";
 import { isFunction, written } from "./source.js";
 import type { Ast } from "./source.js";
-import { checks, invariant, mulberry32, sampler, transition } from "./world.js";
+import { checks, invariant, lawBody, mulberry32, sampler, transition } from "./world.js";
 import { valuesWritten } from "./machine-constants.js";
 import { compiledOutputs, lawOf } from "./machine-step.js";
 import type { Counted } from "./machine-step.js";
@@ -669,7 +669,7 @@ class Reader {
   // What an assumption says: a rule, or where it reads what is worked out from a list, an expression that works that out first, worded by the source that does.
   assumption(rule: Rule): Omit<Assumption, "in"> {
     const inside = insideOf(rule).length > 0;
-    return { holds: inside ? this.lawOf(new Bool(rule)) as Assumption["holds"] : rule, condition: this.worded(describeRule(rule)) };
+    return { holds: inside ? lawBody(this.lawOf(new Bool(rule))) as Assumption["holds"] : rule, condition: this.worded(describeRule(rule)) };
   }
   // The names of the reader as the source they stand for: a walk throws, or what it makes is read.
   private worded(condition: string): string {
@@ -933,6 +933,12 @@ class Reader {
     return shared === undefined ? cell : this.refuse(`${name} changed in place, ${shared}`);
   }
   private give(cell: Cell, value: unknown): void { this.store = new Map(this.store).set(cell, value); }
+  // How many times each variable was given another value as a whole. What is changed in place is what it held before the right side, or the arguments, were worked out.
+  private readonly rebound = new Map<Cell, number>();
+  private standingStill<T>(name: string, env: Env, run: () => T): T {
+    const cell = this.cellOf(env, name)!, before = this.rebound.get(cell), answer = run();
+    return this.rebound.get(cell) === before ? answer : this.refuse(`${name} changed in place while it is given another value`);
+  }
   private grown(name: string, how: string, items: readonly unknown[], env: Env, facts: Facts | undefined): unknown {
     const cell = this.owned(name, env), list = this.gathered(this.store.get(cell), facts);
     this.give(cell, how === "push" ? items.reduce<unknown>((list, item) => this.over(this.gathered(list, facts), facts, (list, known) => this.appended(list, item, known)), list) : this.together([...items], list, facts));
@@ -968,7 +974,7 @@ class Reader {
     const key = !member ? undefined : target.computed ? this.eval(target.property, env, facts) : target.property.name;
     const held = (known: Facts | undefined) => member ? this.read(this.store.get(cell), key, known) : this.store.get(cell);
     const given = (value: unknown, known: Facts | undefined): unknown => {
-      if (!member) this.give(cell, value); else this.changedField(target.object.name, key, env, known, (fields, name) => ({ ...fields, [name]: value }));
+      if (!member) { this.give(cell, value); this.rebound.set(cell, (this.rebound.get(cell) ?? 0) + 1); } else this.changedField(target.object.name, key, env, known, (fields, name) => ({ ...fields, [name]: value }));
       return value;
     };
     if (node.type === "UpdateExpression") {
@@ -976,7 +982,7 @@ class Reader {
       given(after, facts);
       return node.prefix ? after : before;
     }
-    const { operator } = node, right = (known: Facts | undefined) => this.eval(node.right, env, known);
+    const { operator } = node, right = (known: Facts | undefined) => member ? this.standingStill(target.object.name, env, () => this.eval(node.right, env, known)) : this.eval(node.right, env, known);
     if (operator === "=") return given(right(facts), facts);
     const before = held(facts);
     if (operator === "??=") return this.over(before, facts, (value, known) => value === undefined || value === null ? given(right(known), known) : value);
@@ -1433,12 +1439,17 @@ class Reader {
           const list = read(arg.argument, known);
           return Array.isArray(list) ? list : this.refuse("a list of the state spread into a call");
         });
-        if (GROWING.has(callee.property?.name) && !callee.computed && callee.object.type === "Identifier" && this.cellOf(env, callee.object.name) !== undefined) return this.grown(callee.object.name, callee.property.name, args(facts), env, facts);
+        if (GROWING.has(callee.property?.name) && !callee.computed && callee.object.type === "Identifier" && this.cellOf(env, callee.object.name) !== undefined) {
+          if (lent.length > 0) return this.refuse("what is changed in place later, put into a list that holds it");
+          return this.grown(callee.object.name, callee.property.name, this.standingStill(callee.object.name, env, () => args(facts)), env, facts);
+        }
         if (callee.type === "MemberExpression") return this.over(this.gathered(read(callee.object), facts), facts, (object, known) => {
           if (object === SKIPPED || ((object === undefined || object === null) && callee.optional)) return SKIPPED;
           if (node.optional) return this.refuse("a method that may not be there");
           const name = callee.computed ? this.eval(callee.property, env, known) : callee.property.name;
           if (typeof name !== "string") return this.refuse("a method whose name is computed from the state");
+          // What a reduce begins from is handed on as what is carried, and is the answer where there is nothing to walk.
+          if (name === "reduce" && lent.includes(1)) return this.refuse("what is changed in place later, handed to a reduce that may answer it");
           const given = args(known);
           return lending(() => this.method(object, name, given, known));
         });
@@ -1767,7 +1778,9 @@ const GENERAL = 10_000;
 // How many steps what is read here may take, a law that tries every event of a list holding what the functions work out for each.
 const ROOM = 10_000_000;
 // A condition on a sum too large to work out stops there, which is where it does not hold.
-const fails = (one: Assumption, scope: unknown): boolean => { try { return !checks(one.holds, scope); } catch { return true; } };
+// A sum past the whole numbers that are exact fails the assumption that says it stays within them; anything else that stops one is no failure of what it says.
+const inexact = (error: unknown): boolean => /outside the exact number range|exceeds the safe range/.test(String((error as Error | undefined)?.message));
+const fails = (one: Assumption, scope: unknown): boolean => { try { return !checks(one.holds, scope); } catch (error) { return inexact(error); } };
 const shown = (value: unknown): string => JSON.stringify(value, (_, held: unknown) => typeof held === "bigint" ? `${held}n` : held);
 // The two are run beside each other before the reading is used: a difference is a mistake of the reader, and no reading at all is better than a wrong one.
 // They are run from the states of some runs, and from states drawn whether a run reaches them or not, since a mistake may show in a state few runs come to.
@@ -1852,7 +1865,7 @@ function held<State, Command>(specification: MachineSpecification<State, Command
       const asked = what !== "update" ? [scope] : [scope, ...[mine, theirs].flatMap(({ answer = [] }) => (answer as readonly { result?: { steps: readonly { before: unknown; command: unknown }[] } }[])
         .flatMap(({ result }) => (result?.steps ?? []).map(step => ({ state: step.before, command: step.command }))))];
       if (excused(what, asked)) return;
-      if (/outside the exact number range|exceeds the safe range/.test(String((mine.error as Error | undefined)?.message))) return;
+      if (inexact(mine.error)) return;
       if (/evaluation step budget/.test(String((mine.error as Error | undefined)?.message))) throw new Unread(`${what} of ${machine.name} walks lists in more steps than a run of the terms may take`);
       throw new SpecificationError(`terms read ${what} of ${machine.name} as something else than its function answers, from ${shown(before)} by ${shown(command)}${theirs.error === undefined ? "" : `, where it throws (${(theirs.error as Error).message})`}${mine.error === undefined ? "" : `, where the reading throws (${(mine.error as Error).message})`}: this is a mistake of the reader`);
     });

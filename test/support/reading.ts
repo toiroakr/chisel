@@ -22,6 +22,8 @@ const Command = c.variants("type", { go: c.object({}) });
 export type Given = Partial<Record<string, unknown>>;
 const start: c.Infer<typeof State> = { log: [], n: 0, on: false, dig: "0", str: "", ll: [], a: 0, b: 0, z: 0n, q: 0, price: new Decimal(0), ps: [], cur: { q: 0 }, os: [], bs: [], ns: [], ss: [], zs: [], rs: [], day: new Date(0), days: [], r: new c.Rational(0n), rl: [], vs: [] };
 const PRELUDE = `const TAB = { x: 1, y: 2 }, LIST = ["p", "q"];\n`;
+// A sum past the exact whole numbers fails what is assumed of it; an assumption that stops otherwise is a mistake of the reader.
+const failing = (holds: () => boolean) => { try { return !holds(); } catch (error) { if (/exceeds the safe range|outside the exact number range/.test(String(error))) return true; throw error; } };
 export function specified(update: string, law: string) {
   const functions = new Function("keep", "same", "effect", "Rational", `${attach(`${PRELUDE}const update = ${update};\nconst law = ${law};\n`, "written.js")}return { update, law };`)(keep, same, effect, c.Rational) as { update: never; law: never };
   return specify(machine("written", { state: State, command: Command, initial: [start], update: functions.update }), { invariants: { law: functions.law } });
@@ -37,7 +39,7 @@ export function reading(update: string, law: string, given: readonly Given[] = [
     for (const [what, scope, ask] of [["update", { state, command }, (one: typeof spec) => outcomesOf(one.machine, state, command)], ["law", state, (one: typeof spec) => checks(one.invariants[0]!.holds, state)]] as const) {
       // The one that answers the same whatever the state is not what is asked about.
       if (what === "update" ? update === stays : law === holds) continue;
-      if (read.assumes.some(one => one.in === what && ran(() => checks(one.holds, scope)) !== "throws" ? !checks(one.holds, scope) : one.in === what)) continue;
+      if (read.assumes.some(one => one.in === what && failing(() => checks(one.holds, scope)))) continue;
       expect(ran(() => ask(read.specification)), `${what} of ${law}\n${update}`).toStrictEqual(ran(() => ask(spec)));
     }
   }
