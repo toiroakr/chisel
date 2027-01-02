@@ -502,8 +502,20 @@ const framed = <Answer>(reader: Reader, run: (frame: Frame) => Answer, counted?:
   };
 };
 
+const attempt = <T>(run: () => T): T | undefined => { try { return run(); } catch { return undefined; } };
+const nativeOf = (template: unknown): ((scope: unknown) => unknown) | undefined => {
+  const node = nodeOf(template);
+  return node?.kind === "native" ? node.run as (scope: unknown) => unknown : undefined;
+};
+
 // A condition of a law over named values (`{ before, after }`), or over one value itself (`whole`, its schema); `undefined` where it is not read, or where a run of it is not.
 export function lawOf(condition: unknown, roots: Readonly<Record<string, AnySchema>>, whole?: AnySchema, counted?: Counted): ((...given: unknown[]) => boolean | undefined) | undefined {
+  const run = nativeOf(condition);
+  // A function of the values (`plain.ts`) is run as it stands; what it throws or answers that is no boolean is worded by the general path.
+  if (run !== undefined) return (...given: unknown[]) => {
+    try { const answer = run(whole === undefined ? Object.fromEntries(Object.keys(roots).map((name, index) => [name, given[index]])) : given[0]); return typeof answer === "boolean" ? answer : undefined; }
+    catch { return undefined; }
+  };
   const reader = new Reader(stepLimitOf(condition));
   // A condition that reads none of them, such as a law over constants a search asks of every state, is worked out once.
   const once = (free: readonly number[], ask: (...given: unknown[]) => boolean | undefined) => {
@@ -538,6 +550,18 @@ export function compiledSteps<State, Command>(machine: Steps<State, Command> & {
 interface Steps<State, Command> { readonly state: Schema<State>; readonly command: Schema<Command>; readonly update: unknown }
 // What the update itself answers.
 export function compiledOutputs<State, Command>(machine: Steps<State, Command>, commands: readonly Command[], counted?: Counted): (state: State, index: number) => unknown {
+  const native = nativeOf(machine.update);
+  if (native !== undefined) {
+    const read = new Map<number, ReturnType<Schema<Command>["parse"]> | undefined>();
+    const commandAt = (index: number) => {
+      if (!read.has(index)) read.set(index, attempt(() => machine.command.parse(commands[index])));
+      return read.get(index);
+    };
+    return (state, index) => {
+      const command = commandAt(index);
+      return command?.success ? attempt(() => native({ state, command: command.value })) : undefined;
+    };
+  }
   let nodes = 0;
   // One reader for every command: what does not turn on the command is read once, and worked out once of each state.
   const reader = new Reader(stepLimitOf(machine.update));

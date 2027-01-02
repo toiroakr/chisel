@@ -933,12 +933,17 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   });
   // A state as an update writes it may name its fields in another order than the schema, so the key it has is remembered beside the state it was read as.
   const written = new Map<string, number>();
-  const settledAt = (next: unknown, current: State, index: number, commandIndex: number): number | undefined => {
-    if (next === undefined) return undefined;
-    let to = index;
+  const settledAt = (wrote: unknown, current: State, index: number, commandIndex: number): number | undefined => {
+    if (wrote === undefined) return undefined;
+    let to = index, next: unknown = wrote;
     if (!Object.is(next, current)) {
       const { key, plain } = keys.of(next);
-      const known = plain ? exactSeen.get(key) ?? written.get(key) : undefined;
+      let known = plain ? exactSeen.get(key) ?? written.get(key) : undefined;
+      // A state that is no plain data (it holds a rational, or a field written as `undefined`) is looked up as its schema reads it.
+      if (!plain) {
+        const read = parsedWith(specification.machine.state, next);
+        if (read?.success) { next = read.value; known = indexOf(read.value); }
+      }
       if (known === undefined) return undefined;
       to = known;
     }

@@ -24,6 +24,17 @@ import { constantsOf } from "./rule.js";
 import { taggedFields } from "./single-input.js";
 import { SpecificationError } from "./errors.js";
 
+// The values a rule names where it says that the whole value is one of them (`v == a or v == b`).
+function valuesNamed(rule: Rule): readonly unknown[] | undefined {
+  if (rule.kind === "or") {
+    const each = rule.rules.map(valuesNamed);
+    return each.length > 0 && each.every(values => values !== undefined) ? each.flat() : undefined;
+  }
+  if (rule.kind !== "compare" || rule.operator !== "==" || !isTerm(rule.left) || isTerm(rule.right) || rule.right === undefined) return undefined;
+  const at = positionData(rule.left);
+  return at !== undefined && at.path.length === 0 && at.measure === "value" ? [rule.right] : undefined;
+}
+
 export function domainOf(schema: AnySchema, limit: number, constants: readonly unknown[] = [], options: { signedZero?: boolean; wholeLimit?: number } = {}): Domain {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Domain limit must be a positive safe integer");
   return read(schema, new Set());
@@ -55,6 +66,12 @@ export function domainOf(schema: AnySchema, limit: number, constants: readonly u
       }
       return { values: unique, exhaustive: typeof exhaustive === "function" ? exhaustive() : exhaustive };
     };
+    // A schema held to a few values written out is listed by them, however wide what it is made of: an integer with no bound, or a product past the limit.
+    const written = current.invariants.flatMap(conjuncts).map(valuesNamed).find(values => values !== undefined);
+    // A comparison takes `-0` for 0 and a date for the same date of another calendar, where neither is the value written: the first is listed beside it, and a schema of such dates is read as any other.
+    if (written !== undefined && current.kind !== "date" && current.kind !== "datetime") {
+      return finish(options.signedZero && written.includes(0) ? [...written, -0] : written, true);
+    }
     switch (current.kind) {
       case "boolean": return finish([false, true], true);
       case "enum": return finish((current as EnumSchema<string>).values, true);

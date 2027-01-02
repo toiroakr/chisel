@@ -58,6 +58,16 @@ Roles.every(state.held, name => Roles.has(state.asked, name)); // also some
 
 A set is taken from a place of the state, from one of these, or from an object written with a condition for each name. A value the model computes, such as a `c.choose` between sets, is bound with `c.bind` first.
 
+Where a command may hold only a few combinations of its fields, name them: `c.among(schema, values)` is the schema held to those values.
+
+```ts
+const Line = c.object({ item: c.int(), unit: c.enum(["box", "piece"]), quantity: c.int() });
+const Listed = c.among(Line, [{ item: 1, unit: "box", quantity: 2 }, { item: 2, unit: "piece", quantity: 1 }]);
+const Command = c.variants("type", { create: c.object({ lines: c.array(Listed).max(2) }), close: c.object({}) }); // 7 lists of lines, and close
+```
+
+A search lists those values and no others, so `item` and `quantity` need no bounds and the product of the fields counts against no limit. The type stays that of the schema, and a value the schema refuses is refused where it is written.
+
 In a separate `workflow.spec.ts` file used by CI:
 
 ```ts
