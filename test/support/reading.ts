@@ -28,6 +28,13 @@ export function specified(update: string, law: string) {
   const functions = new Function("keep", "same", "effect", "Rational", `${attach(`${PRELUDE}const update = ${update};\nconst law = ${law};\n`, "written.js")}return { update, law };`)(keep, same, effect, c.Rational) as { update: never; law: never };
   return specify(machine("written", { state: State, command: Command, initial: [start], update: functions.update }), { invariants: { law: functions.law } });
 }
+// States that lists, texts and the numbers between them are told apart by, which are seldom drawn.
+export const GIVEN: readonly Given[] = [
+  { log: ["x", "y"], ns: [1], ss: ["a"], n: 1, k: "x", os: [{ q: 1 }] }, { log: ["x", "x"], ns: [1, 2], ss: ["b", "a"], n: 2, k: "y", str: "a", os: [{ q: 0 }, { q: 1 }], on: true },
+  { log: ["y", "x", "y"], ns: [2, 1, 2], ss: [" ", "ab"], n: 3, str: "é", os: [{ q: 1 }, { q: 1 }], bs: [true, false], zs: [3n, 1n] }, { log: ["y"], ns: [1, 1, 3], ss: ["A", "b"], n: 5, str: "ab", dig: "1", zs: [1n], os: [{ q: 1 }, { q: 0 }] },
+  { log: ["y", "y", "x"], ns: [3, 2, 1], ss: ["", "abc"], n: 0, str: "😀", on: true, cur: { q: 1 }, ll: [{ in: ["x", "x"] }, { in: ["y"] }] }, { log: ["x", "y", "x"], ns: [0, 5, 7], ss: ["x😀", "xﬀ"], n: 14, str: " ", bs: [true], vs: [{ at: "busy", i: 3 }, { at: "idle" }] },
+  { log: ["x"], ns: [-1, 1], ss: ["J̌", "ΐ"], n: 4, str: "b", vs: [{ at: "idle" }, { at: "busy", i: 0 }], a: 2 },
+];
 // "refused", or "read" where every answer over many states is the function's, an assumption failing wherever it throws.
 export function reading(update: string, law: string, given: readonly Given[] = []): string {
   const spec = specified(update, law);

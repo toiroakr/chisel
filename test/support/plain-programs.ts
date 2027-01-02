@@ -56,6 +56,9 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
       case "log": return pick([
         () => `(() => { const ${v} = []; ${over(`${leave(v)} ${v}.${pick(["push", "push", "unshift"])}(${pick([item, n("key")])}); ${leave(v)}`)} return ${v}; })()`,
         () => `(() => { let ${v} = ${n("log")}; ${over(`if (${about()}) ${v} = [...${v}, ${item}]; else ${v} = ${v}.slice(${pick(["0, 1", "1", "-1"])});`)} return ${v}; })()`,
+        () => `(() => { const ${v} = [...${n("log")}]; if (${b()}) ${v}.${pick(["sort()", "reverse()", "pop()", "shift()", `splice(${n("num")}, 1, ${n("key")})`])}; return ${v}; })()`,
+        () => `(() => { const ${v} = new Set(); ${over(`${leave(`[...${v}]`)} if (${about()}) ${v}.add(${item}); else ${v}.delete(${n("key")});`)} return [...${v}]; })()`,
+        () => `(() => { const ${v} = new Map(); ${over(`${v}.set(${pick([item, n("key")])}, (${v}.get(${item}) ?? 0) + 1);`)} return [...${v}].filter(([, times]) => times > ${n("num")}).map(([key]) => key); })()`,
         () => `(() => { const ${v} = [${n("key")}]; if (${b()}) ${v}.push(${n("key")}, ${n("key")}); return ${v}; })()`])();
       default: return undefined;
     }
@@ -67,17 +70,20 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
     if (chance(0.2)) { const text = changing(kind, next); if (text !== undefined) return text; }
     switch (kind) {
       case "num": return pick([() => `(${n("num")} + ${n("num")})`, () => `(${n("num")} - ${n("num")})`, () => `(${n("maybeNum")} ?? ${n("num")})`, () => `ranked(${n("key")})`, () => `clamp(${n("num")})`, () => `Math.max(${n("num")}, ${n("num")})`, () => `(${n("maybeNum")} || ${n("num")})`, () => `(state.n * ${n("num")})`,
+        () => `Math.abs(${n("num")})`, () => `Math.min(...${n("log")}.map((item, at) => at + ${n("num")}), ${n("num")})`, () => `(state.n % ${pick(["2", "3"])})`, () => `Math.floor(state.n / 2)`, () => `${n("log")}.lastIndexOf(${n("key")})`, () => `KEYS.indexOf(${n("maybeKey")})`, () => `new Set(${n("log")}).size`,
+        () => `(${n("log")}.map((item, at) => [item, at + ${n("num")}]).find(([item]) => item === ${n("key")})?.[1] ?? 0)`, () => `(new Map(${n("log")}.map((item, at) => [item, at])).get(${n("key")}) ?? ${n("num")})`,
         () => `${n("log")}.length`, () => `${n("log")}.findIndex(item => item === ${n("maybeKey")})`, () => `${n("log")}.reduce((sum, item, at) => item === ${n("maybeKey")} ? sum + at : sum + 1, ${n("num")})`])();
       case "bool": return pick([
         () => `(${n("num")} ${pick(["<", "<=", ">", ">=", "===", "!=="])} ${n("num")})`, () => `(${n("bool")} && ${n("bool")})`, () => `(${n("bool")} || ${n("bool")})`, () => `!${n("bool")}`, () => `(${n("bool")} === ${n("bool")})`,
         () => `(${n("maybeKey")} ${pick(["===", "!=="])} ${n("maybeKey")})`, () => `(${n("maybeNum")} === ${n("maybeNum")})`, () => `(${n("maybeKey")} == null)`, () => `!!${n("maybeNum")}`, () => `!!${n("t")}`, () => `same(${n("t")}, ${n("t")})`, () => `same(${n("tags")}, ${n("tags")})`,
         () => `same(${n("step")}, state.step)`, () => `Tags.isSubset(${n("tags")}, ${n("tags")})`, () => `state.log.includes(${n("maybeKey")})`, () => `state.log.some(item => demand(${n("maybeKey")}) === item)`, () => `(state.log.at(${n("num")}) === ${n("maybeKey")})`, () => `(KEYS.map(key => ${n("bool")})[1])`, () => `state.log.every(item => item === ${n("key")})`, () => `state.log.some(item => ${n("bool")} && item !== ${n("maybeKey")})`,
         () => `KEYS.some(key => state.tags[key] && key === ${n("maybeKey")})`, () => `KEYS.every(key => ${n("tags")}[key] || ${n("bool")})`, () => `KEYS.includes(${n("maybeKey")})`,
+        () => `/^x|^${pick(["y", "z"])}$/.test(${n("key")})`, () => `(${n("key")} < ${n("key")})`, () => `new Set(${n("log")}).has(${n("key")})`, () => `(${n("log")}.join("") === ${pick(["\"xy\"", "\"\"", "\"yx\""])})`, () => `(${n("key")} in ${n("tags")})`, () => `${n("tags")}[${n("key")}]`, () => "(`${state.n}` === \"1\")",
         () => `same(${n("log")}, ${n("log")})`, () => `${n("log")}.${pick(["some", "every"])}((item, at) => at === ${n("num")} || item === ${n("maybeKey")})`, () => `${n("log")}.includes(${n("maybeKey")})`,
         () => `${n("log")}.some(item => ${n("log")}.filter(one => one === item).length > 1)`, () => `same(${n("log")}.map(k => ({ k, on: ${n("bool")} })).find(one => one.on), { k: ${n("key")}, on: true })`,
       ])();
       case "key": return pick([() => `TABLE[${n("key")}].next`, () => `(${n("maybeKey")} ?? ${n("key")})`, () => `demand(${n("maybeKey")})`])();
-      case "maybeKey": return pick([() => `${n("t")}?.k`, () => n("key"), () => `KEYS.find(key => ${n("tags")}[key])`, () => `busy(${n("step")})?.who`, () => `${n("log")}.find(item => item !== ${n("maybeKey")})`, () => `${n("log")}[${n("num")}]`])();
+      case "maybeKey": return pick([() => `${n("log")}.findLast((item, at) => item === ${n("maybeKey")} || at < ${n("num")})`, () => `${n("log")}.toSorted()[0]`, () => `${n("log")}.at(state.n - ${n("num")})`, () => `${n("t")}?.k`, () => n("key"), () => `KEYS.find(key => ${n("tags")}[key])`, () => `busy(${n("step")})?.who`, () => `${n("log")}.find(item => item !== ${n("maybeKey")})`, () => `${n("log")}[${n("num")}]`])();
       case "maybeNum": return pick([() => `${n("t")}?.m`, () => n("num"), () => `busy(${n("step")})?.i`])();
       case "t": return pick([() => `({ k: ${n("key")}, m: ${n("maybeNum")} })`, () => `({ ...${n("t")}, k: ${n("key")} })`, () => `({ k: ${n("key")}, ...state.t })`, () => `(state.t && { ...state.t, m: ${n("num")} })`, () => `((({ m, ...rest }) => ({ ...rest, k: ${n("key")} }))(state.t ?? { k: "y", m: 1 }))`, () => `keep(state, ["t"]).t`])();
       case "step": return pick([() => `({ at: "busy", i: ${n("num")}, who: ${n("maybeKey")} })`, () => `(state.step.at === "busy" ? { ...state.step, i: ${n("num")} } : state.step)`])();

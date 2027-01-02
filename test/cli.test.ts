@@ -1480,7 +1480,7 @@ import { machine, specify } from "../../../src/plain.js";
 const half = (n: number) => { if (n === 2) throw new Error("never"); return n; };
 export const laws = specify(machine("laws", { state: c.object({ n: c.int().min(0).max(2) }), command: c.variants("type", { go: c.object({}) }), initial: [{ n: 0 }],
   update: state => ({ state: { n: half(state.n) === 0 ? 1 : 0 } }),
-}), { invariants: { read: state => state.n < 2, unread: state => !/2/.test(String(state.n)) } });
+}), { invariants: { read: state => state.n < 2, unread: state => !/2/.test(JSON.stringify(state)) } });
 `);
       expect((await run(["model-check", file, "--engine", "tla"])).error?.message).toMatch(/laws\.spec\.ts:6: /);
       const only = await run(["model-check", file, "--engine", "tla", "--only", "read", "--json"]), except = await run(["model-check", file, "--mutate", "--except", "unread", "--json"]);
@@ -1489,7 +1489,7 @@ export const laws = specify(machine("laws", { state: c.object({ n: c.int().min(0
       const [{ mutants }] = JSON.parse(stdoutOf(except)) as [{ mutants: { description: string; status: string; reason?: string }[] }];
       expect(mutants.find(mutant => mutant.description.includes(":3: 2 becomes 3"))?.status).not.toBe("equivalent");
       expect(mutants.find(mutant => mutant.description.includes(":3: === becomes !=="))).toMatchObject({ status: "undetermined", reason: expect.stringContaining("may stop with an error") as string });
-      await writeFile(file, (await readFile(file, "utf8")).replace(", unread: state => !/2/.test(String(state.n))", ""));
+      await writeFile(file, (await readFile(file, "utf8")).replace(", unread: state => !/2/.test(JSON.stringify(state))", ""));
       expect(JSON.parse(stdoutOf(await run(["explain", file, "--mutate", "--json"])))).toMatchObject([{ machine: "laws", readAssumes: [{ in: "update" }] }]);
     } finally { await rm(directory, { recursive: true }); }
   });
@@ -1501,7 +1501,7 @@ export const laws = specify(machine("laws", { state: c.object({ n: c.int().min(0
       await writeFile(file, `import * as c from "../../../src/index.js";
 import { machine, specify } from "../../../src/plain.js";
 export const text = specify(machine("text", { state: c.object({ on: c.boolean() }), command: c.variants("type", { go: c.object({}) }), initial: [{ on: false }],
-  update: state => ({ state: { on: /t/.test(String(state.on)) } }),
+  update: state => ({ state: { on: /t/.test(JSON.stringify(state)) } }),
 }), {});
 `);
       const refused = await run(["model-check", file, "--engine", "tla"]);

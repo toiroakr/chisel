@@ -567,7 +567,7 @@ async function compareTranslation<State, Command>(
   const rows = chosen.map((pair, index) => `<<${index}, ${render(pair.state, 0, machine.state as AnySchema)}, ${render(pair.command, 0, machine.command as AnySchema)}, ${expected[index]!.text}, ${expected[index]!.plan === undefined ? "TRUE" : "FALSE"}>>`);
   const translated = module.source;
   const laws = lawChecks(specification, module, reached, walked.starts, chosen, expected);
-  const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", definitionOf(translated, "Rank"), definitionOf(translated, "Step(s, c)")];
+  const header = ["EXTENDS Naturals, Integers, Sequences", "CONSTANT Null", "VARIABLE bad", definitionOf(translated, "Rank"), ...[...translated.matchAll(/^(Builtin\d+\([^)]*\)) ==/gm)].map(([, name]) => definitionOf(translated, name!)), definitionOf(translated, "Step(s, c)")];
   const domain = (name: string) => definitionOf(translated, name).replace(`${name} ==`, `${name}Translated ==`);
   const body = [
     `StateDomain == {${states.map(state => render(state, 0, machine.state as AnySchema)).join(", ")}}`,
