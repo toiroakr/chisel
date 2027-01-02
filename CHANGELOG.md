@@ -1,5 +1,12 @@
 # @toiroakr/chisel
 
+## 0.9.49
+
+### Patch Changes
+
+- 58a3f13: `proveMachine` with Lean reads a law whose `fold` counts (a whole number that grows by a constant a step), so a model written as plain functions that takes an element out of a list with `filter` and `findIndex` can be proved through `terms`. A list compared with `[]`, and an object taken for, or compared with, one that may leave out a field it always has, are read too
+- 6bd5e88: `checkMachine` works out a part that a law or an update repeats once for each state, so models read from functions with `terms` are checked several times faster. `checkMachineTla` no longer needs a bounded state: where the state schema cannot be listed, TLC checks the states the machine reaches. It also reads optional fields a choice found or leaves out, and gives the checker a much shorter module.
+
 ## 0.9.48
 
 ### Patch Changes
