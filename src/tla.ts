@@ -3,13 +3,15 @@ import { withStarts } from "./initial.js";
 import { SpecificationError } from "./behavior.js";
 import { domainOf, integralBounds } from "./domain.js";
 import { deepEqual } from "./equal.js";
-import { childrenOf, nodeOf } from "./model.js";
+import { childrenOf, interpret, nodeOf } from "./model.js";
+import { answersOf, builtinOf, dividedOf, hearing } from "./builtin.js";
+import type { Divided } from "./builtin.js";
 import { externalWrites, type ExternalWrite } from "./external.js";
 import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
 import { listedStates, validateFiniteInduction, validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
-import { checks } from "./world.js";
+import { checks, refusedBy } from "./world.js";
 import { EvaluationLimit } from "./exact.js";
 import { replayTla, type TlaTraceStep } from "./tla-itf.js";
 import { checkMachine, isPlain, notesOfLaw } from "./machine-check.js";
@@ -18,7 +20,7 @@ import type { LawNotes } from "./world.js";
 import { inductionCounterexample } from "./induction.js";
 import type { InductionCounterexample } from "./induction.js";
 import type { LeanMachineOptions, LeanMachineProof } from "./lean-machine.js";
-import { schemaAtPath } from "./schema.js";
+import { boolean, int, schemaAtPath, string } from "./schema.js";
 import type { AnySchema, AnyVariantsSchema, ArraySchema, EnumSchema, LiteralSchema, ObjectSchema, ObjectShape, OptionalSchema } from "./schema.js";
 import { isDecimal, isTerm, partsOfMeasure, pathsOf, termData } from "./rule.js";
 import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
@@ -89,6 +91,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   if (!commands.exhaustive) throw new SpecificationError("TLA+ translation requires a finite, exhaustively enumerated command schema");
   if (commands.values.length === 0) throw new SpecificationError("TLA+ translation requires at least one command");
   const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, false, true);
+  compiler.tabulates = true;
   const name = moduleName("", machine.name);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
   // After the step, since a step TLA+ has no words for is refused before the machine is walked.
@@ -125,6 +128,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     `Next == \\/ (\\E c \\in CommandDomain: /\\ pending = <<>> /\\ state' = Step(state, c).state /\\ pending' = Step(state, c).commands /\\ previous' = state /\\ depth' = 1${last("c")})`,
     `        \\/ (/\\ Len(pending) > 0 /\\ depth < MaxCommands /\\ state' = Step(state, Head(pending)).state /\\ pending' = Tail(pending) \\o Step(state, Head(pending)).commands /\\ previous' = state /\\ depth' = depth + 1${last("Head(pending)")})`,
   ];
+  compiler.tabulate(() => walkEverything(specification, states, commands.values as Command[]));
   const stateSet = set(states.map(value => compiler.stateValue(value)));
   const commandSet = set(commands.values.map(value => compiler.commandValue(value)));
   const initial = set(machine.initial.map(value => compiler.stateValue(value)));
@@ -133,6 +137,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     "EXTENDS Naturals, Integers, Sequences",
     "CONSTANT Null",
     ...compiler.rankLines(),
+    ...compiler.tableLines(),
     `VARIABLES state, pending, previous, depth${effectful ? ", stopped" : ""}${preconditions.length > 0 ? ", last" : ""}`,
     `MaxCommands == ${maxCommands}`,
     `StateDomain == ${stateSet}`,
@@ -770,6 +775,23 @@ function set(values: readonly string[]): string {
 const wide = (value: bigint): string => value < 0n ? `(${value})` : `${value}`;
 const signed = (text: string): string => text.startsWith("-") ? `(${text})` : text;
 // Exported for lean/conformance/generate.ts, which prints rules with it; the package does not re-export it.
+const TEXTS = new Set(["string", "rawString"]);
+// Everything the module asks, asked once of each state and command it lists: the step, the laws of a state and the laws of a step.
+function walkEverything<State, Command>(specification: MachineSpecification<State, Command>, states: readonly State[], commands: readonly Command[]): void {
+  // A law or a step that throws is answered by neither reading.
+  const ask = (run: () => void) => { try { run(); } catch (error) { if (!(error instanceof Error)) throw error; } };
+  const laws = [...specification.invariants, ...specification.reaches].map(({ holds }) => holds as unknown);
+  for (const state of states) {
+    for (const holds of specification.terminal === undefined ? laws : [...laws, specification.terminal]) ask(() => { checks(holds, state); });
+    for (const command of commands) {
+      for (const holds of Object.values(specification.requires)) ask(() => { checks(holds, { state, command }); });
+      ask(() => {
+        const plan = interpret(specification.machine.update, { state, command }) as { state?: State; effects?: readonly { state: State; failure?: State }[] };
+        for (const after of plan.effects === undefined ? [plan.state] : plan.effects.flatMap(effect => [effect.state, ...Object.hasOwn(effect, "failure") ? [effect.failure] : []])) for (const law of specification.transitions) ask(() => { refusedBy(law, "", state, after); });
+      });
+    }
+  }
+}
 export class Compiler {
   private next = 0;
   private readonly strings = new Set<string>();
@@ -838,13 +860,18 @@ export class Compiler {
       if (!worked && (data?.kind !== "position" || data.measure !== "value" || this.placed(data.path, names) !== node.schema || this.mayBeLeftOut(data.path))) {
         throw new SpecificationError(holdsRational(node.schema as AnySchema) ? "TLA+ translation cannot write a rational: TLA+ has whole numbers only. Check the machine with checkMachine" : "TLA+ translation cannot preserve bind schema validation");
       }
+      const lacking = data?.kind === "position" && this.lackedBySome(data.path, names);
+      // A prover may settle `x = x` without working x out.
+      if (lacking && !this.tabulates) throw new SpecificationError("TLA+ translation cannot preserve the failure of a bind of a field some case has not");
       const local = `local${this.next++}`;
       const bound = this.value(node.value, names, false, node.schema as AnySchema);
       // The body reads the local under the schema it was bound under, which is what makes arithmetic on an integer local a whole number.
       const outer = this.locals.get(node.name);
       this.locals.set(node.name, node.schema as AnySchema);
       try {
-        return `(LET ${local} == ${bound} IN ${this.value(node.body, new Map([...names, [node.name, local]]), result, target)})`;
+        const body = this.value(node.body, new Map([...names, [node.name, local]]), result, target);
+        // TLC works out a definition only where it is read, and a run stops at a field its case has not whether the body reads it or not.
+        return `(LET ${local} == ${bound} IN ${lacking ? `IF ${local} = ${local} THEN ${body} ELSE (CHOOSE refused \\in {} : TRUE)` : body})`;
       } finally {
         if (outer === undefined) this.locals.delete(node.name); else this.locals.set(node.name, outer);
       }
@@ -943,6 +970,8 @@ export class Compiler {
       }
       // Whole numbers only, both of the one kind JavaScript adds without refusing (`arithmeticOf` throws on a number with a bigint),
       // so that TLA+ computes only what TypeScript computes; guard unsafe number intermediates.
+      if (node.operator === "builtin") { const two = dividedOf(value); return two !== undefined && this.wholeNumber(value, names) ? this.divided(two, names) : this.asked(value, names); }
+      if (node.operator === "concat" && this.tabulates) return this.tabled("concat", [node.left, node.right], undefined, names);
       const symbol = ({ add: "+", subtract: "-", multiply: "*" } as Record<string, string | undefined>)[node.operator];
       const numbers = this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
       const bigints = this.wholeBigInt(node.left, names) && this.wholeBigInt(node.right, names);
@@ -1026,6 +1055,76 @@ export class Compiler {
     // An update read off a function answers nothing past the last case of its command. TypeScript refuses the step there, and TLC meets an empty CHOOSE.
     if (value === undefined && result) return "(CHOOSE refused \\in {} : TRUE)";
     throw new SpecificationError(`TLA+ translation cannot represent ${String(value)}`);
+  }
+
+  // What is left of a division, or its quotient rounded to a whole number: `\\div` and `%` of TLA+ take a divisor above nought and floor, so both sides are turned to one.
+  private divided({ way, left, right, other }: Divided, names: Names): string {
+    if (way === "round" && this.numberMagnitude(left, names) >= 2n ** 52n) throw new SpecificationError("TLA+ translation cannot preserve Math.round of a quotient whose dividend may pass 2^52: JavaScript rounds the quotient to a double first. Hold the number to a range");
+    if (this.requireSafeArithmetic && !(typeof right === "number" && right !== 0)) throw new SpecificationError("Inductive proof cannot establish that the divisor is not nought");
+    const [a, b, n, d] = ["a", "b", "n", "d"].map(name => `${name}${this.next++}`) as [string, string, string, string];
+    const floor = `(${n} \\div ${d})`, whole = `(${n} % ${d}) = 0`;
+    const answer = way === "%" ? `(IF ${a} >= 0 THEN (${a} % ${d}) ELSE (0 - ((0 - ${a}) % ${d})))` : way === "floor" ? floor : way === "ceil" ? `(IF ${whole} THEN ${floor} ELSE (${floor} + 1))`
+      : way === "trunc" ? `(IF ${n} >= 0 \\/ ${whole} THEN ${floor} ELSE (${floor} + 1))` : `(((2 * ${n}) + ${d}) \\div (2 * ${d}))`;
+    return `(LET ${a} == ${this.value(left, names)} IN LET ${b} == ${this.value(right, names)} IN IF ${b} = 0 THEN ${other === undefined ? "(CHOOSE refused \\in {} : TRUE)" : this.integer(other as number)} ELSE `
+      + `(LET ${n} == (IF ${b} < 0 THEN (0 - ${a}) ELSE ${a}) IN LET ${d} == (IF ${b} < 0 THEN (0 - ${b}) ELSE ${b}) IN ${answer}))`;
+  }
+  // What a text is asked that TLA+ has no words for, its length or a regular expression say, is a table of what JavaScript answers for every text the machine holds (`tabulate`).
+  // TLC meets an empty CHOOSE at one the table does not have, which leaves the check undetermined.
+  private readonly tables = new Map<string, { readonly name: string; readonly fixed: readonly (unknown | undefined)[]; readonly rows: Map<string, string> }>();
+  private scalarOf(operand: unknown, names: Names): "text" | "number" | "truth" | undefined {
+    if (typeof operand === "string") return "text";
+    if (typeof operand === "boolean") return "truth";
+    if (this.wholeNumber(operand, names)) return "number";
+    const node = nodeOf(operand);
+    if (node?.kind === "choose") { const yes = this.scalarOf(node.yes, names); return yes === this.scalarOf(node.no, names) ? yes : undefined; }
+    if (node?.kind === "operation") return node.operator === "builtin" ? answersOf(node.right as string) : node.operator === "concat" ? "text" : undefined;
+    if (!isTerm(operand)) return undefined;
+    const data = termData(operand);
+    const schema = data.kind === "at" ? data.measure === "value" ? this.atLeaf(data, names) : undefined
+      : data.kind === "position" && data.measure === "value" ? this.schemaRead(data.path, names) : undefined;
+    const held = schema === undefined ? undefined : carriedBy(schema), one = held === undefined ? undefined : literalOf(held);
+    return held === undefined ? undefined : TEXTS.has(held.kind) || held.kind === "enum" || typeof one === "string" ? "text" : held.kind === "boolean" || typeof one === "boolean" ? "truth" : undefined;
+  }
+  // Whether the module lists what the machine holds, without which there is no table to write.
+  tabulates = false;
+  private asked(value: unknown, names: Names): string {
+    const { name, args, other } = builtinOf(value)!, halved = name === "isInteger" ? builtinOf(args[0]) : undefined;
+    // A quotient of two whole numbers is whole where nothing is left of it: see `Divided` for why a double does not say otherwise.
+    if (halved?.name === "/" && halved.args.every(arg => this.wholeNumber(arg, names))) return `(${this.divided({ way: "%", left: halved.args[0], right: halved.args[1], other: 1 }, names)} = 0)`;
+    if (!this.tabulates || answersOf(name) === undefined || name === "%") throw new SpecificationError(`TLA+ translation has no words for ${name.replace(/^text /, "")} of ${name.startsWith("text ") ? "a text" : "what it is asked of"}: check the machine with checkMachine`);
+    return this.tabled(name, args, other, names);
+  }
+  private tabled(name: string, args: readonly unknown[], other: unknown, names: Names, texts = false): string {
+    const fixed = args.map(arg => typeof arg === "string" || typeof arg === "number" || typeof arg === "boolean" ? arg : undefined);
+    // A relation is asked of texts alone, an element of a list of them among these.
+    if (!texts) for (const arg of args) if (this.scalarOf(arg, names) === undefined) throw new SpecificationError(`TLA+ translation writes ${name.replace(/^text /, "")} only of texts, whole numbers and truths`);
+    const key = JSON.stringify([name, other ?? null, fixed.map(arg => arg ?? null)]);
+    let table = this.tables.get(key);
+    if (table === undefined) this.tables.set(key, table = { name: `Builtin${this.tables.size}`, fixed, rows: new Map() });
+    const given = args.filter((_, index) => fixed[index] === undefined).map(arg => this.value(arg, names));
+    return given.length === 0 ? `${table.name}(0)` : `${table.name}(${given.join(", ")})`;
+  }
+  // Runs the machine as TypeScript reads it, and writes down what each of those questions was answered.
+  tabulate(run: () => void): void {
+    if (this.tables.size === 0) return;
+    const plain = (value: unknown): string | undefined => typeof value === "string" ? value.isWellFormed() && value === value.normalize("NFC") ? tlaString(value) : undefined : typeof value === "boolean" ? String(value).toUpperCase() : Number.isSafeInteger(value) ? this.integer(value as number) : undefined;
+    // The model would hold an answer that is not in NFC in another form, so no row is written of one.
+    const named = new Map<string, [string, { readonly fixed: readonly unknown[]; readonly rows: Map<string, string> }][]>();
+    for (const [key, table] of this.tables) { const name = (JSON.parse(key) as [string])[0]; named.set(name, [...named.get(name) ?? [], [key, table]]); }
+    hearing((name, args, other, answer) => {
+      for (const [key, { fixed, rows }] of named.get(name) ?? []) {
+        // The same function asked with more arguments or fewer is another question.
+        if (args.length !== fixed.length || key !== JSON.stringify([name, other ?? null, fixed.map((arg, index) => arg === undefined ? null : args[index] ?? null)])) continue;
+        const given = args.filter((_, index) => fixed[index] === undefined).map(plain), said = plain(answer);
+        if (said !== undefined && !given.includes(undefined)) rows.set(given.join(", "), `<<${[...given, said].join(", ")}>>`);
+      }
+    }, run);
+  }
+  tableLines(): string[] {
+    return [...this.tables.values()].map(({ name, fixed, rows }) => {
+      const given = fixed.filter(arg => arg === undefined).map((_, index) => `a${index}`), names = given.length === 0 ? ["ignored"] : given;
+      return `${name}(${names.join(", ")}) == (CHOOSE row \\in ${set([...rows.values()])} : ${given.length === 0 ? "TRUE" : given.map((arg, index) => `row[${index + 1}] = ${arg}`).join(" /\\ ")})[${given.length + 1}]`;
+    });
   }
 
   // An instant moved by a whole number of clock units, as its nanoseconds. A time of day wraps at midnight, a date or date-time is not carried, and `between` counts toward zero where `\\div` floors.
@@ -1178,6 +1277,7 @@ export class Compiler {
       return data.measure === "length" || this.wholeSchema(this.schemaRead(data.path, names));
     }
     const node = nodeOf(operand);
+    if (node?.kind === "operation" && node.operator === "builtin") { const two = dividedOf(operand); return two === undefined ? answersOf(node.right as string) === "number" && node.right !== "%" : this.wholeNumber(two.left, names) && this.wholeNumber(two.right, names); }
     if (node?.kind === "operation") return (node.operator === "add" || node.operator === "subtract" || node.operator === "multiply" || node.operator === "divide") && this.wholeNumber(node.left, names) && this.wholeNumber(node.right, names);
     if (node?.kind === "choose") return this.wholeNumber(node.yes, names) && this.wholeNumber(node.no, names);
     return false;
@@ -1211,6 +1311,7 @@ export class Compiler {
       return BigInt(Math.max(Math.abs(lower), Math.abs(upper)));
     }
     const node = nodeOf(value);
+    if (node?.kind === "operation" && node.operator === "builtin") { const two = dividedOf(value); return two === undefined ? answersOf(node.right as string) === "number" ? 2n ** 30n : unknown : this.numberMagnitude(two.left, names); }
     if (node?.kind === "operation") return this.operationMagnitude(node.operator, node.left, node.right, names);
     if (node?.kind === "choose") {
       const yes = this.numberMagnitude(node.yes, names), no = this.numberMagnitude(node.no, names);
@@ -1253,6 +1354,7 @@ export class Compiler {
     if (kind === "integer") return this.wholeNumber(value, names);
     const node = nodeOf(value);
     if (node?.kind === "choose") return this.foldKind(node.yes, kind, names) && this.foldKind(node.no, kind, names);
+    if (node?.kind === "operation" && node.operator === "builtin") return answersOf(node.right as string) === "truth";
     if (node) return false;
     if (typeof value === "boolean") return true;
     if (!isTerm(value)) return false;
@@ -1269,6 +1371,7 @@ export class Compiler {
   // An integer, a boolean, one of a few names or one written value, or a list or an object of such. What its own rules may refuse is left to `workedAs`.
   private recordOfPlain(schema: AnySchema): boolean {
     if (schema.kind === "array") return this.recordOfPlain((schema as ArraySchema<unknown>).element as AnySchema);
+    if (TEXTS.has(schema.kind)) return true;
     return schema.kind === "integer" || schema.kind === "boolean" || schema.kind === "enum" || literalOf(schema) !== undefined || schema.kind === "object" && Object.values((schema as ObjectSchema<ObjectShape>).shape).every(field => this.recordOfPlain(carriedBy(field as AnySchema)));
   }
 
@@ -1308,6 +1411,7 @@ export class Compiler {
       return held !== undefined && this.neverAbsent(value, names) && this.goesInto(carriedBy(held), schema);
     }
     if (schema.kind === "literal") return value === literalOf(schema);
+    if (TEXTS.has(schema.kind)) return typeof value === "string" ? schema.parse(value).success && schema.kind === "string" || value === value.normalize("NFC") : node !== undefined && this.scalarOf(value, names) === "text";
     if (schema.kind === "enum") return typeof value === "string" && (schema as EnumSchema<string>).values.includes(value);
     if (schema.kind === "array") {
       const { element } = schema as ArraySchema<unknown>;
@@ -1324,11 +1428,12 @@ export class Compiler {
     if (from === to) return true;
     const one = literalOf(from);
     if (one !== undefined && to.invariants.length === 0) return to.kind === "literal" ? one === literalOf(to) : to.kind === "enum" ? (to as EnumSchema<string>).values.includes(one as string) : to.kind === (typeof one === "number" ? "integer" : typeof one);
-    if (from.kind !== to.kind) return false;
     if (to.invariants.length > 0) return false;
+    if (from.kind === "enum" && to.kind === "string") return (from as EnumSchema<string>).values.every(value => value === value.normalize("NFC"));
+    if (from.kind !== to.kind) return false;
     if (to.kind === "enum") return (from as EnumSchema<string>).values.every(value => (to as EnumSchema<string>).values.includes(value));
     if (to.kind === "array") return this.goesInto((from as ArraySchema<unknown>).element as AnySchema, (to as ArraySchema<unknown>).element as AnySchema);
-    if (to.kind !== "object") return to.kind === "integer" || to.kind === "boolean";
+    if (to.kind !== "object") return to.kind === "integer" || to.kind === "boolean" || TEXTS.has(to.kind);
     const held = (from as ObjectSchema<ObjectShape>).shape, taken = (to as ObjectSchema<ObjectShape>).shape;
     return Object.keys(held).every(key => Object.hasOwn(taken, key)) && Object.entries(taken).every(([key, field]) => !Object.hasOwn(held, key) ? field.kind === "optional"
       : (held[key]!.kind !== "optional" || field.kind === "optional") && this.goesInto(carriedBy(held[key] as AnySchema), carriedBy(field as AnySchema)));
@@ -1356,11 +1461,18 @@ export class Compiler {
     for (const [index, key] of path.entries()) {
       if (rooted && index === 0) continue;
       if (schema?.kind === "optional") return true;
+      if (schema?.kind === "variants") return leftOutOfCases(schema as AnyVariantsSchema, path.slice(index));
       schema = schema?.kind === "object" ? (schema as ObjectSchema<ObjectShape>).shape[key] : undefined;
       // A choice around what is read may have found it there.
       if (schema?.kind === "optional" && this.there.has(JSON.stringify(path.slice(0, index + 1)))) schema = carriedBy(schema);
     }
     return schema?.kind === "optional";
+  }
+
+  // Whether some case of a sum on the way declares no such field, where nothing around the read is asked which case it is.
+  private lackedBySome(path: readonly string[], names: Names): boolean {
+    const at = this.atState && !names.has(path[0]!) ? ["state", ...path] : path, root = at[0] === "state" ? this.stateSchema : at[0] === "command" ? this.commandSchema : this.locals.get(at[0]!);
+    return root !== undefined && lackedBySome(root, at.slice(1));
   }
 
   // The schema a term reads in a rule: rooted at `state` or `command` in the update, at the state in an invariant, and unknown inside the elements a paired transition reads.
@@ -1400,7 +1512,7 @@ export class Compiler {
 
   private schemaAt(path: readonly string[]): AnySchema | undefined {
     const root = path[0] === "state" ? this.stateSchema : path[0] === "command" ? this.commandSchema : undefined;
-    return root && schemaAtPath(root, path.slice(1));
+    return root && (schemaAtPath(root, path.slice(1)) ?? throughCases(root, path.slice(1)));
   }
 
   private safeMappedBody(value: unknown, schema: AnySchema, element: string): boolean {
@@ -1587,7 +1699,8 @@ export class Compiler {
         const index = `element${this.next++}`;
         return `(\\E ${index} \\in 1..Len(${subject}): ${subject}[${index}] = ${other})`;
       }
-      throw new SpecificationError(`TLA+ translation does not read ${rule.relation}: strings are no sequences there`);
+      if (!this.tabulates) throw new SpecificationError(`TLA+ translation does not read ${rule.relation}: strings are no sequences there`);
+      return this.tabled(rule.relation, [rule.subject, rule.other], undefined, operands, true);
     }
     if (rule.kind === "not") return `~(${this.rule(rule.rule, names, self)})`;
     if ((rule.kind === "and" || rule.kind === "or") && rule.rules.length === 0) return rule.kind === "and" ? "TRUE" : "FALSE";
@@ -1769,7 +1882,10 @@ export class Compiler {
     const named = names.get(path[0] ?? "");
     const root = named ?? names.get("");
     if (root === undefined) throw new SpecificationError(`TLA+ translation cannot resolve term ${path.join(".")}`);
-    const read = path.slice(named === undefined ? 0 : 1).reduce((current, part) => `${current}${access(part)}`, root);
+    const first = named === undefined ? 0 : 1;
+    // A place of a list read by its number, which TLA+ counts from one. TLC stops at one past its end, as at a field left out.
+    const at = (part: string, index: number) => /^\d+$/.test(part) && unwrapped(this.schemaRead(path.slice(0, first + index), names))?.kind === "array" ? `[${Number(part) + 1}]` : access(part);
+    const read = path.slice(first).reduce((current, part, index) => `${current}${at(part, index)}`, root);
     return measure === "length" ? `Len(${read})` : read;
   }
 }
@@ -1900,6 +2016,35 @@ function tlaString(value: string): string {
 
 function isIdentifier(value: string): boolean {
   return /^[A-Za-z][A-Za-z0-9_]*$/.test(value);
+}
+
+// What the cases of a sum that declare a field hold there. Two that hold it otherwise are read by the kind they share, with no bound of either; TLC stops where a case has no such field, as at any field left out.
+function throughCases(schema: AnySchema, path: readonly string[]): AnySchema | undefined {
+  const held = carriedBy(schema), [key, ...rest] = path;
+  if (key === undefined) return held;
+  if (held.kind === "object") { const field = (held as ObjectSchema<ObjectShape>).shape[key] as AnySchema | undefined; return field && throughCases(field, rest); }
+  if (held.kind !== "variants") return undefined;
+  const sum = held as AnyVariantsSchema;
+  if (key === sum.discriminant) return undefined;
+  const found = new Set(sum.variantTags.flatMap(tag => { const field = (sum.variants[tag]!.shape as ObjectShape)[key] as AnySchema | undefined; return field === undefined ? [] : [throughCases(field, rest)]; }));
+  const [first, ...others] = found;
+  if (first === undefined || others.length === 0) return first;
+  return others.every(other => other?.kind === first.kind) ? ({ integer: int(), boolean: boolean(), string: string() } as Record<string, AnySchema>)[first.kind] : undefined;
+}
+function lackedBySome(schema: AnySchema, path: readonly string[]): boolean {
+  const held = carriedBy(schema), [key, ...rest] = path;
+  if (key === undefined) return false;
+  if (held.kind === "object") { const field = (held as ObjectSchema<ObjectShape>).shape[key] as AnySchema | undefined; return field !== undefined && lackedBySome(field, rest); }
+  if (held.kind !== "variants" || key === (held as AnyVariantsSchema).discriminant) return false;
+  const sum = held as AnyVariantsSchema;
+  return sum.variantTags.some(tag => { const shape = sum.variants[tag]!.shape as ObjectShape; return !Object.hasOwn(shape, key) || lackedBySome(shape[key] as AnySchema, rest); });
+}
+function leftOutOfCases(schema: AnySchema, path: readonly string[]): boolean {
+  if (schema.kind === "optional") return true;
+  const [key, ...rest] = path;
+  if (key === undefined) return false;
+  const shapes = schema.kind === "variants" ? (schema as AnyVariantsSchema).variantTags.map(tag => (schema as AnyVariantsSchema).variants[tag]!.shape as ObjectShape) : schema.kind === "object" ? [(schema as ObjectSchema<ObjectShape>).shape] : [];
+  return shapes.some(shape => Object.hasOwn(shape, key) && leftOutOfCases(shape[key] as AnySchema, rest));
 }
 
 // A record is a function on its field names, so a field TLA+ cannot name is read by its name as a string.

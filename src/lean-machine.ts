@@ -20,7 +20,7 @@ import { refuseUnread } from "./machine-refine.js";
 // its state and command schemas, written with the translation `lean-prove.ts` already has. An obligation counts only when Lean closes it on its
 // standard axioms; a refusal of the translation, a failed search, a missing `lean` and a `sorry` all leave it `undetermined`, with the reason.
 
-const { newScope, assemble, proposition, constructed, bound, chosen, promises, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, SYNTHESIS } = leanInternals;
+const { newScope, assemble, proposition, constructed, bound, chosen, promises, functionsOf, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, SYNTHESIS } = leanInternals;
 
 interface AnySchema { readonly kind: string; readonly [key: string]: any }
 
@@ -322,13 +322,15 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
 
   const plans: Plan[] = [];
 
+  // The texts the machine starts with, which are what its laws ask JavaScript of there.
+  const texts = [...new Set(machine.initial.flatMap(function textsOf(value: unknown): string[] { return typeof value === "string" ? [value.normalize("NFC")] : typeof value === "object" && value !== null ? Object.values(value).flatMap(textsOf) : []; }))];
   plans.push({ name: "initial", build: () => {
     const scope = fresh();
     const goals = machine.initial.flatMap(value => {
       const text = constructed(stateSchema, value, scope);
       return specification.invariants.map(item => withSelf({ text, schema: stateSchema }, scope, () => proposition(item.holds as never, scope)));
     });
-    return `${HEARTBEATS}theorem initial ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial\n`;
+    return `${HEARTBEATS}theorem initial ${functionsOf(scope, texts).map(item => `${item} `).join("")}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial\n`;
   } });
   plans.push({ name: "state contract", build: () => inductive("state_contract", (scope, state) => {
     const after = strictly(scope, () => promises(stateSchema, state, "state", scope)).filter(item => item.nfc === undefined || scope.nfc);
@@ -385,7 +387,7 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     plans.push({ name: named(`keys at ${item.each.path.join(".")} distinct initially`), build: () => {
       const scope = fresh();
       const goals = machine.initial.map(value => distinct(constructed(stateSchema, value, scope)));
-      return `${HEARTBEATS}theorem initial_keys ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial_keys\n`;
+      return `${HEARTBEATS}theorem initial_keys ${functionsOf(scope, texts).map(item => `${item} `).join("")}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial_keys\n`;
     } });
     const assume = (): ((scope: LeanScope) => LeanHypothesis[]) => () => [{ prop: distinct(S), label: `the keys at ${item.each!.path.join(".")} are distinct` }];
     plans.push({ name: named(`keys at ${item.each.path.join(".")} stay distinct`), build: () => inductive("keys_distinct", (_scope, state) => distinct(state), { assume: assume() }) });

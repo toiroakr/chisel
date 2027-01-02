@@ -1,0 +1,62 @@
+// Updates and laws drawn at random as source text, over what JavaScript's own functions are asked of: texts, regular expressions, lists put in order, records by any key, sets and maps, divisions, decimals and days.
+import type { Drawing } from "./plain-programs.js";
+export const PRELUDE = `
+const PRICES = { draft: 1, open: 2, closed: 3 }, WORDS = ["a", "b-1", "toString"];
+const byQty = (a, b) => a.qty - b.qty, tally = list => { const sums = {}; for (const one of list) sums[one.sku] = (sums[one.sku] ?? 0) + one.qty; return sums; };
+const slug = text => text.trim().toLowerCase().replaceAll(" ", "-");
+`;
+export function program({ pick, chance }: Drawing): { readonly update: string; readonly law: string } {
+  let locals = 0;
+  type Kind = "num" | "bool" | "text" | "maybeText" | "maybeNum" | "ids" | "texts" | "lines" | "line" | "stock" | "kind" | "price" | "day";
+  const leaf: Record<Kind, readonly string[]> = {
+    num: ["0", "1", "2", "7", "-3", "s.n", "s.n", "s.z", "s.ids.length", "s.name.length", "PRICES[s.kind]"],
+    bool: ["true", "false", "s.on", "s.name === s.email", "s.kind === 'open'"],
+    text: ["''", "'a'", "'B'", "' b '", "'\\u00e9'", "'\\u0301'", "s.name", "s.name", "s.email", "s.kind", "(s.code ?? 'none')"],
+    maybeText: ["undefined", "s.code", "s.tags[0]", "s.tags[s.n]", "s.lines[0]?.sku", "s.name[0]"],
+    maybeNum: ["undefined", "s.stock[s.name]", "s.stock.a", "s.ids[1]", "s.ids.at(-1)", "s.lines.at(0)?.qty"],
+    ids: ["s.ids", "s.ids", "[]", "[3, 1, 2]", "s.lines.map(l => l.qty)"],
+    texts: ["s.tags", "s.tags", "[]", "WORDS", "s.lines.map(l => l.sku)", "Object.keys(s.stock)"],
+    lines: ["s.lines", "s.lines", "s.lines.filter(l => l.qty > 0)"], line: ["s.lines[0]", "s.lines.at(-1)", "s.lines.find(l => l.qty === 1)"],
+    stock: ["s.stock", "s.stock", "{}", "({ a: 1 })", "tally(s.lines)"],
+    kind: ["'draft'", "'open'", "s.kind", "s.kind"], price: ["s.price", "s.price", "new Decimal('1.5')"], day: ["s.day", "s.day", "Temporal.PlainDate.from('2026-02-28')"],
+  };
+  const of = (kind: Kind, depth: number): string => {
+    if (depth <= 0 || chance(0.12)) return pick(leaf[kind]);
+    const next = depth - 1, n = (one: Kind) => of(one, next), id = ++locals, x = `x${id}`, y = `y${id}`;
+    const regex = () => pick(["/a/", "/^[a-z]+$/", "/^\\s*$/", "/[A-Z]/i", "/\\d+/", "/-/u", "/^(a|b)/", "/./", "/\\u0301/"]);
+    if (chance(0.12)) return `(${n("bool")} ? ${n(kind)} : ${n(kind)})`;
+    const numbers = () => pick([`(a, b) => a - b`, `(a, b) => b - a`, `(a, b) => a < b ? -1 : a > b ? 1 : 0`]), lined = () => pick(["byQty", "(a, b) => b.qty - a.qty || a.at - b.at", "(a, b) => a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0", "(a, b) => a.sku.localeCompare(b.sku)"]);
+    const list = (one: "ids" | "texts" | "lines"): string[] => [`${n(one)}.toReversed()`, `[...${n(one)}].reverse()`, `${n(one)}.slice(${n("num")})`, `${n(one)}.slice(${n("num")}, ${n("num")})`, `${n(one)}.toSpliced(${n("num")}, 1)`, `${n(one)}.filter((${x}, i) => i !== ${n("num")})`,
+      `(() => { const ${x} = [...${n(one)}]; ${pick([`${x}.pop();`, `${x}.shift();`, `${x}.splice(${n("num")}, ${pick(["0", "1", "2"])});`, `${x}.reverse();`, `if (${n("bool")}) ${x}.pop();`, `${x}.splice(${n("num")});`, `if (${x}.length > 0) ${x}[${n("num")}] = ${x}[0];`])} return ${x}; })()`];
+    switch (kind) {
+      case "num": return pick([() => `(${n("num")} + ${n("num")})`, () => `(${n("num")} - ${n("num")})`, () => `(${n("num")} * ${pick(["2", "-1", "s.n"])})`, () => `(${n("num")} % ${pick(["2", "3", "-4", n("num")])})`, () => `Math.${pick(["floor", "ceil", "round", "trunc"])}(${n("num")} / ${pick(["2", "3", "10", "-2", n("num")])})`, () => `Math.${pick(["abs", "sign"])}(${n("num")})`,
+        () => `Math.${pick(["max", "min"])}(${n("num")}, ...${n("ids")})`, () => `(${n("maybeNum")} ?? ${n("num")})`, () => `${n("text")}.length`, () => `${n("text")}.indexOf(${n("text")})`, () => `${n("text")}.lastIndexOf(${n("text")})`, () => `${n("text")}.search(${regex()})`, () => `${n("ids")}.reduce((sum, ${x}) => sum + ${x}, 0)`,
+        () => `${n("ids")}.lastIndexOf(${n("num")})`, () => `${n("texts")}.indexOf(${n("maybeText")})`, () => `new Set(${n(pick(["ids", "texts"]))}).size`, () => `Object.keys(${n("stock")}).length`, () => `Object.values(${n("stock")}).reduce((a, b) => a + b, 0)`, () => `new Map(${n("lines")}.map(l => [l.sku, l.qty])).size`, () => `${n("ids")}.findLastIndex(${x} => ${x} > ${n("num")})`,
+        () => `${n("day")}.${pick(["day", "month", "dayOfWeek"])}`, () => `${n("day")}.until(${n("day")}).days`, () => `(Object.groupBy(${n("lines")}, l => l.kind).open?.length ?? 0)`,
+        () => `(() => { let ${x} = ${n("num")}, turns = 0; while (${x} > 2 && turns < 5) { ${x} = Math.floor(${x} / 2); turns++; } return ${x} + turns; })()`, () => `(() => { let t = 0; for (let i = 0; i < s.n; i++) t += i % 3; return t; })()`])();
+      case "bool": return pick([() => `(${n("num")} ${pick(["<", "<=", ">", ">=", "===", "!=="])} ${n("num")})`, () => `(${n("bool")} && ${n("bool")})`, () => `(${n("bool")} || ${n("bool")})`, () => `!${n("bool")}`, () => `(${n("text")} ${pick(["<", "<=", ">", ">=", "===", "!=="])} ${n("text")})`, () => `${n("text")}.${pick(["includes", "startsWith", "endsWith"])}(${n("text")})`, () => `${regex()}.test(${n("text")})`, () => `(${n("text")}.match(${regex()}) !== null)`,
+        () => `(${n("text")}.length ${pick([">", "===", ">=", "<"])} ${pick(["0", "1", "3"])})`, () => `${n("texts")}.includes(${n("text")})`, () => `${n("ids")}.includes(${n("num")})`, () => `new Set(${n("texts")}).has(${n("text")})`, () => `(${n("text")} in ${n("stock")})`, () => `Object.hasOwn(${n("stock")}, ${n("text")})`, () => `(${n("maybeText")} === ${n("maybeText")})`, () => `(${n("maybeNum")} !== ${n("maybeNum")})`,
+        () => `${n("texts")}.${pick(["some", "every"])}(${x} => ${pick([`${x} === ${n("text")}`, `${x}.length > ${n("num")}`, `${regex()}.test(${x})`])})`, () => `${n("ids")}.every((${x}, i, all) => i === 0 || all[i - 1] <= ${x})`, () => `Object.entries(${n("stock")}).${pick(["some", "every"])}(([k, v]) => v > ${n("num")} || k === ${n("text")})`, () => `Object.values(${n("stock")}).includes(${n("num")})`,
+        () => `${n("price")}.${pick(["gt", "lte", "equals", "greaterThan"])}(${n("price")})`, () => `${n("price")}.isZero()`, () => `(Temporal.PlainDate.compare(${n("day")}, ${n("day")}) < ${pick(["0", "1"])})`, () => `${n("day")}.equals(${n("day")})`, () => `Number.isInteger(${n("num")} / 2)`, () => `new Map(${n("lines")}.map(l => [l.sku, l.qty])).has(${n("text")})`,
+        () => `(() => { const ${x} = new Set(); for (const ${y} of ${n("texts")}) { if (${x}.has(${y})) return ${n("bool")}; ${x}.add(${y}); } return ${n("bool")}; })()`])();
+      case "text": return pick([() => `${n("text")}.${pick(["trim", "toLowerCase", "toUpperCase", "trimStart", "normalize"])}()`, () => `(${n("text")} + ${n("text")})`, () => `\`\${${n("text")}}-\${${n("num")}}\``, () => `String(${n("num")})`, () => `${n("text")}.slice(${n("num")})`, () => `${n("text")}.slice(${n("num")}, ${n("num")})`, () => `${n("text")}.substring(${n("num")})`, () => `${n("text")}.charAt(${n("num")})`, () => `${n("text")}.padStart(${n("num")}, ${pick(["'0'", "' '", n("text")])})`,
+        () => `${n("text")}.replace(${pick([regex(), n("text")])}, ${pick(["''", "'_'", "'$&'", n("text")])})`, () => `slug(${n("text")})`, () => `(${n("maybeText")} ?? ${n("text")})`, () => `${n("texts")}.join(${pick(["", "','", "''"])})`, () => `${n("ids")}.join("-")`, () => `${n("text")}.split(${pick(["''", "'-'", "'a'"])}).reverse().join("")`, () => `${n("price")}.toFixed(1)`, () => `${n("day")}.toString()`, () => `\`\${${n("bool")}}\``])();
+      case "maybeText": return pick([() => `${n("texts")}[${n("num")}]`, () => `${n("text")}[${n("num")}]`, () => `${n("text")}.at(${n("num")})`, () => `${n("texts")}.findLast(${x} => ${x}.length > ${n("num")})`, () => `${n("texts")}.toSorted()[0]`, () => `${n("line")}?.sku`, () => n("text")])();
+      case "maybeNum": return pick([() => `${n("stock")}[${n("text")}]`, () => `${n("stock")}[${n("kind")}]`, () => `${n("ids")}[${n("num")}]`, () => `${n("ids")}.at(${n("num")})`, () => `${n("ids")}.toSorted(${numbers()})[0]`, () => `new Map(${n("lines")}.map(l => [l.sku, l.qty])).get(${n("text")})`, () => `${n("line")}?.at`, () => `${n("lines")}.toSorted(${lined()})[0]?.qty`, () => `tally(${n("lines")})[${n("text")}]`])();
+      case "ids": return pick([...list("ids").map(text => () => text), () => `${n("ids")}.toSorted(${numbers()})`, () => `[...${n("ids")}].sort(${numbers()})`, () => `[...new Set(${n("ids")})]`, () => `${n("ids")}.map((${x}, i) => ${x} + i)`, () => `${n("ids")}.filter(Boolean)`, () => `Object.values(${n("stock")})`, () => `${n("lines")}.map(l => l.at)`, () => `[...${n("ids")}, ${n("num")}]`, () => `Array.from(new Set(${n("ids")}), ${x} => ${x} * 2)`])();
+      case "texts": return pick([...list("texts").map(text => () => text), () => `${n("texts")}.toSorted()`, () => `${n("text")}.split(${pick(["'-'", "''", "/[ -]/", "'a'"])})`, () => `[...new Set(${n("texts")})]`, () => `${n("texts")}.map(${x} => ${pick([`${x}.trim()`, `${x}.toUpperCase()`, `${x} + "!"`, `${x}.slice(0, 1)`])})`, () => `${n("lines")}.map(l => l.sku)`, () => `Object.entries(${n("stock")}).map(([k, v]) => v > 1 ? k : "")`, () => `${n("lines")}.map(l => \`\${l.kind}:\${l.qty}\`)`, () => `[...${n("texts")}, ${n("text")}]`])();
+      case "lines": return pick([...list("lines").map(text => () => text), () => `${n("lines")}.toSorted(${lined()})`, () => `${n("lines")}.map((l, i) => i === ${n("num")} ? { ...l, qty: l.qty + 1 } : l)`, () => `[...${n("lines")}, { sku: ${n("text")}, kind: ${n("kind")}, qty: 1, at: 0 }]`, () => `${n("lines")}.filter((l, i, all) => all.findIndex(other => other.sku === l.sku) === i)`])();
+      case "line": return pick([() => `${n("lines")}.find(l => l.sku === ${n("text")})`, () => `${n("lines")}[${n("num")}]`, () => `${n("lines")}.findLast(l => l.qty > ${n("num")})`])();
+      case "stock": return pick([() => `({ ...${n("stock")}, [${n("text")}]: ${n("num")} })`, () => `({ ...${n("stock")}, ...${n("stock")} })`, () => `Object.fromEntries(Object.entries(${n("stock")}).filter(([k, v]) => ${pick([`k !== ${n("text")}`, `v > ${n("num")}`])}))`, () => `(({ [${n("text")}]: gone, ...rest }) => rest)(${n("stock")})`, () => `Object.fromEntries(${n("lines")}.map(l => [l.sku, l.qty]))`, () => `tally(${n("lines")})`,
+        () => `(() => { const ${x} = { ...${n("stock")} }; ${pick([`${x}[${n("text")}] = ${n("num")};`, `delete ${x}[${n("text")}];`, `for (const l of ${n("lines")}) ${x}[l.sku] = l.at;`, `if (${n("bool")}) delete ${x}.a;`, `for (const k of ${n("texts")}) { if (k in ${x}) delete ${x}[k]; else ${x}[k] = 1; }`])} return ${x}; })()`,
+        () => `(() => { const ${x} = new Map(${pick(["", `Object.entries(${n("stock")})`])}); for (const l of ${n("lines")}) ${pick([`${x}.set(l.sku, (${x}.get(l.sku) ?? 0) + l.qty)`, `${x}.delete(l.sku)`, `{ if (!${x}.has(l.sku)) ${x}.set(l.sku, l.at); }`])}; return Object.fromEntries(${x}); })()`])();
+      case "kind": return pick([() => `(${n("line")}?.kind ?? ${n("kind")})`, () => `(${n("text")}.startsWith("a") ? "draft" : "closed")`])();
+      case "price": return pick([() => `${n("price")}.plus(${n("price")})`, () => `${n("price")}.minus(${pick(["1", "'0.25'", n("price")])})`, () => `${n("price")}.times(${pick(["2", "'0.5'"])})`, () => `${n("price")}.toDecimalPlaces(${pick(["0", "1"])})`, () => `${n("price")}.abs()`])();
+      case "day": return pick([() => `${n("day")}.${pick(["add", "subtract"])}({ ${pick(["days", "months", "weeks"])}: ${pick(["1", "31", "s.n"])} })`])();
+    }
+  };
+  const written = (depth: number): string => `{ ...s, ${(["n:num", "name:text", "ids:ids", "tags:texts", "lines:lines", "stock:stock", "on:bool", "price:price", "day:day", "kind:kind"] as const).filter(() => chance(0.3)).map(item => { const [name, kind] = item.split(":") as [string, Kind]; return `${name}: ${of(kind, depth)}`; }).join(", ")} }`;
+  const answer = (depth: number): string => pick([() => `{ state: ${written(depth)} }`, () => `{ state: ${written(depth)} }`, () => `{ refused: \`no \${${of("text", depth)}}\` }`])();
+  const update = `(s, command) => { const { sku, by } = command; if (${of("bool", 2)}) return ${answer(2)}; for (const l of s.lines) { if (${pick(["l.sku === sku", "l.qty > by", of("bool", 1)])}) return ${answer(1)}; } return ${answer(2)}; }`;
+  return { update, law: `s => ${of("bool", 3)}` };
+}
