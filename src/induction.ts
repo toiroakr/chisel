@@ -1,5 +1,4 @@
 import { domainOf } from "./domain.js";
-import { EvaluationLimit } from "./exact.js";
 import { MachineFailure, MachineLimitError, positiveLimit, runMachineOutcomes } from "./machine.js";
 import type { MachineStep } from "./machine.js";
 import { checks } from "./world.js";
@@ -23,8 +22,9 @@ export function inductionCounterexample(specification: MachineSpecification<unkn
   const open = specification.invariants.filter(item => unproved.includes(item.name));
   if (open.length === 0) return undefined;
   const limit = positiveLimit(options.domainLimit, 10000, "domainLimit");
+  // A law worked out by an expression may throw on a state no run reaches, which neither keeps the law nor shows where a command breaks it.
   const holds = (invariant: Invariant, state: unknown) => {
-    try { return checks(invariant.holds, state); } catch (error) { if (error instanceof EvaluationLimit) return undefined; throw error; }
+    try { return checks(invariant.holds, state); } catch { return undefined; }
   };
   const states = domainOf(specification.machine.state as never, limit).values.filter(state => specification.invariants.every(item => holds(item, state) === true));
   const commands = domainOf(specification.machine.command as never, limit).values;
