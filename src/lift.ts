@@ -936,9 +936,10 @@ class Reader {
   // How many times each variable was given another value as a whole. What is changed in place is what it held before the right side, or the arguments, were worked out.
   private readonly rebound = new Map<Cell, number>();
   private standingStill<T>(name: string, env: Env, run: () => T): T {
-    const cell = this.cellOf(env, name)!, before = this.rebound.get(cell), answer = run();
+    const cell = this.owned(name, env), before = this.rebound.get(cell), answer = run();
     return this.rebound.get(cell) === before ? answer : this.refuse(`${name} changed in place while it is given another value`);
   }
+  private keyOf(target: Ast, env: Env, facts: Facts | undefined): unknown { return target.computed ? this.standingStill(target.object.name, env, () => this.eval(target.property, env, facts)) : target.property.name; }
   private grown(name: string, how: string, items: readonly unknown[], env: Env, facts: Facts | undefined): unknown {
     const cell = this.owned(name, env), list = this.gathered(this.store.get(cell), facts);
     this.give(cell, how === "push" ? items.reduce<unknown>((list, item) => this.over(this.gathered(list, facts), facts, (list, known) => this.appended(list, item, known)), list) : this.together([...items], list, facts));
@@ -961,7 +962,7 @@ class Reader {
   }
   private deleted(target: Ast, env: Env, facts: Facts | undefined): unknown {
     if (target.type !== "MemberExpression" || target.object.type !== "Identifier") return this.refuse("a field changed in place");
-    const key = target.computed ? this.eval(target.property, env, facts) : target.property.name;
+    const key = this.keyOf(target, env, facts);
     if (typeof key !== "string") return this.refuse("a field whose name is computed from the state, deleted");
     this.changedField(target.object.name, key, env, facts, (fields, key) => Object.fromEntries(Object.entries(fields).filter(([name]) => name !== key)));
     return true;
@@ -971,7 +972,7 @@ class Reader {
     const member = target.type === "MemberExpression" && target.object.type === "Identifier";
     if (target.type !== "Identifier" && !member) return this.refuse(target.type === "MemberExpression" ? "a field of a field changed in place" : "several variables given values at once");
     const cell = member ? this.owned(target.object.name, env) : this.cellOf(env, target.name) ?? this.refuse(`${target.name}, which is not declared in this function, given another value`);
-    const key = !member ? undefined : target.computed ? this.eval(target.property, env, facts) : target.property.name;
+    const key = !member ? undefined : this.keyOf(target, env, facts);
     const held = (known: Facts | undefined) => member ? this.read(this.store.get(cell), key, known) : this.store.get(cell);
     const given = (value: unknown, known: Facts | undefined): unknown => {
       if (!member) { this.give(cell, value); this.rebound.set(cell, (this.rebound.get(cell) ?? 0) + 1); } else this.changedField(target.object.name, key, env, known, (fields, name) => ({ ...fields, [name]: value }));

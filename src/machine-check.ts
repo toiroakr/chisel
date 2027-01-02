@@ -1,3 +1,4 @@
+import { allowSteps, STEP_LIMIT, stepLimitOf } from "./step-limit.js";
 import { externalWrites, type ExternalWrite } from "./external.js";
 import { domainOf } from "./domain.js";
 import { commandConstants, valuesWritten } from "./machine-constants.js";
@@ -1354,8 +1355,14 @@ function withMutants<State, Command>(specification: MachineSpecification<State, 
     mutants.push(assumes.length === 0 ? judgedAs : judgedAs.status === "gap" ? { ...judgedAs, reason: `${judgedAs.reason}; the changed source may also stop with an error, which is not searched for` }
       : judgedAs.status === "equivalent" ? { ...judgedAs, status: "undetermined", reason: "It reaches the same states, but the changed source may stop with an error, which is not searched for" } : judgedAs);
   } else {
-    const all = mutationsOf(specification.machine.recording ?? specification.machine.update);
-    mutants.push(...all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: withUpdate(specification.machine, mutation.update) }, mutation.description, options)));
+    const template = specification.machine.recording ?? specification.machine.update, all = mutationsOf(template), steps = stepLimitOf(template);
+    // The changed update may take as many steps as the one it was made of.
+    const changed = (update: unknown) => {
+      const machine = withUpdate(specification.machine, update);
+      if (steps !== STEP_LIMIT) for (const one of [machine.update, machine.recording]) allowSteps(one, steps);
+      return machine;
+    };
+    mutants.push(...all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: changed(mutation.update) }, mutation.description, options)));
     omitted = all.length - mutants.length;
   }
   return { ...report, mutants, ...omitted > 0 ? { mutantsOmitted: omitted } : {} };

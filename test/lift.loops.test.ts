@@ -60,6 +60,8 @@ describe("a loop, and a value changed in place, is read as it runs, or refused",
     // What is changed is what the variable held before the right side and the arguments were worked out.
     ["s => { let o = { a: 1 }; o.a = (() => { o = { a: 5 }; return s.n; })(); return o.a === 5; }", "refused"],
     ["s => { let out = []; out.push((() => { out = []; return s.n; })()); return out.length === 0; }", "refused"],
+    ["s => { let o = { a: 1 }; o[(() => { o = { a: 5 }; return 'a'; })()] = s.n; return o.a === 5; }", "refused"],
+    ["s => { let o = { a: 1 }; delete o[(() => { o = { a: 5 }; return 'a'; })()]; return o.a === 5 && s.on; }", "refused"],
     ["s => { const o = { a: 1, b: 1 }; o.a = o.b = s.n; return o.a === o.b; }", "read"],
     // What a reduce begins from is what it answers where there is nothing to walk.
     ["s => { const out = []; const all = s.log.reduce((l, k) => l, out); out.push('x'); return all.length === 1; }", "refused"],
