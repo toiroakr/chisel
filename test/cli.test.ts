@@ -513,10 +513,10 @@ export const specification = specifyMachine(machine, { events: { "one at most": 
     expect(text).toMatch(/reach three: reached \[("inc"|"reset"|,)+\]/);
     expect(text).toMatch(/reach three: reached .* \(entered in 1 of 1 runs\)/);
     expect(text).toContain("reach too far: undetermined (entered in 0 of 1 runs)");
-    // The state is too wide for the TLA+ engine, which says so instead of refusing the goals.
+    // The state is too wide to list, so the TLA+ engine reads the states the machine reaches, all of them: a goal none of them holds is not reached.
     const wide = await run(["model-check", file, "--engine", "tla"]);
     expect(wide.exitCode).toBe(1);
-    expect(stdoutOf(wide)).toMatch(/reach three: undetermined \(.*finite, exhaustively enumerated/);
+    expect(stdoutOf(wide)).toMatch(/reach three: reached .*\n\s*reach too far: unreached/);
   });
 
   it("refuses simulation options where they mean nothing", async () => {

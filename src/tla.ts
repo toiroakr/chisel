@@ -7,7 +7,7 @@ import { childrenOf, nodeOf } from "./model.js";
 import { externalWrites, type ExternalWrite } from "./external.js";
 import { isEffectRecord, positiveLimit } from "./machine.js";
 import { compareText } from "./text.js";
-import { validateFiniteInduction, validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
+import { listedStates, validateFiniteInduction, validateTranslation, VALIDATION_PAIR_LIMIT } from "./tla-validate.js";
 import type { TranslationMismatch, TranslationValidation } from "./tla-validate.js";
 import { checks } from "./world.js";
 import { EvaluationLimit } from "./exact.js";
@@ -85,15 +85,15 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   const maxCommands = options.maxCommands ?? 1000;
   if (!Number.isSafeInteger(limit) || limit < 1) throw new SpecificationError("domainLimit must be a positive safe integer");
   if (!Number.isSafeInteger(maxCommands) || maxCommands < 1) throw new SpecificationError("maxCommands must be a positive safe integer");
-  const states = domainOf(machine.state as never, limit);
   const commands = domainOf(machine.command as never, limit);
-  if (!states.exhaustive || !commands.exhaustive) {
-    throw new SpecificationError("TLA+ translation requires finite, exhaustively enumerated state and command schemas");
-  }
+  if (!commands.exhaustive) throw new SpecificationError("TLA+ translation requires a finite, exhaustively enumerated command schema");
   if (commands.values.length === 0) throw new SpecificationError("TLA+ translation requires at least one command");
   const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, false, true);
   const name = moduleName("", machine.name);
   const step = compiler.value(machine.update, new Map([["state", "s"], ["command", "c"]]), true);
+  // After the step, since a step TLA+ has no words for is refused before the machine is walked.
+  const states = listedStates(machine, commands.values as Command[], limit);
+  if (states === undefined) throw new SpecificationError(`TLA+ translation lists the states: the state schema holds more than domainLimit (${limit}), and so does what the machine reaches from its starts`);
   const properties = machine.invariants.map((invariant, index) => ({
     name: `Inv${index}`,
     formula: compiler.atTheState(() => compiler.condition(invariant.holds, new Map(), "state")),
@@ -125,7 +125,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     `Next == \\/ (\\E c \\in CommandDomain: /\\ pending = <<>> /\\ state' = Step(state, c).state /\\ pending' = Step(state, c).commands /\\ previous' = state /\\ depth' = 1${last("c")})`,
     `        \\/ (/\\ Len(pending) > 0 /\\ depth < MaxCommands /\\ state' = Step(state, Head(pending)).state /\\ pending' = Tail(pending) \\o Step(state, Head(pending)).commands /\\ previous' = state /\\ depth' = depth + 1${last("Head(pending)")})`,
   ];
-  const stateSet = set(states.values.map(value => compiler.stateValue(value)));
+  const stateSet = set(states.map(value => compiler.stateValue(value)));
   const commandSet = set(commands.values.map(value => compiler.commandValue(value)));
   const initial = set(machine.initial.map(value => compiler.stateValue(value)));
   const source = [
@@ -159,7 +159,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
     ...(stuck === undefined ? (stuckRead !== undefined && "refused" in stuckRead ? { refusedStuck: stuckRead.refused } : {})
       : { stuck: { config: configOf("INVARIANT Stuck"), quiet: configOf("INVARIANT Quiet") } }),
   } };
-  return { name, source, config, states: states.values.length, commands: commands.values.length, ...goals };
+  return { name, source, config, states: states.length, commands: commands.values.length, ...goals };
 }
 
 // What the checker says when it stops on a value it cannot take, in the terms of the machine.
@@ -830,13 +830,13 @@ export class Compiler {
       return shape.commands === undefined ? `[state |-> ${written}.state, commands |-> <<>>]` : written;
     }
     const node = nodeOf(value);
-    if (node?.kind === "choose") return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.value(node.yes, names, result, target)} ELSE ${this.value(node.no, names, result, target)})`;
+    if (node?.kind === "choose") return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.finding(node.condition, () => this.value(node.yes, names, result, target))} ELSE ${this.finding(node.condition, () => this.value(node.no, names, result, target), false)})`;
     if (node?.kind === "bind") {
       const data = isTerm(node.value) ? termData(node.value) : undefined;
       // A whole number or a boolean with no bound of its own, or a record of them, is one of its schema however it was worked out, a sum past the exact range being guarded where it is written.
       const worked = this.recordOfPlain(node.schema as AnySchema) && this.workedAs(node.value, node.schema as AnySchema, names);
       if (!worked && (data?.kind !== "position" || data.measure !== "value" || this.placed(data.path, names) !== node.schema || this.mayBeLeftOut(data.path))) {
-        throw new SpecificationError("TLA+ translation cannot preserve bind schema validation");
+        throw new SpecificationError(holdsRational(node.schema as AnySchema) ? "TLA+ translation cannot write a rational: TLA+ has whole numbers only. Check the machine with checkMachine" : "TLA+ translation cannot preserve bind schema validation");
       }
       const local = `local${this.next++}`;
       const bound = this.value(node.value, names, false, node.schema as AnySchema);
@@ -1012,10 +1012,19 @@ export class Compiler {
         : result
         ? key === "state" ? this.stateSchema : key === "commands" ? arrayOf(this.commandSchema) : undefined
         : fieldTarget(target, key, value as Record<string, unknown>);
+      // A field that may be left out is one of the fields only where its choices answer a value; the others read alike.
+      const open = effect || result ? [] : fields.filter(([key, child]) => targetOf(key)?.kind === "optional" && mayAnswerNone(child));
+      if (open.length > 0) {
+        const held = fields.filter(field => !open.includes(field)), key = `field${this.next++}`;
+        const domain = [...held.length > 0 ? [set(held.map(([field]) => JSON.stringify(field)))] : [], ...open.map(([field, child]) => `(IF ${this.answersOne(child, names)} THEN {${JSON.stringify(field)}} ELSE {})`)];
+        return `[${key} \\in (${domain.join(" \\cup ")}) |-> CASE ${fields.map(([field, child]) => `${key} = ${JSON.stringify(field)} -> ${this.valueOrNone(child, names, targetOf(field))}`).join(" [] ")}]`;
+      }
       if (fields.every(([key]) => isIdentifier(key))) return `[${fields.map(([key, child]) => `${key} |-> ${this.value(child, names, false, targetOf(key))}`).join(", ")}]`;
       const key = `field${this.next++}`;
       return `[${key} \\in ${set(fields.map(([field]) => JSON.stringify(field)))} |-> CASE ${fields.map(([field, child]) => `${key} = ${JSON.stringify(field)} -> ${this.value(child, names, false, targetOf(field))}`).join(" [] ")}]`;
     }
+    // An update read off a function answers nothing past the last case of its command. TypeScript refuses the step there, and TLC meets an empty CHOOSE.
+    if (value === undefined && result) return "(CHOOSE refused \\in {} : TRUE)";
     throw new SpecificationError(`TLA+ translation cannot represent ${String(value)}`);
   }
 
@@ -1054,15 +1063,16 @@ export class Compiler {
   }
   // The fields of a local a choice around what is read has found there.
   private there: ReadonlySet<string> = new Set();
-  private finding<T>(condition: unknown, read: () => T): T {
+  private finding<T>(condition: unknown, read: () => T, holds = true): T {
     const outer = this.there, found = new Set(outer);
-    const learn = (rule: Rule): void => {
-      if (rule.kind === "and") rule.rules.forEach(learn);
-      if (rule.kind !== "relation" || rule.relation !== "hasKey" || typeof rule.other !== "string" || !isTerm(rule.subject)) return;
+    const learn = (rule: Rule, holds: boolean): void => {
+      if (rule.kind === (holds ? "and" : "or")) rule.rules.forEach(part => learn(part, holds));
+      if (rule.kind === "not") learn(rule.rule, !holds);
+      if (!holds || rule.kind !== "relation" || rule.relation !== "hasKey" || typeof rule.other !== "string" || !isTerm(rule.subject)) return;
       const data = termData(rule.subject);
       if (data.kind === "position" && data.measure === "value") found.add(JSON.stringify([...data.path, rule.other]));
     };
-    learn(condition as Rule);
+    learn(condition as Rule, holds);
     this.there = found;
     try { return read(); } finally { this.there = outer; }
   }
@@ -1256,16 +1266,33 @@ export class Compiler {
     return schema?.kind === "literal" && Number.isSafeInteger((schema as unknown as { value: unknown }).value);
   }
 
-  // An integer, a boolean or one of a few names, or a list or an object of such. What its own rules may refuse is left to `workedAs`.
+  // An integer, a boolean, one of a few names or one written value, or a list or an object of such. What its own rules may refuse is left to `workedAs`.
   private recordOfPlain(schema: AnySchema): boolean {
     if (schema.kind === "array") return this.recordOfPlain((schema as ArraySchema<unknown>).element as AnySchema);
-    return schema.kind === "integer" || schema.kind === "boolean" || schema.kind === "enum" || schema.kind === "object" && Object.values((schema as ObjectSchema<ObjectShape>).shape).every(field => this.recordOfPlain(carriedBy(field as AnySchema)));
+    return schema.kind === "integer" || schema.kind === "boolean" || schema.kind === "enum" || literalOf(schema) !== undefined || schema.kind === "object" && Object.values((schema as ObjectSchema<ObjectShape>).shape).every(field => this.recordOfPlain(carriedBy(field as AnySchema)));
+  }
+
+  // What a field that may be left out holds, where a choice may leave it out: whether it is there, and its value, which is not read where it is not.
+  private answersOne(value: unknown, names: Names): string {
+    const node = nodeOf(value);
+    if (node?.kind !== "choose" || !mayAnswerNone(value)) return value === undefined ? "FALSE" : "TRUE";
+    return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.finding(node.condition, () => this.answersOne(node.yes, names))} ELSE ${this.finding(node.condition, () => this.answersOne(node.no, names), false)})`;
+  }
+  private valueOrNone(value: unknown, names: Names, target: AnySchema | undefined): string {
+    const node = nodeOf(value);
+    if (node?.kind !== "choose" || !mayAnswerNone(value)) return value === undefined ? "0" : this.value(value, names, false, target);
+    return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.finding(node.condition, () => this.valueOrNone(node.yes, names, target))} ELSE ${this.finding(node.condition, () => this.valueOrNone(node.no, names, target), false)})`;
+  }
+  private workedOrNone(value: unknown, schema: AnySchema, names: Names): boolean {
+    const node = nodeOf(value);
+    if (schema.kind !== "optional" || !mayAnswerNone(value)) return this.workedAs(value, carriedBy(schema), names);
+    return node?.kind !== "choose" || this.finding(node.condition, () => this.workedOrNone(node.yes, schema, names)) && this.finding(node.condition, () => this.workedOrNone(node.no, schema, names), false);
   }
 
   // Whether a value is one of such a schema however its choices turn out.
   private workedAs(value: unknown, schema: AnySchema, names: Names): boolean {
     const node = nodeOf(value);
-    if (node?.kind === "choose") return this.finding(node.condition, () => this.workedAs(node.yes, schema, names)) && this.workedAs(node.no, schema, names);
+    if (node?.kind === "choose") return this.finding(node.condition, () => this.workedAs(node.yes, schema, names)) && this.finding(node.condition, () => this.workedAs(node.no, schema, names), false);
     if (node?.kind === "fold" && (node.output === schema || this.goesInto(node.output as AnySchema, schema))) return true;
     if (node?.kind === "map") return schema.kind === "array" && schema.invariants.length === 0 && this.goesInto(node.output as AnySchema, (schema as ArraySchema<unknown>).element as AnySchema);
     if (node?.kind === "bind") {
@@ -1280,6 +1307,7 @@ export class Compiler {
       const data = termData(value), held = data.kind === "position" && data.measure === "value" ? this.schemaRead(data.path, names) : undefined;
       return held !== undefined && this.neverAbsent(value, names) && this.goesInto(carriedBy(held), schema);
     }
+    if (schema.kind === "literal") return value === literalOf(schema);
     if (schema.kind === "enum") return typeof value === "string" && (schema as EnumSchema<string>).values.includes(value);
     if (schema.kind === "array") {
       const { element } = schema as ArraySchema<unknown>;
@@ -1288,13 +1316,15 @@ export class Compiler {
     }
     if (node !== undefined || typeof value !== "object" || value === null || Array.isArray(value)) return false;
     const { shape } = schema as ObjectSchema<ObjectShape>, keys = Object.keys(value);
-    return Object.keys(shape).every(key => Object.hasOwn(value, key) || shape[key]!.kind === "optional") && keys.every(key => Object.hasOwn(shape, key) && this.workedAs((value as Record<string, unknown>)[key], carriedBy(shape[key] as AnySchema), names));
+    return Object.keys(shape).every(key => Object.hasOwn(value, key) || shape[key]!.kind === "optional") && keys.every(key => Object.hasOwn(shape, key) && this.workedOrNone((value as Record<string, unknown>)[key], shape[key] as AnySchema, names));
   }
 
   // Whether every value of one schema is one of another, which refuses none of its kind, and is parsed by it as it is.
   private goesInto(from: AnySchema, to: AnySchema): boolean {
-    if (from.kind !== to.kind) return false;
     if (from === to) return true;
+    const one = literalOf(from);
+    if (one !== undefined && to.invariants.length === 0) return to.kind === "literal" ? one === literalOf(to) : to.kind === "enum" ? (to as EnumSchema<string>).values.includes(one as string) : to.kind === (typeof one === "number" ? "integer" : typeof one);
+    if (from.kind !== to.kind) return false;
     if (to.invariants.length > 0) return false;
     if (to.kind === "enum") return (from as EnumSchema<string>).values.every(value => (to as EnumSchema<string>).values.includes(value));
     if (to.kind === "array") return this.goesInto((from as ArraySchema<unknown>).element as AnySchema, (to as ArraySchema<unknown>).element as AnySchema);
@@ -1323,9 +1353,12 @@ export class Compiler {
   private mayBeLeftOut(path: readonly string[]): boolean {
     const rooted = !this.atState && (path[0] === "state" || path[0] === "command");
     let schema: AnySchema | undefined = rooted ? (path[0] === "state" ? this.stateSchema : this.commandSchema) : this.atState ? this.stateSchema : undefined;
-    for (const key of rooted ? path.slice(1) : path) {
+    for (const [index, key] of path.entries()) {
+      if (rooted && index === 0) continue;
       if (schema?.kind === "optional") return true;
       schema = schema?.kind === "object" ? (schema as ObjectSchema<ObjectShape>).shape[key] : undefined;
+      // A choice around what is read may have found it there.
+      if (schema?.kind === "optional" && this.there.has(JSON.stringify(path.slice(0, index + 1)))) schema = carriedBy(schema);
     }
     return schema?.kind === "optional";
   }
@@ -1766,6 +1799,23 @@ function mayHoldNoField(schema: AnySchema | undefined): boolean {
   if (inner?.kind !== "object") return false;
   const fields = Object.values((inner as ObjectSchema<ObjectShape>).shape) as AnySchema[];
   return fields.length > 0 && fields.every(field => field.kind === "optional");
+}
+
+// The one value of a literal schema that TLA+ writes as TypeScript holds it: a text, a truth or a whole number.
+function literalOf(schema: AnySchema): string | boolean | number | undefined {
+  const value = schema.kind === "literal" ? (schema as unknown as { value: unknown }).value : undefined;
+  return typeof value === "string" || typeof value === "boolean" || typeof value === "number" && Number.isSafeInteger(value) && !Object.is(value, -0) ? value : undefined;
+}
+
+function holdsRational(schema: AnySchema): boolean {
+  return schema.kind === "rational" || schema.kind === "array" && holdsRational((schema as ArraySchema<unknown>).element as AnySchema)
+    || schema.kind === "optional" && holdsRational(carriedBy(schema)) || fieldsUnder(schema).some(shape => Object.values(shape).some(field => holdsRational(field as AnySchema)));
+}
+
+// Whether a value written for a field is none, or a choice that may come to none.
+function mayAnswerNone(value: unknown): boolean {
+  const node = nodeOf(value);
+  return value === undefined || node?.kind === "choose" && (mayAnswerNone(node.yes) || mayAnswerNone(node.no));
 }
 
 // The shapes of the fields under each name an object, a sum's cases or a record hold.

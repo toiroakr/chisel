@@ -1,3 +1,5 @@
+import { sharedValues } from "./tla-shared.js";
+
 // Read the result file, not the package's pre-parsed result: JSON.parse without
 // source tokens silently rounds integers outside JavaScript's safe range.
 type Value = boolean | number | bigint | string | Value[] | { [key: string]: Value };
@@ -34,7 +36,7 @@ export async function check(options: { source: string; config: string; onPrint?:
   if (!name) throw new Error("Missing TLA+ module name");
   // Strict arithmetic is needed even for signed 64-bit fields: scaled
   // decimal multiplication can need wider intermediate results.
-  const result = await execute(name, options.source, options.config);
+  const result = await execute(name, sharedValues(options.source), options.config);
   const bytes = result.bytes;
   const raw = bytes && JSON.parse(new TextDecoder().decode(bytes), (_key: string, value: unknown, context?: { source?: string }) => {
     if (typeof value !== "number" || Number.isSafeInteger(value)) return value;

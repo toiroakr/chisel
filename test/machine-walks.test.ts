@@ -51,6 +51,32 @@ describe("walks of a compiled law", () => {
     }
   });
 
+  it("answer alike however often and in whatever order the states come, where one walk is written in many places", () => {
+    const over = (bound: number, then: unknown) => (s: any) => c.bind(c.rational(), total(s.rows), (sum: any) => c.choose(sum.$gt(q(bound)), then, false));
+    const law = invariant<any>("law", (s: any) => c.choose(s.few.$length().$eq(0), over(0, true)(s), c.bind(Rows, c.fold(Row, Rows, s.rows, [], (kept: any, row: any) => c.choose(row.amount.$eq(q(0)), kept, c.append(kept, row))),
+      (kept: any) => c.bind(c.rational(), total(kept), (sum: any) => c.choose(sum.$gt(q(0)), over(0, over(-1, true)(s))(s), over(-1, true)(s)))))).holds;
+    const compiled = lawOf(law, {}, State)!;
+    for (const state of [0, 1, 1, 2, 1, 3, 3, 0, 2, 2, 1, 0].map(index => states[index]!)) expect(compiled(state)).toBe(answers(law, state));
+  });
+
+  it("tell apart walks that differ in a zero's sign, a schema or the walk they stand in", () => {
+    const list = (seed: number, then: unknown) => (s: any) => c.bind(c.array(c.int()), c.fold(Row, c.array(c.int()), s.rows, [seed], (kept: any, row: any) => c.append(kept, row.id)), (made: any) => c.choose(made.$includes(0), then, false));
+    const nested = (wanted: number) => (s: any) => c.bind(c.int(), c.fold(Row, c.int(), s.rows, 0, (n: any, row: any) => c.fold(Row, c.int(), s.rows, n, (m: any, other: any) => c.choose(other.id.$eq(row.id), c.arithmetic("add", m, 1), m))), (n: any) => n.$eq(wanted));
+    const law = (wanted: number) => invariant<any>("law", (s: any) => c.choose(s.few.$length().$gt(0), list(0, nested(wanted)(s))(s), list(-0, true)(s))).holds;
+    for (const wanted of [0, 2, 3]) { const compiled = lawOf(law(wanted), {}, State)!; for (const state of states) expect(compiled(state)).toBe(answers(law(wanted), state)); }
+  });
+
+  it("charge a walk worked out once as often as it is written", () => {
+    const counted = (s: any, then: (n: any) => any) => c.bind(c.int(), c.fold(Row, c.int(), s.rows, 0, (n: any, row: any) => c.choose(row.id.$eq(0), n, c.choose(row.id.$eq(1), c.arithmetic("add", n, 1), n))), then);
+    const law = invariant<any>("law", (s: any) => counted(s, (a: any) => counted(s, (b: any) => a.$eq(b)))).holds;
+    const compiled = lawOf(law, {}, State)!, of = (length: number) => ({ ...states[0]!, rows: Array.from({ length }, () => ({ id: 0, amount: q(0) })) });
+    const held = (length: number) => { try { return checks(law, of(length)); } catch { return undefined; } };
+    // The longest list the budget is enough for when both walks are charged; one walk alone reaches about twice as far.
+    const longest = 24_997;
+    expect([held(longest), held(longest + 1)]).toStrictEqual([true, undefined]);
+    expect([compiled(of(longest)), compiled(of(longest + 1))]).toStrictEqual([true, undefined]);
+  });
+
   // The longest list of each id the budget is enough for: an id settled by a later choice takes more steps for each row.
   it.each([[0, 49997], [1, 19998], [2, 33331]])("run out of the budget on the element the general reading does, over rows of id %i", (id, longest) => {
     const law = invariant<any>("law", (s: any) => c.bind(c.int(), c.fold(Row, c.int(), s.rows, 0, (n: any, row: any) => c.choose(row.id.$eq(0), n, c.choose(row.id.$eq(1), c.arithmetic("add", n, 1), n))), (n: any) => n.$gte(0))).holds;
@@ -78,6 +104,25 @@ describe("a bind of a place that holds no value", () => {
   it("breaks the machine in a search as in a run", () => {
     expect(() => c.runMachine(machine, { on: true, doc: { is: "none" } }, "go")).toThrow("Invalid local construction");
     expect(checkMachine(specifyMachine(machine, {}))).toMatchObject({ status: "broken", counterexample: { reason: "Invalid local construction: $: Expected an integer" } });
+  });
+});
+
+describe("a copy of a schema given a parser of its own", () => {
+  const N = c.int(), Bad = { ...N, parse: (value: any, path = "$") => value === 1 ? { success: false as const, issues: [{ path, message: "no ones" }] } : N.parse(value, path) };
+  const S = c.object({ xs: c.array(N) }), Optional = c.object({ xs: c.array(Bad as any).optional() });
+  it.each([
+    ["after the schema it was copied from", (s: any) => c.bind(N, s.xs.$at(0), () => c.bind(Bad as any, s.xs.$at(0), () => true))],
+    ["in a field that may be left out", (s: any) => c.bind(Optional, { xs: s.xs } as any, () => true)],
+    ["in such a field of a whole value", (s: any) => c.bind(Optional, s, () => true)],
+    ["in a field that is always there", (s: any) => c.bind(c.object({ xs: c.array(Bad as any) }), s, () => true)],
+  ])("is asked %s", (_name, build) => {
+    const law = invariant<any>("law", build as any).holds, compiled = lawOf(law, {}, S)!;
+    expect([compiled({ xs: [2] }), compiled({ xs: [1] })]).toStrictEqual([true, undefined]);
+    expect(() => checks(law, { xs: [1] })).toThrow("no ones");
+  });
+  it("is no proof of its kind where it is the source", () => {
+    const loose = { ...N, parse: (value: unknown) => ({ success: true as const, value }) };
+    expect(fits({ schema: loose } as any, c.int())).toBe(false);
   });
 });
 
