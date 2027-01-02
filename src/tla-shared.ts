@@ -23,9 +23,9 @@ export function sharedValues(source: string): string {
     if (group.open !== "" && token === ENDS[group.open]) {
       stack.pop();
       const outer = stack.at(-1)!;
-      if (!group.closed) { outer.closed = false; outer.parts.push(...group.parts); continue; }
+      if (!group.closed) { outer.closed = false; for (const part of group.parts) outer.parts.push(part); continue; }
       // A list, or a record; what stands in brackets without a field is where a value is read.
-      if (token === "]" ? !group.parts.includes("|->") : token !== ">>" || group.parts.length < 4) { outer.parts.push(...group.parts); continue; }
+      if (token === "]" ? !group.parts.includes("|->") : token !== ">>" || group.parts.length < 4) { for (const part of group.parts) outer.parts.push(part); continue; }
       const key = group.parts.map(part => typeof part === "string" ? part : `\u0000${part.id}\u0000`).join("");
       let value = values.get(key);
       if (value === undefined) { values.set(key, value = { parts: group.parts, id: values.size, uses: 0 }); order.push(value); }

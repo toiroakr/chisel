@@ -107,6 +107,25 @@ describe("a bind of a place that holds no value", () => {
   });
 });
 
+describe("a copy of a schema given a parser of its own", () => {
+  const N = c.int(), Bad = { ...N, parse: (value: any, path = "$") => value === 1 ? { success: false as const, issues: [{ path, message: "no ones" }] } : N.parse(value, path) };
+  const S = c.object({ xs: c.array(N) }), Optional = c.object({ xs: c.array(Bad as any).optional() });
+  it.each([
+    ["after the schema it was copied from", (s: any) => c.bind(N, s.xs.$at(0), () => c.bind(Bad as any, s.xs.$at(0), () => true))],
+    ["in a field that may be left out", (s: any) => c.bind(Optional, { xs: s.xs } as any, () => true)],
+    ["in such a field of a whole value", (s: any) => c.bind(Optional, s, () => true)],
+    ["in a field that is always there", (s: any) => c.bind(c.object({ xs: c.array(Bad as any) }), s, () => true)],
+  ])("is asked %s", (_name, build) => {
+    const law = invariant<any>("law", build as any).holds, compiled = lawOf(law, {}, S)!;
+    expect([compiled({ xs: [2] }), compiled({ xs: [1] })]).toStrictEqual([true, undefined]);
+    expect(() => checks(law, { xs: [1] })).toThrow("no ones");
+  });
+  it("is no proof of its kind where it is the source", () => {
+    const loose = { ...N, parse: (value: unknown) => ({ success: true as const, value }) };
+    expect(fits({ schema: loose } as any, c.int())).toBe(false);
+  });
+});
+
 describe("what the search reads ahead of a run", () => {
   it("takes a sum for each case whose name reads the same", () => {
     // Two names a sum tells apart and a comparison does not: the first case's body is entered by a value of the second.

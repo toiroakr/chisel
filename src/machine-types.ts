@@ -2,6 +2,7 @@
 // A type is given only where the value is certainly there, so a place that may be left out, or an element an index may miss, has none.
 import { DATA } from "./data.js";
 import { deepEqual } from "./equal.js";
+import { PARSER } from "./schema.js";
 import type { ObjectShape, Schema } from "./schema.js";
 
 type AnySchema = Schema<unknown>;
@@ -81,6 +82,10 @@ export function narrowed(type: Type, key: string, tag: string, held: boolean): T
 export const schemaIs = (type: Type, schema: AnySchema): boolean => "schema" in type && type.schema === schema;
 
 const invariantsOf = (schema: AnySchema): readonly unknown[] | undefined => (schema as Shaped).invariants;
+// Whether a schema parses with the parser it was made with, and not with one a copy of it was given.
+const ownParser = (schema: AnySchema): boolean => invariantsOf(schema) !== undefined && (schema.parse as { [PARSER]?: unknown })[PARSER] === invariantsOf(schema);
+// Whether a schema does what its kind says and no more: an invariant is read of the value, and one made by `data` or given another parser may do anything.
+export const plainSchema = (schema: AnySchema): boolean => invariantsOf(schema)?.length === 0 && !(DATA in schema) && ownParser(schema);
 const included = new WeakMap<AnySchema, WeakMap<AnySchema, boolean>>();
 
 // Whether `schema` answers every value of the type as it is. False where it does not follow from the types alone.
@@ -91,8 +96,7 @@ export function fits(type: Type, schema: AnySchema): boolean {
     const result = schema.parse(type.value);
     return result.success && deepEqual(result.value, type.value);
   }
-  // An invariant is read of the value, and a schema made by `data` or without the invariants listed may do more than its kind says.
-  if (invariantsOf(schema)?.length !== 0 || DATA in schema) return false;
+  if (!plainSchema(schema)) return false;
   const target = schema as Shaped;
   if ("kind" in type) return target.kind === type.kind || (type.kind === "integer" && target.kind === "number");
   if ("list" in type) return target.kind === "array" && type.list !== undefined && fits(type.list, target.element!);
@@ -114,7 +118,7 @@ function fieldsFit(fields: ReadonlyMap<string, Type>, target: Shaped): boolean {
   return tags.length > 0 && tags.every(item => {
     if (!("value" in item) || typeof item.value !== "string" || !Object.hasOwn(target.variants!, item.value)) return false;
     const variant = target.variants![item.value] as Shaped;
-    if (variant.kind !== "object" || invariantsOf(variant)?.length !== 0 || DATA in variant || Object.hasOwn(variant.shape!, target.discriminant!)) return false;
+    if (variant.kind !== "object" || !plainSchema(variant) || Object.hasOwn(variant.shape!, target.discriminant!)) return false;
     return shapeFits(key => fields.get(key), [...fields.keys()].filter(key => key !== target.discriminant), variant.shape!);
   });
 }
@@ -128,12 +132,14 @@ const shapeFits = (at: (key: string) => Type | undefined, keys: readonly string[
   });
 // What an optional without rules of its own holds.
 const heldBy = (schema: AnySchema): AnySchema | undefined => {
-  const inner = invariantsOf(schema)?.length === 0 && !(DATA in schema) ? (schema as unknown as { readonly schema: AnySchema }).schema : undefined;
+  const inner = plainSchema(schema) ? (schema as unknown as { readonly schema: AnySchema }).schema : undefined;
   return inner?.kind === "optional" ? undefined : inner;
 };
 
 function includes(source: AnySchema, schema: AnySchema, tags: readonly string[]): boolean {
   const from = source as Shaped, to = schema as Shaped;
+  // What another parser answers need not be a value of the kind.
+  if (!(DATA in source) && !ownParser(source)) return false;
   if (from.kind !== to.kind) return from.kind === "integer" && to.kind === "number" || from.kind === "enum" && to.kind === "string";
   switch (from.kind) {
     case "boolean": case "integer": case "number": case "rational": case "int64": case "string": return true;

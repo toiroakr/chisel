@@ -52,7 +52,7 @@ describe("an inductive proof of a transition that pairs the entries of a record 
   }, 60_000);
 
   it("checks a record over the states that are reached: TLC cannot enumerate its keys", async () => {
-    const declaration = c.machine("record finite", { state: State, command: Command, initial: [{ items: { a: { n: 1 } } }], update: state => ({ state }) });
+    const declaration = c.machine("record finite", { state: State, command: c.boolean(), initial: [{ items: { a: { n: 1 } } }], update: state => ({ state }) });
     expect(await v.checkMachineTla(v.specifyMachine(declaration, { transitions: [neverLowers] }))).toMatchObject({ status: "held", states: 2 });
   }, 60_000);
 });

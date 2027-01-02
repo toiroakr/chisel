@@ -75,6 +75,10 @@ describe("values named once for the checker", () => {
     expect(shared).toContain("<<x, y>>");
     expect(shared).toContain("[1, 3]");
   });
+  it("takes a group of any length", () => {
+    const long = ["CONSTANT Null", `A == <<${Array.from({ length: 200_000 }, (_, index) => `x${index}`).join(", ")}>>`, `B == [${"p, ".repeat(200_000)}p]`].join("\n");
+    expect(sharedValues(long)).toContain("x199999>>");
+  });
   it("leaves a short module, and one with names like its own, as they are", () => {
     expect(sharedValues("CONSTANT Null\nA == <<1, 2>>")).toBe("CONSTANT Null\nA == <<1, 2>>");
     const taken = source.replace("F(x", "Shared0(x");

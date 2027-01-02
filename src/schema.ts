@@ -248,6 +248,10 @@ type SchemaCore<S extends AnySchema> = Omit<
 
 const ORDERED_KINDS = new Set(["int64", "rational", "number", "integer", "decimal", "instant", "date", "time", "datetime", "jsDate"]);
 
+// What a parser made here is told by, holding the invariants it reads: a copy of a schema given a parser of its own does not parse as its kind says.
+// Symbol.for, since the CLI loads a specification in another module graph.
+export const PARSER = Symbol.for("chisel.parser");
+
 function refinable<S extends AnySchema>(core: SchemaCore<S>, invariants: readonly Rule[] = []): S {
   const schema = {
     ...core,
@@ -320,6 +324,7 @@ function refinable<S extends AnySchema>(core: SchemaCore<S>, invariants: readonl
       length: bounded((v, length) => v.$length().$eq(length)),
     });
   }
+  (schema.parse as { [PARSER]?: unknown })[PARSER] = invariants;
   return schema as unknown as S;
 }
 

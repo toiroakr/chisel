@@ -2,7 +2,7 @@
 // and what is left reads the state alone. A search asks every command of every state, and most answer "leave the state as it is" after a comparison or two.
 // Anything this does not read (a call, a quantity that is no safe integer, a value that fails its schema) answers `undefined`, and the search then runs
 // the command as `runMachine` does, which also words every error and every law a step breaks.
-import { DATA, snapshotValue } from "./data.js";
+import { snapshotValue } from "./data.js";
 import { Rational } from "./exact.js";
 import { atom, childrenOf, nodeOf, operate, evaluate } from "./model.js";
 import { compared, orderOf } from "./machine-fast.js";
@@ -10,7 +10,7 @@ import { fieldOf, isTerm, measured, relationHolds, termData } from "./rule.js";
 import type { LinearTermData, Measure, PositionTermData, Rule, TermData } from "./rule.js";
 import { int, rational } from "./schema.js";
 import type { Schema } from "./schema.js";
-import { elementType, eitherOf, fieldType, fits, narrowed, schemaIs } from "./machine-types.js";
+import { elementType, eitherOf, fieldType, fits, narrowed, plainSchema, schemaIs } from "./machine-types.js";
 import type { Type } from "./machine-types.js";
 import { stepLimitOf } from "./step-limit.js";
 
@@ -463,8 +463,8 @@ function constantKey(value: unknown): string {
 }
 function schemaKey(schema: AnySchema): string {
   return itself(schema, () => {
-    const { kind, invariants, element, shape, schema: inner, values, value, scale, discriminant, variants } = schema as Any;
-    if (invariants?.length !== 0 || DATA in schema) return `#${++named}`;
+    const { kind, element, shape, schema: inner, values, value, scale, discriminant, variants } = schema as Any;
+    if (!plainSchema(schema)) return `#${++named}`;
     switch (kind) {
       case "boolean": case "integer": case "number": case "rational": case "int64": case "string": return kind;
       case "decimal": return `decimal ${scale}`;
