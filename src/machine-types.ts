@@ -2,6 +2,7 @@
 // A type is given only where the value is certainly there, so a place that may be left out, or an element an index may miss, has none.
 import { DATA } from "./data.js";
 import { deepEqual } from "./equal.js";
+import { isRational } from "./exact.js";
 import { PARSER } from "./schema.js";
 import type { ObjectShape, Schema } from "./schema.js";
 
@@ -14,7 +15,9 @@ export type Type =
   | { readonly fields: ReadonlyMap<string, Type> }
   // A list whose elements are all of the type; of no type where it holds none.
   | { readonly list: Type | undefined }
-  | { readonly either: readonly Type[] };
+  | { readonly either: readonly Type[] }
+  // The same with more known of one of its fields.
+  | { readonly of: Type; readonly key: string; readonly is: Type };
 type Shaped = AnySchema & { readonly invariants?: readonly unknown[]; readonly shape?: ObjectShape; readonly variants?: Readonly<Record<string, AnySchema>>; readonly variantTags?: readonly string[];
   readonly discriminant?: string; readonly element?: AnySchema; readonly values?: readonly string[]; readonly scale?: number; readonly value?: unknown };
 
@@ -48,6 +51,7 @@ const fieldOfShape = (schema: AnySchema | undefined, key: string): Type | undefi
 
 export function fieldType(type: Type | undefined, key: string): Type | undefined {
   if (type === undefined) return undefined;
+  if ("of" in type) return key === type.key ? type.is : fieldType(type.of, key);
   if ("either" in type) return eitherOf(type.either.map(item => fieldType(item, key)));
   if ("fields" in type) return type.fields.get(key);
   if ("value" in type) {
@@ -63,6 +67,7 @@ export function fieldType(type: Type | undefined, key: string): Type | undefined
 
 export function elementType(type: Type | undefined): Type | undefined {
   if (type === undefined) return undefined;
+  if ("of" in type) return elementType(type.of);
   if ("list" in type) return type.list;
   // A list that holds no element says nothing of the elements of the others.
   if ("either" in type) return eitherOf(type.either.filter(item => !isEmpty(item)).map(elementType));
@@ -79,7 +84,45 @@ export function narrowed(type: Type, key: string, tag: string, held: boolean): T
   return { schema: type.schema, tags: tagsOf(type).filter(other => (other.normalize("NFC") === name) === held) };
 }
 
-export const schemaIs = (type: Type, schema: AnySchema): boolean => "schema" in type && type.schema === schema;
+// The same of the sum a path of fields leads to.
+export function narrowedAt(type: Type, [key, ...rest]: readonly string[], tag: string, held: boolean): Type | undefined {
+  if (key === undefined) return undefined;
+  if (rest.length === 0) {
+    if (!("of" in type)) return narrowed(type, key, tag, held);
+    const of = narrowed(baseOf(type), key, tag, held);
+    return of === undefined ? undefined : over(type, of);
+  }
+  const inner = fieldType(type, key), is = inner === undefined ? undefined : narrowedAt(inner, rest, tag, held);
+  return is === undefined ? undefined : { of: type, key, is };
+}
+// The type where the optional field a path leads to is known to be there.
+export function presentAt(type: Type, [key, ...rest]: readonly string[]): Type | undefined {
+  if (key === undefined) return undefined;
+  const inner = fieldType(type, key), is = rest.length > 0 ? inner === undefined ? undefined : presentAt(inner, rest) : inner === undefined ? optionalType(type, key) : undefined;
+  return is === undefined ? undefined : { of: type, key, is };
+}
+// What an optional field holds where it is there; of a sum, in the cases that declare it, which are the ones it is there in.
+function optionalType(type: Type, key: string): Type | undefined {
+  if ("of" in type) return optionalType(type.of, key);
+  if ("either" in type) return withKey(type.either.map(item => "fields" in item && !item.fields.has(key) ? NEVER : fieldType(item, key) ?? optionalType(item, key)));
+  if (!("schema" in type)) return undefined;
+  const { kind, shape, variants } = type.schema as Shaped;
+  const held = (shape: ObjectShape | undefined): Type | undefined => {
+    if (shape === undefined || !Object.hasOwn(shape, key)) return NEVER;
+    const field = shape[key] as AnySchema, inner = field.kind === "optional" ? heldBy(field) : field;
+    return inner === undefined ? undefined : { schema: inner };
+  };
+  return kind === "object" ? withKey([held(shape)]) : kind === "variants" ? withKey(tagsOf(type).map(tag => held((variants![tag] as Shaped).shape))) : undefined;
+}
+const NEVER: Type = { either: [] };
+const withKey = (types: readonly (Type | undefined)[]): Type | undefined => {
+  const all = eitherOf(types);
+  return all === undefined || "either" in all && all.either.length === 0 ? undefined : all;
+};
+const baseOf = (type: Type): Type => "of" in type ? baseOf(type.of) : type;
+const over = (type: Type, base: Type): Type => "of" in type ? { ...type, of: over(type.of, base) } : base;
+
+export const schemaIs = (type: Type, schema: AnySchema): boolean => "of" in type ? schemaIs(type.of, schema) : "schema" in type && type.schema === schema;
 
 const invariantsOf = (schema: AnySchema): readonly unknown[] | undefined => (schema as Shaped).invariants;
 // Whether a schema parses with the parser it was made with, and not with one a copy of it was given.
@@ -91,6 +134,7 @@ const included = new WeakMap<AnySchema, WeakMap<AnySchema, boolean>>();
 // Whether `schema` answers every value of the type as it is. False where it does not follow from the types alone.
 export function fits(type: Type, schema: AnySchema): boolean {
   if (schemaIs(type, schema)) return true;
+  if ("of" in type) return fits(type.of, schema);
   if ("either" in type) return type.either.length > 0 && type.either.every(item => fits(item, schema));
   if ("value" in type) {
     const result = schema.parse(type.value);
@@ -140,6 +184,7 @@ function includes(source: AnySchema, schema: AnySchema, tags: readonly string[])
   const from = source as Shaped, to = schema as Shaped;
   // What another parser answers need not be a value of the kind.
   if (!(DATA in source) && !ownParser(source)) return false;
+  if (from.kind === "literal") return fits({ value: from.value }, schema);
   if (from.kind !== to.kind) return from.kind === "integer" && to.kind === "number" || from.kind === "enum" && to.kind === "string";
   switch (from.kind) {
     case "boolean": case "integer": case "number": case "rational": case "int64": case "string": return true;
@@ -160,4 +205,28 @@ function includes(source: AnySchema, schema: AnySchema, tags: readonly string[])
     });
     default: return false;
   }
+}
+
+// Whether every value of the type is a safe integer, a rational, a boolean, or a text in the normal form texts are compared in.
+export function isOf(type: Type | undefined, kind: "integer" | "rational" | "boolean" | "text"): boolean {
+  if (type === undefined) return false;
+  if ("of" in type) return isOf(type.of, kind);
+  if ("either" in type) return type.either.length > 0 && type.either.every(item => isOf(item, kind));
+  if ("kind" in type) return type.kind === kind;
+  if ("value" in type) {
+    const { value } = type;
+    return kind === "integer" ? Number.isSafeInteger(value) : kind === "rational" ? isRational(value) : kind === "boolean" ? typeof value === "boolean" : typeof value === "string" && value === value.normalize("NFC");
+  }
+  if (!("schema" in type) || DATA in type.schema || !ownParser(type.schema)) return false;
+  const { kind: of, values, value } = type.schema as Shaped;
+  if (of === "literal") return isOf({ value }, kind);
+  return kind !== "text" ? of === kind : of === "string" || of === "enum" && values!.every(one => one === one.normalize("NFC"));
+}
+// Whether every value of the type is an object whose fields are told by name: one that is there, no list and no text.
+export function holdsObjects(type: Type | undefined): boolean {
+  if (type === undefined) return false;
+  if ("of" in type) return holdsObjects(type.of);
+  if ("either" in type) return type.either.length > 0 && type.either.every(holdsObjects);
+  if ("value" in type) return typeof type.value === "object" && type.value !== null && Object.getPrototypeOf(type.value) === Object.prototype;
+  return "fields" in type || "schema" in type && (type.schema.kind === "object" || type.schema.kind === "variants") && (DATA in type.schema || ownParser(type.schema));
 }

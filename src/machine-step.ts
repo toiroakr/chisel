@@ -8,11 +8,12 @@ import { atom, childrenOf, nodeOf, operate, evaluate } from "./model.js";
 import { compared, orderOf } from "./machine-fast.js";
 import { fieldOf, isTerm, measured, relationHolds, termData } from "./rule.js";
 import type { LinearTermData, Measure, PositionTermData, Rule, TermData } from "./rule.js";
-import { int, rational } from "./schema.js";
 import type { Schema } from "./schema.js";
-import { elementType, eitherOf, fieldType, fits, narrowed, plainSchema, schemaIs } from "./machine-types.js";
+import { writtenProgram } from "./machine-code.js";
+import type { Doing, Part } from "./machine-code.js";
+import { elementType, eitherOf, fieldType, fits, holdsObjects, isOf, narrowedAt, plainSchema, presentAt, schemaIs } from "./machine-types.js";
 import type { Type } from "./machine-types.js";
-import { stepLimitOf } from "./step-limit.js";
+import { STEP_LIMIT, stepLimitOf } from "./step-limit.js";
 
 type AnySchema = Schema<unknown>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -22,7 +23,8 @@ type Run = (frame: Frame) => unknown;
 type Test = (frame: Frame) => boolean;
 // What is read is told apart by what it works out, whatever it is called where it is written: two parts with one `id` work out the same value of the same
 // slots, so they are made into one program and worked out once. `free`: the slots what is read turns on, of what the program is given and of the walks around it.
-interface Known { readonly id: number; readonly free: readonly number[] }
+// `doing`: what it does, for `writtenProgram`; a value known already has none.
+interface Known { readonly id: number; readonly free: readonly number[]; readonly doing?: Doing }
 // What a template comes to: a value known already, or one read from the frame.
 type Value = ({ readonly value: unknown } | { readonly run: Run }) & Known & { readonly type?: Type };
 type Truth = ({ readonly held: boolean } | { readonly test: Test }) & Known;
@@ -45,7 +47,9 @@ const refuse = (): never => { throw NOT_READ; };
 const NODE_LIMIT = 2_000_000;
 
 class Reader {
-  constructor(private readonly limit: number) {}
+  constructor(readonly limit: number) {}
+  // The schemas of the values a program is given, which stand in the first slots.
+  readonly roots: AnySchema[] = [];
   // One frame for every program of the reader, so that what one worked out of a state another finds there.
   readonly frame: Frame = [];
   nodes = 0;
@@ -95,7 +99,7 @@ class Reader {
     };
   }
   private walkAt(depth: number): { readonly element: number; readonly kept: number } { return this.walks[depth] ??= { element: this.slot(), kept: this.slot() }; }
-  root(name: string, schema: AnySchema): Place { return this.one(`root|${name}`, () => { const slot = this.slot(); return { slot, path: [], type: { schema }, free: [slot] }; }); }
+  root(name: string, schema: AnySchema): Place { return this.one(`root|${name}`, () => { const slot = this.slot(); this.roots.push(schema); return { slot, path: [], type: { schema }, free: [slot] }; }); }
   constant(value: unknown, type: Type = { value }): Place & { readonly value: unknown } {
     return this.one(`value|${constantKey(value)}|${"schema" in type ? schemaKey(type.schema) : ""}`, () => ({ value, type, free: NONE }));
   }
@@ -134,14 +138,28 @@ class Reader {
     const typed = type === undefined ? {} : { type };
     if ("value" in place) return { value: read(place.value, rest), ...typed };
     const { slot } = place, keys = [...place.path, ...rest];
+    return { ...this.readAt(slot, keys, measure, type, read), ...typed, doing: { do: "place", slot, keys, measure, sure: this.sureKeys(place, rest), list: elementType(below) !== undefined } };
+  }
+  // How many keys from the slot on are read of an object that is there: each is a field the object holds, or one it has no other value for.
+  private sureKeys(place: { readonly path: readonly string[]; readonly type?: Type }, rest: readonly string[]): number {
+    let type = place.type, sure = place.path.length;
+    if (type === undefined) return 0;
+    for (const key of rest) {
+      if (!holdsObjects(type) || fieldType(type, key) === undefined && key in Object.prototype) break;
+      sure++;
+      type = fieldType(type, key);
+    }
+    return sure;
+  }
+  private readAt(slot: number, keys: readonly string[], measure: Measure, type: Type | undefined, read: (from: unknown, keys: readonly string[]) => unknown): { readonly run: Run } {
     if (measure === "value") {
-      if (keys.length === 0) return { run: frame => frame[slot], ...typed };
+      if (keys.length === 0) return { run: frame => frame[slot] };
       // A field its type declares is there, on an object the schema made, so it is read without asking.
-      if (type !== undefined && keys.length === 1) { const [key] = keys as [string]; return { run: frame => (frame[slot] as Record<string, unknown>)[key], type }; }
-      if (type !== undefined && keys.length === 2) { const [key, inner] = keys as [string, string]; return { run: frame => ((frame[slot] as Record<string, unknown>)[key] as Record<string, unknown>)[inner], type }; }
+      if (type !== undefined && keys.length === 1) { const [key] = keys as [string]; return { run: frame => (frame[slot] as Record<string, unknown>)[key] }; }
+      if (type !== undefined && keys.length === 2) { const [key, inner] = keys as [string, string]; return { run: frame => ((frame[slot] as Record<string, unknown>)[key] as Record<string, unknown>)[inner] }; }
       if (keys.length === 1) { const [key] = keys as [string]; return { run: frame => fieldOf(frame[slot], key) }; }
     }
-    return { run: frame => read(frame[slot], keys), ...typed };
+    return { run: frame => read(frame[slot], keys) };
   }
 
   private linear(data: LinearTermData, reading: Reading): Value {
@@ -149,7 +167,7 @@ class Reader {
     if (typeof constant !== "number" || !Number.isSafeInteger(constant)) return refuse();
     const values = data.parts.map(part => this.position(part.path, part.measure, reading));
     const parts = data.parts.map((part, index) => ({ read: this.run(values[index]!), coefficient: part.coefficient }));
-    return this.one(`linear|${constant}|${data.parts.map((part, index) => `${part.coefficient}*${values[index]!.id}`).join()}`, () => ({ free: freeOf(values), ...values.every(value => value.type !== undefined) ? { type: { kind: "integer" } as const } : {}, run: frame => {
+    return this.one(`linear|${constant}|${data.parts.map((part, index) => `${part.coefficient}*${values[index]!.id}`).join()}`, () => ({ free: freeOf(values), doing: { do: "linear", constant, parts: data.parts.map((part, index) => ({ of: values[index]!, coefficient: part.coefficient })) }, ...values.every(value => value.type !== undefined) ? { type: { kind: "integer" } as const } : {}, run: frame => {
       let total = constant;
       for (const { read, coefficient } of parts) {
         const found = read(frame);
@@ -168,7 +186,7 @@ class Reader {
     const from = this.position(data.list, "value", reading), list = this.run(from);
     const at = data.index.kind === "linear" ? this.linear(data.index, reading) : this.position((data.index as PositionTermData).path, data.index.measure, reading), index = this.run(at);
     const { rest, measure } = data;
-    return this.one(`at|${from.id}|${at.id}|${measure}|${JSON.stringify(rest)}`, () => ({ free: freeOf([from, at]), run: frame => {
+    return this.one(`at|${from.id}|${at.id}|${measure}|${JSON.stringify(rest)}`, () => ({ free: freeOf([from, at]), doing: { do: "at", list: from, index: at, rest, measure }, run: frame => {
       const items = list(frame), at = index(frame);
       if (!Array.isArray(items) || typeof at !== "number" || !Number.isInteger(at) || at < 0 || at >= items.length) return undefined;
       let found: unknown = items[at];
@@ -207,34 +225,34 @@ class Reader {
         if (parts.length === 1) return parts[0]!;
         return this.one(`${rule.kind}|${parts.map(part => part.id).join()}`, () => {
           const tests = parts.map(part => "test" in part ? part.test : () => part.held);
-          return { free: freeOf(parts), test: (frame: Frame) => { for (const test of tests) if (test(frame) === settles) return settles; return !settles; } };
+          return { free: freeOf(parts), doing: { do: rule.kind, parts }, test: (frame: Frame) => { for (const test of tests) if (test(frame) === settles) return settles; return !settles; } };
         });
       }
       case "not": {
         const inner = this.truth(rule.rule, reading);
         if ("held" in inner) return this.settled(!inner.held);
         const { test, free } = inner;
-        return this.one(`not|${inner.id}`, () => ({ free, test: (frame: Frame) => !test(frame) }));
+        return this.one(`not|${inner.id}`, () => ({ free, doing: { do: "not", of: inner }, test: (frame: Frame) => !test(frame) }));
       }
       case "compare": {
         const left = this.operand(rule.left, reading), right = this.operand(rule.right, reading), { operator } = rule;
         if ("value" in left && "value" in right) return this.settled(compared(operator, left.value, right.value));
-        return this.one(`${operator}|${left.id}|${right.id}`, () => ({ free: freeOf([left, right]), test: this.comparing(operator, left, right) }));
+        return this.one(`${operator}|${left.id}|${right.id}`, () => ({ free: freeOf([left, right]), doing: { do: "compare", operator, left, right }, test: this.comparing(operator, left, right) }));
       }
       case "relation": {
         const from = this.operand(rule.subject, reading), to = this.operand(rule.other, reading), subject = this.run(from), other = this.run(to), { relation } = rule;
-        return this.one(`${relation}|${from.id}|${to.id}`, () => ({ free: freeOf([from, to]), test: (frame: Frame) => {
+        return this.one(`${relation}|${from.id}|${to.id}`, () => ({ free: freeOf([from, to]), doing: { do: "relation", relation, subject: from, other: to }, test: (frame: Frame) => {
           const a = subject(frame), b = other(frame);
           return a === undefined || b === undefined || relationHolds(relation, a, b);
         } }));
       }
       case "all":
       case "any": {
-        const of = this.operand(rule.of, reading), { element: slot } = this.walkAt(reading.depth), whole = rule.kind === "all";
+        const { kind } = rule, of = this.operand(rule.of, reading), { element: slot } = this.walkAt(reading.depth), whole = rule.kind === "all";
         const element: Place = this.one(`one|${reading.depth}`, () => ({ slot, path: [], free: [slot] }));
         const each = this.truth(rule.each, { ...reading, depth: reading.depth + 1, names: new Map(reading.names).set(rule.element, element) });
         const list = this.run(of), asked = "test" in each ? each.test : () => each.held;
-        return this.one(`${rule.kind}|${reading.depth}|${of.id}|${each.id}`, () => ({ free: freeOf([of, { free: each.free.filter(one => one !== slot) }]), test: (frame: Frame) => {
+        return this.one(`${rule.kind}|${reading.depth}|${of.id}|${each.id}`, () => ({ free: freeOf([of, { free: each.free.filter(one => one !== slot) }]), doing: { do: kind, slot, of, each }, test: (frame: Frame) => {
           const elements = list(frame);
           if (!Array.isArray(elements)) return whole;
           for (const element of elements) {
@@ -273,14 +291,14 @@ class Reader {
       ? this.one(`there|${place.id}|${JSON.stringify(rest)}`, () => ({ slot: place.slot, path: [...place.path, ...rest], type, free: place.free })) : undefined;
   }
   // The value as `schema` parses it. One whose type shows that parsing it answers the same is not parsed: a walk writes the same few shapes again and again.
-  private taking(schema: AnySchema, { type }: { readonly type?: Type }, run: Run): Run {
-    if (type !== undefined && fits(type, schema)) return run;
+  private taking(schema: AnySchema, known: { readonly type?: Type }, run: Run): Run {
+    if (takes(schema, known) === undefined) return run;
     return frame => {
       const result = schema.parse(run(frame));
       return result.success ? snapshotValue(result.value) : refuse();
     };
   }
-  private bound(schema: AnySchema, value: unknown, reading: Reading): { readonly place: Place; readonly before?: (frame: Frame) => void } {
+  private bound(schema: AnySchema, value: unknown, reading: Reading): { readonly place: Place; readonly before?: (frame: Frame) => void; readonly slot?: number; readonly value?: Value } {
     const already = this.parsedAs(value, schema, reading);
     if (already !== undefined) { this.count(); return { place: already }; }
     const read = this.read(value, reading), type: Type = { schema };
@@ -288,38 +306,59 @@ class Reader {
     return this.one(`bound|${read.id}|${schemaKey(schema)}`, () => {
       const slot = this.slot(), { free } = read, run = this.remembered(free, this.taking(schema, read, read.run));
       const place: Place = this.one(`held|${slot}`, () => ({ slot, path: [], type, free }));
-      return { place, before: (frame: Frame) => { frame[slot] = run(frame); } };
+      return { place, slot, value: read, before: (frame: Frame) => { frame[slot] = run(frame); } };
     });
   }
   // What each branch of a choice knows of a sum whose case the condition asks for, as `matchValue` writes it.
   private cases(condition: Rule, reading: Reading, held: boolean): Reading {
-    if (condition.kind !== "compare" || condition.operator !== "==" || typeof condition.right !== "string" || !isTerm(condition.left)) return reading;
+    if (condition.kind === "not") return this.cases(condition.rule, reading, !held);
+    if (condition.kind === (held ? "and" : "or")) return (condition as Extract<Rule, { kind: "and" }>).rules.reduce((known, rule) => this.cases(rule, known, held), reading);
+    if (condition.kind === "relation") {
+      if (!held || condition.relation !== "hasKey" || typeof condition.other !== "string" || !isTerm(condition.subject)) return reading;
+      const data = termData(condition.subject);
+      if (data.kind !== "position" || data.measure !== "value" || data.path.length < 1) return reading;
+      const [name, ...path] = [data.path[0]!, ...data.path.slice(1), condition.other], place = reading.names.get(name);
+      // The place itself may not be there, where the condition holds all the same.
+      const type = place?.type === undefined || path.slice(0, -1).reduce(fieldType, place.type) === undefined ? undefined : presentAt(place.type, path);
+      return type === undefined ? reading : { ...reading, names: new Map(reading.names).set(name, this.one(`there|${place!.id}|${JSON.stringify(path)}|present`, () => ({ ...place!, type }))) };
+    }
+    if (condition.kind !== "compare" || (condition.operator !== "==" && condition.operator !== "!=") || typeof condition.right !== "string" || !isTerm(condition.left)) return reading;
     const data = termData(condition.left);
-    if (data.kind !== "position" || data.measure !== "value" || data.path.length !== 2) return reading;
-    const [name, key] = data.path as [string, string], place = reading.names.get(name);
-    const type = place?.type === undefined ? undefined : narrowed(place.type, key, condition.right, held);
-    return type === undefined ? reading : { ...reading, names: new Map(reading.names).set(name, this.one(`case|${place!.id}|${held}|${JSON.stringify([key, condition.right])}`, () => ({ ...place!, type }))) };
+    if (data.kind !== "position" || data.measure !== "value" || data.path.length < 2) return reading;
+    const [name, ...path] = data.path as [string, ...string[]], place = reading.names.get(name), is = (condition.operator === "==") === held, { right } = condition;
+    const type = place?.type === undefined ? undefined : narrowedAt(place.type, path, right, is);
+    return type === undefined ? reading : { ...reading, names: new Map(reading.names).set(name, this.one(`case|${place!.id}|${is}|${JSON.stringify([path, right])}`, () => ({ ...place!, type }))) };
   }
 
+  // A branch this does not read stops the runs that take it only.
+  private side(value: unknown, reading: Reading): Value {
+    const { cost } = this;
+    try { return this.read(value, reading); }
+    catch (error) {
+      if (error !== NOT_READ || this.nodes > this.limit) throw error;
+      this.cost = cost;
+      return this.one("refused", () => ({ free: NONE, run: refuse, doing: { do: "refuse" } }));
+    }
+  }
   read(value: unknown, reading: Reading): Value { return this.again(value, reading, () => this.part(value, reading)); }
   private part(value: unknown, reading: Reading): Value {
     this.count();
     if (isTerm(value)) return this.term(termData(value), reading);
     const node = nodeOf(value);
     if (node?.kind === "bind") {
-      const { place, before } = this.bound(node.schema, node.value, reading);
+      const { place, before, slot, value } = this.bound(node.schema, node.value, reading);
       const body = this.read(node.body, { ...reading, names: new Map(reading.names).set(node.name, place) });
       if (before === undefined) return body;
       const run = this.run(body);
-      return this.one(`bind|${place.id}|${body.id}`, () => ({ free: freeOf([place, body]), run: (frame: Frame) => { before(frame); return run(frame); }, ...typeOf(body) }));
+      return this.one(`bind|${place.id}|${body.id}`, () => ({ free: freeOf([place, body]), doing: { do: "bind", slot: slot!, value: value!, takes: takes(node.schema, value!), body }, run: (frame: Frame) => { before(frame); return run(frame); }, ...typeOf(body) }));
     }
     if (node?.kind === "choose") {
       const condition = this.truth(node.condition, reading);
       if ("held" in condition) return this.read(condition.held ? node.yes : node.no, reading);
-      const yes = this.apart(() => this.read(node.yes, this.cases(node.condition, reading, true)));
-      const no = this.apart(() => this.read(node.no, this.cases(node.condition, reading, false)));
+      const yes = this.apart(() => this.side(node.yes, this.cases(node.condition, reading, true)));
+      const no = this.apart(() => this.side(node.no, this.cases(node.condition, reading, false)));
       const whenHeld = this.run(yes.part), otherwise = this.run(no.part), { test } = condition;
-      return this.one(`choose|${condition.id}|${yes.part.id}|${yes.cost}|${no.part.id}|${no.cost}`, () => { const type = eitherOf([yes.part.type, no.part.type]); return { free: freeOf([condition, yes.part, no.part]), ...type === undefined ? {} : { type }, run: (frame: Frame) => {
+      return this.one(`choose|${condition.id}|${yes.part.id}|${yes.cost}|${no.part.id}|${no.cost}`, () => { const type = eitherOf([yes.part, no.part].filter(part => part.doing?.do !== "refuse").map(part => part.type)); return { free: freeOf([condition, yes.part, no.part]), doing: { do: "choose", condition, yes: yes.part, yesCost: yes.cost, no: no.part, noCost: no.cost }, ...type === undefined ? {} : { type }, run: (frame: Frame) => {
         if (test(frame)) { this.spend(yes.cost); return whenHeld(frame); }
         this.spend(no.cost);
         return otherwise(frame);
@@ -327,7 +366,7 @@ class Reader {
     }
     if (node?.kind === "map" || node?.kind === "fold") {
       const list = this.read(node.values, reading), values = this.run(list), { element: slot, kept } = this.walkAt(reading.depth), { depth } = reading;
-      const element = this.taking(node.element, typeOf({ type: elementType(list.type) }), frame => frame[slot]);
+      const elementIs = typeOf({ type: elementType(list.type) }), element = this.taking(node.element, elementIs, frame => frame[slot]), elementTakes = takes(node.element, elementIs);
       const names = new Map(reading.names).set(node.name, this.one(`element|${depth}|${schemaKey(node.element)}`, () => ({ slot, path: [], type: { schema: node.element }, free: [slot] })));
       const items = (frame: Frame): readonly unknown[] => {
         const found = values(frame);
@@ -338,7 +377,7 @@ class Reader {
         const body = this.taking(node.output, part, this.run(part));
         return this.one(`map|${depth}|${list.id}|${schemaKey(node.element)}|${part.id}|${schemaKey(node.output)}|${cost}`, () => {
           const free = freeOf([list, { free: part.free.filter(one => one !== slot) }]);
-          return { free, type: { list: { schema: node.output } }, run: this.remembered(free, frame => {
+          return { free, type: { list: { schema: node.output } }, doing: { do: "map", values: list, slot, element: elementTakes, body: part, output: takes(node.output, part), cost }, run: this.remembered(free, frame => {
           const found = items(frame), answers: unknown[] = [];
           for (let index = 0; index < found.length; index++) {
             this.spend(cost);
@@ -354,7 +393,7 @@ class Reader {
       const body = this.taking(node.output, part, this.run(part));
       return this.one(`fold|${depth}|${list.id}|${schemaKey(node.element)}|${seed.id}|${part.id}|${schemaKey(node.output)}|${cost}`, () => {
         const free = freeOf([list, seed, { free: part.free.filter(one => one !== slot && one !== kept) }]);
-        return { free, type: { schema: node.output }, run: this.remembered(free, frame => {
+        return { free, type: { schema: node.output }, doing: { do: "fold", values: list, slot, element: elementTakes, seed, initial: takes(node.output, seed), kept, body: part, output: takes(node.output, part), cost }, run: this.remembered(free, frame => {
         const found = items(frame);
         // The seed is kept only once it is worked out: a walk inside it is another node, with slots of its own.
         frame[kept] = initial(frame);
@@ -369,24 +408,25 @@ class Reader {
     }
     if (node?.kind === "construct") {
       const made = this.read(node.value, reading), inner = this.run(made), { schema } = node;
-      return this.one(`construct|${made.id}|${schemaKey(schema)}`, () => ({ free: made.free, run: (frame: Frame) => { const result = schema.parse(inner(frame)); return result.success ? result.value : refuse(); } }));
+      return this.one(`construct|${made.id}|${schemaKey(schema)}`, () => ({ free: made.free, doing: { do: "construct", of: made, schema }, run: (frame: Frame) => { const result = schema.parse(inner(frame)); return result.success ? result.value : refuse(); } }));
     }
     if (node?.kind === "operation" || node?.kind === "temporal") {
       const leftValue = this.read(node.left, reading), rightValue = this.read(node.right, reading), left = this.run(leftValue), right = this.run(rightValue), free = freeOf([leftValue, rightValue]);
       const key = `${node.kind}|${JSON.stringify(Object.entries(node).filter(([, part]) => typeof part === "string" || typeof part === "number"))}|${leftValue.id}|${rightValue.id}`;
-      if (node.kind === "temporal") return this.one(key, () => ({ free, run: (frame: Frame) => { const a = left(frame), b = right(frame); return evaluate("temporal", node, a, b); } }));
-      if (node.operator === "append") return this.one(key, () => ({ free, ...typeOf({ type: leftValue.type === undefined || rightValue.type === undefined ? undefined : { list: eitherOf([elementType(leftValue.type), rightValue.type]) } }), run: (frame: Frame) => {
+      const doing: Doing = { do: node.kind, node, left: leftValue, right: rightValue };
+      if (node.kind === "temporal") return this.one(key, () => ({ free, doing, run: (frame: Frame) => { const a = left(frame), b = right(frame); return evaluate("temporal", node, a, b); } }));
+      if (node.operator === "append") return this.one(key, () => ({ free, doing, ...typeOf({ type: leftValue.type === undefined || rightValue.type === undefined ? undefined : { list: eitherOf([elementType(leftValue.type), rightValue.type]) } }), run: (frame: Frame) => {
         const list = left(frame), item = right(frame);
         return Array.isArray(list) ? [...list, item] : refuse();
       } }));
-      return this.one(key, () => ({ free, ...typeOf({ type: operationType(node.operator, leftValue, rightValue) }), run: (frame: Frame) => { const a = left(frame), b = right(frame); return operate(node, a, b); } }));
+      return this.one(key, () => ({ free, doing, ...typeOf({ type: operationType(node.operator, leftValue, rightValue) }), run: (frame: Frame) => { const a = left(frame), b = right(frame); return operate(node, a, b); } }));
     }
     if (node !== undefined) return refuse();
     if (atom(value)) return this.constant(value);
     if (Array.isArray(value)) {
       const parts = Array.from(value, item => this.read(item, reading));
       if (parts.every((part): part is Value & { value: unknown } => "value" in part)) return this.constant(parts.map(part => part.value));
-      return this.one(`list|${parts.map(part => part.id).join()}`, () => { const runs = parts.map(part => this.run(part)), type = eitherOf(parts.map(part => part.type)); return { free: freeOf(parts), ...type === undefined ? {} : { type: { list: type } }, run: (frame: Frame) => runs.map(run => run(frame)) }; });
+      return this.one(`list|${parts.map(part => part.id).join()}`, () => { const runs = parts.map(part => this.run(part)), type = eitherOf(parts.map(part => part.type)); return { free: freeOf(parts), doing: { do: "list", parts }, ...type === undefined ? {} : { type: { list: type } }, run: (frame: Frame) => runs.map(run => run(frame)) }; });
     }
     const keys = Object.keys(value as object);
     if (keys.includes("__proto__")) return refuse();
@@ -395,15 +435,17 @@ class Reader {
     return this.one(`object|${JSON.stringify(keys)}|${parts.map(part => part.id).join()}`, () => {
     const runs = parts.map(part => this.run(part));
     const type = parts.every(part => part.type !== undefined) ? { type: { fields: new Map(keys.map((key, index) => [key, parts[index]!.type!])) } } : {};
-    return { free: freeOf(parts), ...type, run: (frame: Frame) => {
+    return { free: freeOf(parts), doing: { do: "object", keys, parts }, ...type, run: (frame: Frame) => {
       const built: Record<string, unknown> = {};
       for (let index = 0; index < runs.length; index++) built[keys[index]!] = runs[index]!(frame);
       return built;
     } }; });
   }
 }
-type Found = ({ readonly value: unknown } | { readonly run: Run }) & { readonly type?: Type };
+type Found = ({ readonly value: unknown } | { readonly run: Run }) & { readonly doing?: Doing; readonly type?: Type };
 const NONE: readonly number[] = [];
+// The schema a value is parsed with, where its type does not show that parsing it answers it again.
+const takes = (schema: AnySchema, { type }: { readonly type?: Type }): AnySchema | undefined => type !== undefined && fits(type, schema) ? undefined : schema;
 function freeOf(parts: readonly { readonly free: readonly number[] }[]): readonly number[] {
   let free = NONE;
   for (const part of parts) {
@@ -483,16 +525,26 @@ const typeOf = ({ type }: { readonly type?: Type | undefined }): { readonly type
 function operationType(operator: string, left: Value, right: Value): Type | undefined {
   if (operator === "quotient") return { kind: "rational" };
   if (operator !== "add" && operator !== "subtract" && operator !== "multiply" && operator !== "divide") return undefined;
-  const isOf = (kind: "rational" | "integer", value: Value) => value.type !== undefined && fits(value.type, KINDS[kind]);
-  if (isOf("rational", left) || isOf("rational", right)) return { kind: "rational" };
-  return operator !== "divide" && isOf("integer", left) && isOf("integer", right) ? { kind: "integer" } : undefined;
+  if (isOf(left.type, "rational") || isOf(right.type, "rational")) return { kind: "rational" };
+  return operator !== "divide" && isOf(left.type, "integer") && isOf(right.type, "integer") ? { kind: "integer" } : undefined;
 }
-const KINDS: Readonly<Record<"rational" | "integer", AnySchema>> = { rational: rational(), integer: int() };
 
 // `counted`: the steps taken by the runs so far, for a caller that stops asking past some number of them.
 export interface Counted { steps: number }
-const framed = <Answer>(reader: Reader, run: (frame: Frame) => Answer, counted?: Counted): ((...given: unknown[]) => Answer | undefined) => {
+// A program of more parts than this is written as code: the closures of a smaller one cost less than compiling it. Only one given more room than a model written by hand:
+// written code works out what is read alone, so it spends less than the general path does, and a model within the usual limit runs out of it where that path does.
+const CODE_FROM = 1_000;
+const roomy = (reader: Reader) => reader.limit > STEP_LIMIT;
+const asCode = (reader: Reader) => reader.nodes >= CODE_FROM && roomy(reader);
+const framed = (reader: Reader, root: Value | Truth, counted?: Counted): ((...given: unknown[]) => unknown) => {
   const { cost, frame } = reader;
+  const written = !asCode(reader) ? undefined : writtenProgram(root as Part, { roots: reader.roots, cost, limit: reader.limit, refuse });
+  if (written !== undefined) return (...given) => {
+    try { return written.run(given); }
+    catch { return undefined; }
+    finally { if (counted !== undefined) counted.steps += written.spent(); }
+  };
+  const run: Run = "test" in root ? root.test : "held" in root ? () => root.held : reader.run(root);
   return (...given) => {
     for (let index = 0; index < given.length; index++) frame[index] = given[index];
     reader.spent = 0;
@@ -529,10 +581,10 @@ export function lawOf(condition: unknown, roots: Readonly<Record<string, AnySche
     const node = nodeOf(condition);
     if (node === undefined) {
       const held = reader.truth(condition as Rule, { names, depth: 0, ...self });
-      return once(held.free, framed(reader, frame => "held" in held ? held.held : held.test(frame), counted));
+      return once(held.free, framed(reader, held, counted) as (...given: unknown[]) => boolean | undefined);
     }
-    const read = reader.read(condition, { names, depth: 0, ...self }), run = reader.run(read);
-    return once(read.free, framed(reader, frame => { const answer = run(frame); return typeof answer === "boolean" ? answer : undefined; }, counted));
+    const read = reader.read(condition, { names, depth: 0, ...self }), run = framed(reader, read, counted);
+    return once(read.free, (...given) => { const answer = run(...given); return typeof answer === "boolean" ? answer : undefined; });
   } catch { return undefined; }
 }
 
@@ -566,6 +618,8 @@ export function compiledOutputs<State, Command>(machine: Steps<State, Command>, 
   // One reader for every command: what does not turn on the command is read once, and worked out once of each state.
   const reader = new Reader(stepLimitOf(machine.update));
   const programs: (((state: unknown) => unknown) | null | undefined)[] = [];
+  // A large update is read once for all of the commands instead, and the command is one more value it is given: reading it for each takes longer than the choices left to the run.
+  const whole = compiledWhole(machine, counted);
   const program = (index: number) => {
     if (nodes > NODE_LIMIT) return null;
     reader.nodes = reader.cost = 0;
@@ -573,8 +627,9 @@ export function compiledOutputs<State, Command>(machine: Steps<State, Command>, 
       const command = machine.command.parse(commands[index]);
       if (!command.success) return null;
       const names = new Map<string, Place>([["state", reader.root("state", machine.state as AnySchema)], ["command", reader.constant(command.value, { schema: machine.command as AnySchema })]]);
-      const run = reader.run(reader.read(machine.update, { names, depth: 0 }));
-      return framed(reader, run, counted);
+      if (whole !== undefined) return (state: unknown) => whole(state, command.value);
+      const run = framed(reader, reader.read(machine.update, { names, depth: 0 }), counted);
+      return run;
     } catch { return null; }
     finally { nodes += reader.nodes; }
   };
@@ -582,4 +637,13 @@ export function compiledOutputs<State, Command>(machine: Steps<State, Command>, 
     const step = programs[index] === undefined ? programs[index] = program(index) : programs[index];
     return step?.(state);
   };
+}
+function compiledWhole<State, Command>(machine: Steps<State, Command>, counted?: Counted): ((state: unknown, command: unknown) => unknown) | undefined {
+  const reader = new Reader(stepLimitOf(machine.update));
+  if (!roomy(reader)) return undefined;
+  const names = new Map<string, Place>([["state", reader.root("state", machine.state as AnySchema)], ["command", reader.root("command", machine.command as AnySchema)]]);
+  try {
+    const root = reader.read(machine.update, { names, depth: 0 });
+    return !asCode(reader) ? undefined : framed(reader, root, counted);
+  } catch { return undefined; }
 }
