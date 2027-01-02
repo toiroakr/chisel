@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { type Divided, answersOf, builtinOf, dividedOf, runBuiltin } from "./builtin.js";
 import { domainOf } from "./domain.js";
 import { deepEqual } from "./equal.js";
 import { fractionOf, isRational } from "./exact.js";
@@ -47,6 +48,8 @@ interface Scope {
   counter: number;
   // The models normalise text (`concat`, a string they bind or construct), so `nfc` is a function of the theorem that stands for it.
   nfc: boolean;
+  // The same for what JavaScript alone answers of a text (its length, what a regular expression says): a function of the theorem nothing is known of but what `SAID` says, each with its type.
+  readonly unseen: Map<string, { readonly args: number; readonly type: string; readonly from: number | undefined; readonly name: string; readonly calls: Map<string, readonly (string | number | boolean | undefined)[]> }>;
   helpers: Set<string>;
   // Every number the models and rules write, as `numerator/denominator`: the places a decimal of a scale is cut between two whole steps.
   readonly constants: Set<string>;
@@ -735,6 +738,7 @@ function mayThrow(value: unknown, schema: AnySchema, scope: Scope, counted: read
       return mayThrow(node.initial, output, scope, counted) ?? inside(node.accumulator, output, () => inside(node.name, element, () => mayThrow(node.body, output, scope, [...counted, ...countsIn(node as never)]))) ?? taken(output);
     }
     case "operation":
+      if (node.operator === "builtin") return held ?? builtinMayThrow(value, schema, scope, counted);
       if (node.operator === "append" && schema.kind === "array") return held ?? mayThrow(node.left, schema, scope, counted) ?? mayThrow(node.right, schema.element, scope, counted);
       if (schema.kind === "integer" && counted.includes(node)) return held;
       return `it works out ${node.operator}`;
@@ -779,6 +783,72 @@ function takes(target: AnySchema, source: AnySchema): boolean {
   }
 }
 
+// What the source of a plain machine asked JavaScript itself, which `builtin.ts` calls.
+const builtinKind = (node: unknown): Kind => dividedOf(node) !== undefined ? "int" : ({ text: "string", number: "int", truth: "bool" } as const)[answersOf(builtinOf(node)!.name)!] ?? "other";
+const LEAN_TYPES: Partial<Record<Kind, string>> = { int: "Int", decimal: "Rat", rational: "Rat", bool: "Bool", string: "String" };
+// The least a number of these is: none is past the longest text, which is well within the safe range.
+const SAID: Readonly<Record<string, number>> = { "text length": 0, "text indexOf": -1, "text lastIndexOf": -1, "text search": -1 };
+// What of a text is again one Lean has: half of a surrogate pair, which the others may leave, is no character of a String there.
+const WHOLE = new Set(["text trim", "text trimStart", "text trimEnd", "text toLowerCase", "text toUpperCase", "String", "toFixed"]);
+
+function builtinText(node: unknown, scope: Scope): string {
+  const two = dividedOf(node), { name, args } = builtinOf(node)!;
+  if (two !== undefined) return dividedText(two, scope);
+  const halved = name === "isInteger" ? builtinOf(args[0]) : undefined;
+  if (halved?.name === "/") return `(decide (${dividedText({ way: "%", left: halved.args[0], right: halved.args[1], other: halved.other === undefined ? undefined : 1 }, scope)} = 0))`;
+  const answer = answersOf(name);
+  if (answer === undefined || (answer === "text" && name !== "text +" && !WHOLE.has(name))) return refuse(`${name.replace(/^text /, "")} of ${name.startsWith("text ") ? "a text" : "a value"}, which JavaScript alone works out`);
+  const kinds = args.map(arg => typeof arg === "string" ? "String" : typeof arg === "boolean" ? "Bool" : LEAN_TYPES[exprKind(arg, scope)]), given = args.map(arg => typeof arg !== "string" ? expression(arg, scope) : arg.isWellFormed() ? text(arg) : refuse("a text with half of a surrogate pair"));
+  if (kinds.includes(undefined)) return refuse(`${name.replace(/^text /, "")} of a value that is no number, text or truth`);
+  if (name === "text +") return `(${given.join(" ++ ")})`;
+  if (name === "text ===") return `(decide (${given.join(" = ")}))`;
+  const spelled = `js_${name.replace(/[^A-Za-z]+/g, word => word === " " ? "_" : [...word].map(one => `_${one.codePointAt(0)!.toString(16)}_`).join(""))}_${kinds.join("_")}`;
+  const known = scope.unseen.get(spelled) ?? { args: args.length, type: [...kinds, { text: "String", number: "Int", truth: "Bool" }[answer]].join(" → "), from: SAID[name], name, calls: new Map() };
+  scope.unseen.set(spelled, known);
+  // An open place is asked of each text written in the machine where its start is claimed (`functionsOf`), so only a call whose other places are constants is kept.
+  const written = args.map(arg => typeof arg === "string" || typeof arg === "number" || typeof arg === "boolean" ? arg : undefined);
+  if (written.filter(arg => arg === undefined).length <= 1 && written.every((arg, index) => arg !== undefined || kinds[index] === "String")) known.calls.set(JSON.stringify(written.map(arg => arg ?? null)), written);
+  return `(${[spelled, ...given].join(" ")})`;
+}
+// The functions a theorem is claimed for every one of: what is known of each is written beside it, its range and, of the texts given, what JavaScript answers.
+function functionsOf(scope: Scope, texts: readonly string[] = []): string[] {
+  const written = (value: unknown) => typeof value === "string" ? value.isWellFormed() ? text(value) : undefined : typeof value === "boolean" ? String(value) : Number.isSafeInteger(value) ? integer(value as number) : undefined;
+  return [...scope.nfc ? ["(nfc : String → String)"] : [], ...[...scope.unseen].flatMap(([spelled, { args, type, from, name, calls }]) => {
+    const each = Array.from({ length: args }, (_, index) => `a${index}`).join(" ");
+    const facts = new Set([...calls.values()].flatMap(call => (call.includes(undefined) ? texts : [""]).map(one => call.map(arg => arg ?? one)).flatMap(given => {
+      const answer = written(runBuiltin(name, given)), asked = given.map(written);
+      return answer === undefined || asked.includes(undefined) ? [] : [`${spelled} ${asked.join(" ")} = ${answer}`];
+    })));
+    return [`(${spelled} : ${type})`, ...from === undefined ? [] : [`(${spelled}_range : ∀ ${each}, ${from} ≤ ${spelled} ${each} ∧ ${spelled} ${each} ≤ ${SAFE})`], ...[...facts].map((fact, index) => `(${spelled}_${index} : ${fact})`)];
+  })];
+}
+// `/` and `%` of Lean leave nothing below nought, so they floor by a divisor above nought; `grind` and `omega` read them of a divisor written as a number.
+function dividedText({ way, left, right, other }: Divided, scope: Scope): string {
+  if (way === "round") return refuse("Math.round of a quotient, which JavaScript rounds to a double first");
+  if (exprKind(left, scope) !== "int" || exprKind(right, scope) !== "int") return refuse("a division of what are not both whole numbers");
+  const a = expression(left, scope), b = expression(right, scope);
+  if (typeof right === "number" && right !== 0) {
+    const by = Math.abs(right), turned = right < 0 && way !== "%" ? `(-${a})` : a, back = `(-((-${turned}) / ${by}))`;
+    return way === "%" ? `(if 0 ≤ ${a} then ${a} % ${by} else -((-${a}) % ${by}))` : way === "floor" ? `(${turned} / ${by})` : way === "ceil" ? back : `(if 0 ≤ ${turned} then ${turned} / ${by} else ${back})`;
+  }
+  const answer = way === "%" ? `(Int.tmod ${a} ${b})` : way === "floor" ? `(Int.fdiv ${a} ${b})` : way === "ceil" ? `(-(Int.fdiv (-${a}) ${b}))` : `(Int.tdiv ${a} ${b})`;
+  // A division by nought that nothing stands for throws, which is outside the claim.
+  return other === undefined ? answer : `(if ${b} = 0 then ${expression(other, scope)} else ${answer})`;
+}
+function builtinMayThrow(node: unknown, schema: AnySchema, scope: Scope, counted: readonly unknown[]): string | undefined {
+  const { name, args } = builtinOf(node)!, two = dividedOf(node), halved = name === "isInteger" ? builtinOf(args[0]) : undefined;
+  if (kindOf(schema) !== builtinKind(node) || schema.kind === "enum" || schema.kind === "literal") return "it binds what JavaScript answers under another schema";
+  const divided = two ?? (halved?.name === "/" ? { left: halved.args[0], right: halved.args[1], other: halved.other } : undefined);
+  if (divided !== undefined && divided.other === undefined && (typeof divided.right !== "number" || divided.right === 0)) return "it may divide by nought";
+  for (const arg of divided === undefined ? args : [divided.left, divided.right]) {
+    if (typeof arg !== "object" && typeof arg !== "function") continue;
+    const kind = exprKind(arg, scope);
+    const may = mayThrow(arg, { kind: kind === "int" ? "integer" : kind === "bool" ? "boolean" : kind, invariants: [] }, scope, counted);
+    if (may !== undefined) return may;
+  }
+  return undefined;
+}
+
 // The kind of what an expression answers, where the translation can say without writing it: the kind of its first part for arithmetic, a quotient a rational, a round a decimal.
 function exprKind(value: unknown, scope: Scope): Kind {
   if (typeof value === "number" || typeof value === "bigint") return "int";
@@ -793,7 +863,7 @@ function exprKind(value: unknown, scope: Scope): Kind {
   if (node?.kind === "fold") return kindOf(node.output as AnySchema);
   if (node?.kind === "construct") return kindOf(node.schema as AnySchema);
   if (node?.kind === "temporal") return node.operator === "between" ? "other" : exprKind(node.left, scope);
-  if (node?.kind === "operation") return node.operator === "quotient" ? "rational" : node.operator === "round" ? "decimal" : node.operator === "concat" ? "string" : exprKind(node.left, scope);
+  if (node?.kind === "operation") return node.operator === "quotient" ? "rational" : node.operator === "round" ? "decimal" : node.operator === "concat" ? "string" : node.operator === "builtin" ? builtinKind(value) : exprKind(node.left, scope);
   return "other";
 }
 
@@ -805,6 +875,7 @@ function expression(value: unknown, scope: Scope): string {
   switch (node.kind) {
     case "choose": return chosen(node, scope, value => expression(value, scope));
     case "operation": {
+      if (node.operator === "builtin") return builtinText(value, scope);
       if (node.operator === "concat") { scope.nfc = true; return `(nfc (${expression(node.left, scope)} ++ ${expression(node.right, scope)}))`; }
       // A quotient answers an exact fraction, and chisel reads a whole number, a decimal or a rational into it; Lean's division by zero is 0 where chisel throws, which is outside the claim.
       if (node.operator === "quotient") return `(((${expression(node.left, scope)}) : Rat) / ((${expression(node.right, scope)}) : Rat))`;
@@ -996,7 +1067,7 @@ function leafPairs(left: unknown, right: unknown): [unknown, unknown][] {
 }
 
 function newScope(schema: ObjectSchema<ObjectShape>): Scope {
-  return { input: schema, used: new Set(), locals: new Map(), counter: 0, nfc: false, helpers: new Set(), constants: new Set(), walks: new Map(), left: new Map(), present: new Set(), asked: new Set() };
+  return { input: schema, used: new Set(), locals: new Map(), counter: 0, nfc: false, unseen: new Map(), helpers: new Set(), constants: new Set(), walks: new Map(), left: new Map(), present: new Set(), asked: new Set() };
 }
 
 interface Assembled { readonly binders: string; readonly named: readonly (Hypothesis & { readonly name: string })[]; readonly preamble: string; readonly unpack: string; readonly assumptions: string[] }
@@ -1020,7 +1091,7 @@ function assemble(schema: ObjectSchema<ObjectShape>, scope: Scope, extra: readon
   }
   hypotheses.push(...extra);
   const named = hypotheses.filter(item => item.nfc === undefined || scope.nfc).map((item, index) => ({ ...item, name: `h${index}` }));
-  if (scope.nfc) declarations.push("(nfc : String → String)");
+  declarations.push(...functionsOf(scope));
   const binders = [...declarations, ...named.map(item => `(${item.name} : ${item.prop})`)].join(" ");
   // A decimal of a scale is a whole number of steps: the proof names that number, and cuts it at each written constant (a bound on the
   // number of steps is a bound on it), on each pair's sum and difference, since the arithmetic over Rat cannot see that nothing lies between two steps.
@@ -1318,6 +1389,6 @@ export async function proveProperty(property: Property, schema: ObjectSchema<Obj
 }
 
 // What `lean-machine.ts` builds machine obligations from: the same translation, never a second one.
-export const leanInternals = { text, newScope, assemble, expression, proposition, constructed, bound, chosen, promises, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, TACTIC, SYNTHESIS };
+export const leanInternals = { text, newScope, assemble, expression, proposition, constructed, bound, chosen, promises, functionsOf, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, TACTIC, SYNTHESIS };
 export type LeanScope = Scope;
 export type LeanHypothesis = Hypothesis;

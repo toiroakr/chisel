@@ -73,7 +73,7 @@ export type Node =
   | { readonly kind: "construct"; readonly schema: Schema<unknown>; readonly value: unknown }
   // A function of the values themselves (`plain.ts`): it is run, never read, so every analysis that reads a model meets the function and says so.
   | { readonly kind: "native"; readonly run: (scope: never) => unknown }
-  | { readonly kind: "operation"; readonly operator: "add" | "subtract" | "multiply" | "divide" | "quotient" | "concat" | "append" | "round"; readonly left: unknown; readonly right: unknown; readonly mode?: Rounding }
+  | { readonly kind: "operation"; readonly operator: "add" | "subtract" | "multiply" | "divide" | "quotient" | "concat" | "append" | "round" | "builtin"; readonly left: unknown; readonly right: unknown; readonly mode?: Rounding; readonly other?: string | number | boolean }
   | { readonly kind: "temporal"; readonly operator: "plus" | "minus" | "between"; readonly left: unknown; readonly right: unknown; readonly unit: string; readonly overflow: Overflow };
 
 // Not enumerable, as a rule's `$and` is not, so an expression is still read, copied and compared as the node it holds.
@@ -758,6 +758,7 @@ type Evaluate = (node: never, left: unknown, right: unknown) => unknown;
 // CLI loads a specification in a module graph of its own.
 const EVALUATORS = Symbol.for("chisel.evaluators");
 const evaluators: Partial<Record<string, Evaluate>> = ((globalThis as Record<symbol, unknown>)[EVALUATORS] ??= {}) as Partial<Record<string, Evaluate>>;
+export const registerEvaluator = (operator: string, evaluator: Evaluate): void => { evaluators[operator] = evaluator; };
 export function evaluate(operator: string, node: Node, left: unknown, right: unknown): unknown {
   const found = evaluators[operator];
   if (found === undefined) throw new Error(`No way to work out ${operator}`);
@@ -785,7 +786,7 @@ function roundOf(node: Operation, left: unknown, right: unknown): unknown {
   if (typeof left === "number" && !Number.isSafeInteger(left)) throw new Error("round takes an exact number");
   return decimalOf(roundedAt(fractionOf(left as number), right as number, node.mode ?? "half-even"));
 }
-function concatOf(_node: Operation, left: unknown, right: unknown): unknown {
+export function concatOf(_node: Operation, left: unknown, right: unknown): string {
   if (typeof left !== "string" || typeof right !== "string") throw new Error("concat expects strings");
   return (left + right).normalize("NFC");
 }

@@ -560,8 +560,11 @@ export function relates(rule: RelationRule, value: unknown): boolean {
   if (subject === undefined || other === undefined) {
     return true;
   }
-  return relationHolds(rule.relation, subject, other);
+  return related(rule.relation, subject, other);
 }
+let related: typeof relationHolds = relationHolds;
+// Has a backend told each relation a run asks, while it writes down what each was answered (`hearing` in `builtin.ts`).
+export const hearRelations = (by: typeof relationHolds = relationHolds): void => { related = by; };
 
 // One element as $includes reads it: decimals by their value, however written,
 // and numbers as $eq and Array.prototype.includes read them (0 and -0 one value),

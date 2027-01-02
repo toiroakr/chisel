@@ -285,10 +285,11 @@ describe("TLA+ translation of executable machines", () => {
       expect(await v.checkMachineTla(specification)).toMatchObject({ status: "held", validation: { status: "validated", pairs: 15 } });
     });
 
-    it("refuses an operator it does not translate, and says which it does", () => {
+    it("refuses an operator it does not translate, and says which it does", async () => {
       const declaration = c.machine("halve", { state: Count, command: c.enum(["go"] as const), initial: [4],
         update: value => ({ state: c.concat("a", "b") }) as never });
-      expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("it translates add, subtract, multiply, divide and round of whole numbers only");
+      const report = await v.proveMachine(v.specifyMachine(declaration, { invariants: [] }), { tlapm: "/nonexistent" } as never);
+      expect(JSON.stringify(report)).toContain("it translates add, subtract, multiply, divide and round of whole numbers only");
     });
   });
 

@@ -89,17 +89,18 @@ describe("a machine written with values, read as terms", () => {
     const sum = (list: readonly number[]) => { let total = 0; do total += list.length; while (total < 3); return total; };
     const spec = specify(machine("list", { state: c.object({ items: c.array(c.int()).max(3) }), command: c.enum(["go"]), initial: [{ items: [] }],
       update: state => ({ state: { items: sum(state.items) > 3 ? [] : [...state.items, 1] } }) }), {});
-    expect(() => terms(spec)).toThrow(/lift\.test\.ts:\d+: a DoWhileStatement/);
+    expect(() => terms(spec)).toThrow(/lift\.test\.ts:\d+: a loop whose end turns on the state, which nothing says comes within 64 turns/);
   });
 
   it("never runs code whose source it does not see on a value of the state", () => {
     const State = c.object({ at: c.enum(["x", "y"]) });
     const written = (at: (at: "x" | "y") => boolean) => specify(machine("unseen", { state: State, command: c.enum(["go"]), initial: [{ at: "x" }], update: state => ({ state: { at: at(state.at) ? "x" : "y" } }) }), {});
     const seen = new Set(["x"]), table = { x: true, y: false };
-    for (const at of [(value: string) => seen.has(value), (value: string) => [value].join() === "x", (value: string) => String(value) === "x", (value: string) => /x/.test(value), (value: string) => [value, "y"].indexOf("x") === 0]) {
+    for (const at of [(value: string) => JSON.stringify(value) === '"x"', (value: string) => encodeURIComponent(value) === "x", (value: string) => /x/g.test(value), (value: string) => value.replace("x", () => "y") === "y", (value: string) => new Intl.Collator().compare(value, "x") === 0]) {
       expect(() => terms(written(at))).toThrow(/lift\.test\.ts:\d+/);
     }
-    for (const at of [(value: "x" | "y") => table[value], (value: string) => ["x"].includes(value), (value: string) => value in table && value !== "y"].slice(0, 2)) {
+    for (const at of [(value: "x" | "y") => table[value], (value: string) => ["x"].includes(value), (value: string) => value in table && value !== "y",
+      (value: string) => seen.has(value), (value: string) => [value].join() === "x", (value: string) => String(value) === "x", (value: string) => /x/.test(value), (value: string) => [value, "y"].indexOf("x") === 0]) {
       expect(v.checkMachine(terms(written(at)).specification).states).toBe(v.checkMachine(written(at)).states);
     }
   });
@@ -129,7 +130,7 @@ describe("a machine written with values, read as terms", () => {
   });
 
   it("makes its mistakes although a goal cannot be read, and keeps the goal as it was written", () => {
-    const spec = specify(order().machine, { invariants: { counted: state => state.count >= 0 }, reaches: { "is open": state => /open/.test(state.status) } });
+    const spec = specify(order().machine, { invariants: { counted: state => state.count >= 0 }, reaches: { "is open": state => JSON.stringify(state.status) === "\"open\"" } });
     expect(() => terms(spec)).toThrow();
     const found = [...mutants(spec)];
     expect(found.length).toBe([...mutants(specify(order().machine, { invariants: { counted: state => state.count >= 0 } }))].length);
