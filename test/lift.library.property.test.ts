@@ -17,7 +17,7 @@ const State = c.object({
 const Command = c.object({ sku: c.string(), by: c.int() });
 const TEXTS = ["", "a", "b", "A", "ab", "a-b", "b-1", " a", "a ", "  ", "open", "\u00e9", "e", "\u00e9a", "\u{1f600}", "\uff5e", "toString", "__proto__", "none", "12", "\u01c6", "stra\u00dfe", "a\n"];
 const plain = (value: unknown): unknown => value instanceof Decimal ? `decimal ${value.toString()}` : value instanceof Temporal.PlainDate ? `day ${value.toString()}` : typeof value === "string" ? value.normalize("NFC") : Array.isArray(value) ? value.map(plain) : typeof value === "object" && value !== null
-  ? Object.fromEntries(Object.entries(value).filter(([, held]) => held !== undefined).map(([key, held]) => [key.normalize("NFC"), plain(held)])) : Object.is(value, -0) ? 0 : value;
+  ? Object.fromEntries(Object.entries(value).filter(([, held]) => held !== undefined).map(([key, held]) => [key, plain(held)])) : Object.is(value, -0) ? 0 : value;
 const exactly = (error: unknown) => /outside the exact number range|exceeds the safe range/.test(String(error));
 
 function compared(seed: number): { answers: number; excused: number } | undefined {

@@ -60,4 +60,10 @@ describe("what JavaScript's own functions answer, in TLA+", { timeout: 60_000 },
     const report = await v.checkMachineTla(terms(plain).specification);
     expect(report, report.reason).toMatchObject({ status: "held", reached: [{ status: "reached" }] });
   });
+
+  it("stops at a bind of a field the command's case has not, whether anything reads it or not", async () => {
+    const Item = c.int().min(0).max(1), Held = c.object({ n: c.int().min(0).max(1) }), Either = c.variants("type", { a: c.object({ x: Item }), b: c.object({}) });
+    const bound = v.specifyMachine(c.machine("bound", { state: Held, command: Either, initial: [{ n: 0 }], update: (state, command) => c.bind(Item, (command as never as { x: number }).x as never, () => ({ state })) as never }), {});
+    for (const options of [{}, { validationLimit: 1 }]) expect((await v.checkMachineTla(bound, options)).status).toBe("undetermined");
+  });
 });

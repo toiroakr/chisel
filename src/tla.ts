@@ -860,13 +860,18 @@ export class Compiler {
       if (!worked && (data?.kind !== "position" || data.measure !== "value" || this.placed(data.path, names) !== node.schema || this.mayBeLeftOut(data.path))) {
         throw new SpecificationError(holdsRational(node.schema as AnySchema) ? "TLA+ translation cannot write a rational: TLA+ has whole numbers only. Check the machine with checkMachine" : "TLA+ translation cannot preserve bind schema validation");
       }
+      const lacking = data?.kind === "position" && this.lackedBySome(data.path, names);
+      // A prover may settle `x = x` without working x out.
+      if (lacking && !this.tabulates) throw new SpecificationError("TLA+ translation cannot preserve the failure of a bind of a field some case has not");
       const local = `local${this.next++}`;
       const bound = this.value(node.value, names, false, node.schema as AnySchema);
       // The body reads the local under the schema it was bound under, which is what makes arithmetic on an integer local a whole number.
       const outer = this.locals.get(node.name);
       this.locals.set(node.name, node.schema as AnySchema);
       try {
-        return `(LET ${local} == ${bound} IN ${this.value(node.body, new Map([...names, [node.name, local]]), result, target)})`;
+        const body = this.value(node.body, new Map([...names, [node.name, local]]), result, target);
+        // TLC works out a definition only where it is read, and a run stops at a field its case has not whether the body reads it or not.
+        return `(LET ${local} == ${bound} IN ${lacking ? `IF ${local} = ${local} THEN ${body} ELSE (CHOOSE refused \\in {} : TRUE)` : body})`;
       } finally {
         if (outer === undefined) this.locals.delete(node.name); else this.locals.set(node.name, outer);
       }
@@ -1462,6 +1467,12 @@ export class Compiler {
     return schema?.kind === "optional";
   }
 
+  // Whether some case of a sum on the way declares no such field, where nothing around the read is asked which case it is.
+  private lackedBySome(path: readonly string[], names: Names): boolean {
+    const at = this.atState && !names.has(path[0]!) ? ["state", ...path] : path, root = at[0] === "state" ? this.stateSchema : at[0] === "command" ? this.commandSchema : this.locals.get(at[0]!);
+    return root !== undefined && lackedBySome(root, at.slice(1));
+  }
+
   // The schema a term reads in a rule: rooted at `state` or `command` in the update, at the state in an invariant, and unknown inside the elements a paired transition reads.
   private schemaRead(path: readonly string[], names: Names): AnySchema | undefined {
     if (this.pairing) return (path[0] === "before" || path[0] === "after") && this.pairedElement !== undefined ? schemaAtPath(this.pairedElement, path.slice(1)) : undefined;
@@ -2017,6 +2028,14 @@ function throughCases(schema: AnySchema, path: readonly string[]): AnySchema | u
   const [first, ...others] = found;
   if (first === undefined || others.length === 0) return first;
   return others.every(other => other?.kind === first.kind) ? ({ integer: int(), boolean: boolean(), string: string() } as Record<string, AnySchema>)[first.kind] : undefined;
+}
+function lackedBySome(schema: AnySchema, path: readonly string[]): boolean {
+  const held = carriedBy(schema), [key, ...rest] = path;
+  if (key === undefined) return false;
+  if (held.kind === "object") { const field = (held as ObjectSchema<ObjectShape>).shape[key] as AnySchema | undefined; return field !== undefined && lackedBySome(field, rest); }
+  if (held.kind !== "variants" || key === (held as AnyVariantsSchema).discriminant) return false;
+  const sum = held as AnyVariantsSchema;
+  return sum.variantTags.some(tag => { const shape = sum.variants[tag]!.shape as ObjectShape; return !Object.hasOwn(shape, key) || lackedBySome(shape[key] as AnySchema, rest); });
 }
 function leftOutOfCases(schema: AnySchema, path: readonly string[]): boolean {
   if (schema.kind === "optional") return true;

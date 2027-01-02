@@ -47,7 +47,7 @@ describe("a law is read as its function answers, or refused", () => {
     ["s => s.log.map(k => ({ $eq: k })).some(o => o.$eq === 'x')", "refused"],
     ["s => s.log.map(k => k === 'x' ? { a: [] } : {}).length < 2", "read", { log: ["x", "y"] }],
     ["s => (s.ns[s.n] ?? 0) + 1 > 2", "refused"],
-    ["s => [, s.on].length === 2", "read"],
+    ["s => [, s.on].length === 2", "refused"],
     ["s => s.vs.map(v => v.at === 'busy' ? { ...v, i: 0 } : v).every(v => v.at === 'idle' || v.i > 0)", "read", { vs: [{ at: "busy", i: 2 }] }],
     ["s => s.vs.reduce((m, v) => v, { at: 'idle' }).at === 'idle'", "read", { vs: [{ at: "busy", i: 2 }] }],
     ["s => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter(n => s.ns.includes(n)).concat(s.ns).length < 3", "read", { ns: [1, 2] }],

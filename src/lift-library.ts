@@ -15,8 +15,8 @@ export const LIBRARY = {
   }, [])`,
   ordered: `(a, b) => a < b ? -1 : a > b ? 1 : 0`,
   reversed: `list => list.reduce((out, one) => [one, ...out], [])`,
-  findLast: `(list, test) => { let found; list.forEach((one, index) => { if (test(one, index, list)) found = one; }); return found; }`,
-  findLastIndex: `(list, test) => { let found = -1; list.forEach((one, index) => { if (test(one, index, list)) found = index; }); return found; }`,
+  findLast: `(list, test) => list.toReversed().find((one, index) => test(one, list.length - 1 - index, list))`,
+  findLastIndex: `(list, test) => { const found = list.toReversed().findIndex((one, index) => test(one, list.length - 1 - index, list)); return found < 0 ? -1 : list.length - 1 - found; }`,
   lastIndexOf: `(list, item) => { let found = -1; list.forEach((one, index) => { if (one === item) found = index; }); return found; }`,
   slice: `(list, from, to) => {
     const start = from < 0 ? Math.max(list.length + from, 0) : from, end = to === undefined ? list.length : to < 0 ? list.length + to : to;
@@ -44,15 +44,16 @@ export const LIBRARY = {
     if (!(list.length > 0)) throw new TypeError("Reduce of empty array with no initial value");
     return list.reduce((sum, one, index) => index === 0 ? sum : step(sum, one, index, list), list[0]);
   }`,
-  distinct: `list => list.reduce((kept, one) => kept.some(other => other === one) ? kept : [...kept, one], [])`,
+  // A Set and a Map tell values apart as includes does, by which NaN is itself; === is what indexOf asks.
+  distinct: `list => list.reduce((kept, one) => kept.some(other => [other].includes(one)) ? kept : [...kept, one], [])`,
   largest: `(first, list) => list.reduce((most, one) => one > most ? one : most, first)`,
   smallest: `(first, list) => list.reduce((least, one) => one < least ? one : least, first)`,
-  entered: `(entries, key, value) => entries.some(entry => entry[0] === key) ? entries.map(entry => entry[0] === key ? { 0: key, 1: value } : entry) : [...entries, { 0: key, 1: value }]`,
-  mapped: `(entries, pairs) => pairs.reduce((kept, pair) => kept.some(entry => entry[0] === pair[0]) ? kept.map(entry => entry[0] === pair[0] ? { 0: pair[0], 1: pair[1] } : entry) : [...kept, { 0: pair[0], 1: pair[1] }], entries)`,
-  looked: `(entries, key) => { const found = entries.find(entry => entry[0] === key); return found === undefined ? undefined : found[1]; }`,
-  includes: `(list, item) => list.some(one => one === item)`,
-  added: `(list, item) => list.some(one => one === item) ? list : [...list, item]`,
-  excluding: `(list, item) => list.filter(one => one !== item)`,
+  entered: `(entries, key, value) => entries.some(entry => [entry[0]].includes(key)) ? entries.map(entry => [entry[0]].includes(key) ? { 0: key, 1: value } : entry) : [...entries, { 0: key, 1: value }]`,
+  mapped: `(entries, pairs) => pairs.reduce((kept, pair) => kept.some(entry => [entry[0]].includes(pair[0])) ? kept.map(entry => [entry[0]].includes(pair[0]) ? { 0: pair[0], 1: pair[1] } : entry) : [...kept, { 0: pair[0], 1: pair[1] }], entries)`,
+  looked: `(entries, key) => { const found = entries.find(entry => [entry[0]].includes(key)); return found === undefined ? undefined : found[1]; }`,
+  includes: `(list, item) => list.some(one => [one].includes(item))`,
+  added: `(list, item) => list.some(one => [one].includes(item)) ? list : [...list, item]`,
+  excluding: `(list, item) => list.filter(one => ![one].includes(item))`,
   each: `(list, ask) => { list.forEach(one => { ask(one, one); }); }`,
   eachEntry: `(entries, ask) => { entries.forEach(entry => { ask(entry[1], entry[0]); }); }`,
   firsts: `entries => entries.map(entry => entry[0])`,
@@ -64,7 +65,7 @@ export const LIBRARY = {
   filled: `(list, item) => list.map(() => item)`,
   itself: `one => one`,
   truth: `one => !!one`,
-  held: `(entries, key) => entries.some(entry => entry[0] === key)`,
-  dropped: `(entries, key) => entries.filter(entry => entry[0] !== key)`,
+  held: `(entries, key) => entries.some(entry => [entry[0]].includes(key))`,
+  dropped: `(entries, key) => entries.filter(entry => ![entry[0]].includes(key))`,
 } as const;
 export type Library = keyof typeof LIBRARY;

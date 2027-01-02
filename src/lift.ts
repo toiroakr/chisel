@@ -84,6 +84,10 @@ const ANEW = new Set(["map", "filter", "slice", "concat", "flatMap", "flat", "to
 const IN_PLACE = new Set(["push", "unshift", "pop", "shift", "splice", "sort", "reverse", "fill"]);
 // And those of a Set or a Map.
 // The filling of a list of its own, by a name no list has.
+// What answers an iterator of a list, a Set or a Map, and what may stand around the call and is not there when it runs.
+const ITERATORS = new Set(["keys", "values", "entries"]);
+const AROUND = new Set(["ParenthesizedExpression", "TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression", "TSInstantiationExpression"]);
+const PLACES = "toFixed of anything but a number of places from 0 to 100 written out";
 const FILLED = "#filled";
 const KEPT = new Set(["add", "set", "delete", "clear"]);
 // The texts an enum names are few, so what is asked of one is asked of each of them.
@@ -1164,7 +1168,7 @@ class Reader {
   private readonly numbered = new WeakMap<object, number>();
   private numbers = 0;
   private keyFor(value: unknown): string | undefined {
-    if (value instanceof Place) { const read = compare("==", value.term, 0); return pathsRead(read).some(path => path[0]?.startsWith("#") && !INSIDE.test(path[0])) ? undefined : placeKey(value.term); }
+    if (value instanceof Place) { const read = compare("==", value.term, 0); return pathsRead(read).some(path => path[0]?.startsWith("#") && !INSIDE.test(path[0])) ? undefined : `${placeKey(value.term)} ${boundKey(value.schema)}`; }
     if (typeof value !== "object" || value === null) return `${typeof value} ${String(value)}`;
     let id = this.numbered.get(value);
     if (id === undefined) this.numbered.set(value, id = ++this.numbers);
@@ -1248,7 +1252,7 @@ class Reader {
         if (args.length !== 2 || !textual(args[1]) || shaped === undefined && !textual(args[0])) return this.refuse(`${name} of a text, by anything but a text or a regular expression and a text`);
         if (shaped?.sticky || name === "replaceAll" && shaped?.global === false) break;
         return ask(made, shaped === undefined ? undefined : `text ${name} by`, shaped === undefined ? args : [shaped.source, shaped.flags, args[1]]);
-      case "localeCompare": if (!textual(args[0]) || args.slice(1).some(holdsSymbol)) break; return ask(FOUND_TEXT);
+      case "localeCompare": if (!textual(args[0]) || args.slice(1).some(holdsSymbol)) break; native(() => "a".localeCompare("b", ...args.slice(1) as [string])); return ask(FOUND_TEXT);
     }
     return this.refuse(`${String(name)} of a text${args.length > 0 ? ", asked this way" : ""}`);
   }
@@ -1384,19 +1388,24 @@ class Reader {
       return { [SET]: this.library("distinct", [list], facts) };
     });
   }
+  // A Set and a Map hand themselves to the function as well, which could then change or keep them.
+  private ofTwo(fn: unknown): unknown {
+    const params = this.closureOf(fn)?.node.params as Ast[] | undefined;
+    return params !== undefined && params.length <= 2 && params.every(param => param.type !== "RestElement") ? fn : this.refuse("forEach of a Set or a Map, by a function that may read the Set or the Map it is handed");
+  }
   private ofCollection(held: unknown, name: string, args: readonly unknown[] | undefined, facts: Facts | undefined): unknown {
     const kind = collectionOf(held)!, list = this.elementsOf(held, facts), [a] = args ?? [];
     if (args === undefined) return name === "size" ? this.read(list, "length", facts) : this.refuse(`${name} of a ${kind === SET ? "Set" : "Map"}`);
     if (kind === SET) {
       if (name === "has") return this.library("includes", [list, a], facts);
       if (name === "values" || name === "keys") return list;
-      if (name === "forEach") return this.library("each", [list, a], facts);
+      if (name === "forEach") return this.library("each", [list, this.ofTwo(a)], facts);
     } else {
       if (name === "has") return this.library("held", [list, a], facts);
       if (name === "get") return this.library("looked", [list, a], facts);
       if (name === "entries") return list;
       if (name === "keys" || name === "values") return this.library(name === "keys" ? "firsts" : "seconds", [list], facts);
-      if (name === "forEach") return this.library("eachEntry", [list, a], facts);
+      if (name === "forEach") return this.library("eachEntry", [list, this.ofTwo(a)], facts);
     }
     return this.refuse(`${name} of a ${kind === SET ? "Set" : "Map"}${KEPT.has(name) ? " nothing names" : ""}`);
   }
@@ -1441,7 +1450,7 @@ class Reader {
       case "absoluteValue": return this.branch(this.asBool(this.compared("<", object, nought, facts)), facts, () => made("multiply", object, new Decimal(-1)), () => object);
       case "toNumber": return this.applied("toNumber", [object], number(), facts);
       case "toString": return this.applied("String", [object], ASCII, facts);
-      case "toFixed": return typeof args[0] === "number" && args.length === 1 ? this.applied("toFixed", [object, args[0]], ASCII, facts) : this.refuse("toFixed of anything but a number of places written out");
+      case "toFixed": return args.length === 1 ? this.toFixed(object, args[0], facts) : this.refuse(PLACES);
       case "toDecimalPlaces": {
         const [places, how = (Decimal as Any).rounding as unknown] = args, mode = typeof how === "number" ? ROUNDINGS[how] : undefined;
         if (typeof places !== "number" || mode === undefined) return this.refuse("toDecimalPlaces of anything but a number of places and a way of rounding written out");
@@ -1449,6 +1458,10 @@ class Reader {
       }
       default: return this.refuse(`${name} of a decimal`);
     }
+  }
+  // Of more places than these a number throws, whatever it is.
+  private toFixed(object: unknown, places: unknown, facts: Facts | undefined): unknown {
+    return typeof places === "number" && Number.isInteger(places) && places >= 0 && places <= 100 ? this.applied("toFixed", [object, places], ASCII, facts) : this.refuse(PLACES);
   }
   private ordered(a: unknown, b: unknown, facts: Facts | undefined): unknown {
     return this.either(this.compared("<", a, b, facts), facts, () => -1, known => this.either(this.compared("==", a, b, known), known, () => 0, () => 1));
@@ -1596,7 +1609,7 @@ class Reader {
         return name === "isNaN" ? false : name === "isFinite" ? true : name === "isSafeInteger" && one instanceof Place && whole(one) ? true : this.refuse(`${name}, whose source is not in sight, of what the state holds`);
       });
       if (NUMBERS.has(kindIn(object) ?? "") && name === "toString" && args.length === 0) return this.textOf(object, facts);
-      if (NUMBERS.has(kindIn(object) ?? "") && name === "toFixed" && typeof callback === "number") return this.applied("toFixed", [object, callback], ASCII, facts);
+      if (NUMBERS.has(kindIn(object) ?? "") && name === "toFixed" && args.length === 1) return this.toFixed(object, callback, facts);
       if (object === Array && (name === "isArray" || name === "from") && args.some(holdsSymbol)) {
         if (name === "isArray") return this.over(callback, facts, one => Array.isArray(one) || this.listLike(one));
         const list = this.elementsOf(callback, facts), length = plainObject(list) ? (list as Any).length as unknown : undefined, made = typeof length === "number" ? Array.from({ length }, () => undefined) : list;
@@ -1844,6 +1857,7 @@ class Reader {
         if (node.await || node.left.type !== "VariableDeclaration") return this.refuse("a loop that gives its elements to anything but a variable of its own");
         // `list.entries()` hands each element with its place.
         const { right } = node, counted = right.type === "CallExpression" && right.arguments.length === 0 && right.callee.type === "MemberExpression" && !right.callee.computed && right.callee.property.name === "entries" && right.callee.object.name !== "Object";
+        if (node.type === "ForOfStatement") this.consumes(right);
         const given = this.eval(counted && node.type === "ForOfStatement" ? right.callee.object : right, env, facts);
         // The names `in` walks are those of the object itself: nothing a state or a source holds inherits one that is walked.
         const over = node.type === "ForOfStatement" ? given : this.over(given, facts, (one, known) => one === undefined || one === null ? [] : recordLike(one) || one instanceof Place && one.schema.kind === "object" || plainObject(one) && collectionOf(one) === undefined ? this.method(Object, "keys", [one], known) : this.refuse("a loop over the names of anything but an object")), mapped = counted && collectionOf(over) !== undefined;
@@ -1953,6 +1967,9 @@ class Reader {
       throw error;
     } finally { this.at = outer; }
   }
+  // The calls whose answer is read whole where it is given, so that an iterator is the list of what it hands out.
+  private readonly consumed = new WeakSet<Ast>();
+  private consumes(node: Ast | undefined): void { while (node !== undefined && AROUND.has(node.type)) node = node.expression as Ast; if (node !== undefined) this.consumed.add(node); }
   private evaluated(node: Ast, env: Env, facts: Facts | undefined): unknown {
     const read = (child: Ast, known = facts) => this.eval(child, env, known);
     switch (node.type) {
@@ -1971,7 +1988,7 @@ class Reader {
       case "UnaryExpression":
         if (node.operator === "!") return this.not(read(node.argument), facts);
         if (node.operator === "-") return this.over(read(node.argument), facts, (value, known) => typeof value === "number" || typeof value === "bigint" ? -value : this.binary("*", value, -1, known));
-        if (node.operator === "typeof") return this.over(read(node.argument), facts, value => value instanceof Closure ? "function" : value instanceof Unwritten ? "string" : value instanceof Numerator ? "bigint"
+        if (node.operator === "typeof") return this.over(read(node.argument), facts, value => value instanceof Closure ? "function" : value instanceof Unwritten ? value.there ? "object" : "string" : value instanceof Numerator ? "bigint"
           : ((kind: string) => kind === "decimal" || kind === "rational" ? "object" : kind)(typeOf(value)));
         if (node.operator === "delete") return this.deleted(node.argument, env, facts);
         if (node.operator === "void") { read(node.argument); return undefined; }
@@ -1991,7 +2008,9 @@ class Reader {
         return this.over(object, facts, (value, known) => value === SKIPPED || ((value === undefined || value === null) && node.optional) ? SKIPPED : this.read(value, key(known), known));
       }
       case "NewExpression": {
-        const made = read(node.callee), args = node.arguments.map((arg: Ast) => read(arg)) as unknown[];
+        const made = read(node.callee);
+        if (made === Set || made === Map) this.consumes(node.arguments[0]);
+        const args = node.arguments.map((arg: Ast) => read(arg)) as unknown[];
         if ((made === Set || made === Map) && args.length <= 1) return this.collected(made, args[0], facts);
         if (typeof made === "function" && typeof (made as Any).isDecimal === "function" && args.length === 1 && whole(args[0]) && symbolic(args[0])) return new Computed(this.written(() => round(this.emit(args[0]) as Any, 0, "floor")), { kind: "decimal", scale: 0 });
         if (typeof made !== "function" || made === Date && args.length === 0) return this.refuse("a value made by new that is not the same each time");
@@ -2010,6 +2029,7 @@ class Reader {
         };
         const args = (known: Facts | undefined) => node.arguments.flatMap((arg: Ast) => {
           if (arg.type !== "SpreadElement") return [read(arg, known)];
+          this.consumes(arg.argument);
           const list = read(arg.argument, known);
           const held = this.elementsOf(list, known);
           return Array.isArray(held) ? held as unknown[] : callee.type === "MemberExpression" && callee.object.name === "Math" ? [new Spread(held)] : this.refuse("a list of the state spread into a call");
@@ -2032,7 +2052,14 @@ class Reader {
           if (typeof name !== "string") return this.refuse("a method whose name is computed from the state");
           // What a reduce begins from is handed on as what is carried, and is the answer where there is nothing to walk.
           if (name === "reduce" && lent.includes(1)) return this.refuse("what is changed in place later, handed to a reduce that may answer it");
+          if (ITERATORS.has(name) && !this.consumed.has(node) && (Array.isArray(object) || this.listLike(object) || collectionOf(object) !== undefined || object instanceof Set || object instanceof Map)) return this.refuse(`what ${name} answers, read but once and as the list then is, anywhere but where it is spread, walked by a loop or made a list, a Set or a Map`);
+          if (object === Array && name === "from" || object === Object && name === "fromEntries") this.consumes(node.arguments[0]);
           const given = args(known);
+          // A function written in the call was held to this where it stands; one with a name is known only here.
+          if (callee.object.type === "Identifier" && this.cellOf(env, callee.object.name) !== undefined && node.arguments[0] !== undefined && !isFunction(node.arguments[0])) {
+            const params = this.closureOf(given[0])?.node.params as Ast[] | undefined;
+            if (params !== undefined && (params.length > (name === "reduce" ? 3 : 2) || params.some(param => param.type === "RestElement"))) return this.refuse("what is changed in place, handed to a function that may keep it");
+          }
           return lending(() => this.method(object, name, given, known));
         });
         return this.over(read(callee), facts, (fn, known) => fn === SKIPPED || ((fn === undefined || fn === null) && node.optional) ? SKIPPED : ((given: unknown[]) => lending(() => this.call(fn, given, known)))(args(known)));
@@ -2077,7 +2104,8 @@ class Reader {
   private list(node: Ast, env: Env, facts: Facts | undefined): unknown {
     let built: unknown = [];
     for (const element of node.elements) {
-      if (element === null) { built = this.over(built, facts, (list, known) => this.appended(list, undefined, known)); continue; }
+      if (element === null) return this.refuse("a list with a place left empty, which its methods pass over; write undefined");
+      if (element.type === "SpreadElement") this.consumes(element.argument);
       const value = element.type === "SpreadElement" ? this.elementsOf(this.eval(element.argument, env, facts), facts) : this.eval(element, env, facts);
       built = element.type === "SpreadElement" ? this.together(built, value, facts) : this.over(built, facts, (list, known) => this.appended(list, value, known));
     }

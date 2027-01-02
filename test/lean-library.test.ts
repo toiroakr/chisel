@@ -70,4 +70,12 @@ describe("what JavaScript's own functions answer, in Lean", () => {
     const proof = await proveMachine(read("return { state: { ...s, name: command.text.slice(0, 1) } };", { law: "s => s.name !== 'b' || s.on || !s.on" }), { backend: "lean", lean, search: false });
     expect(proof.status === "undetermined" && proof.reason).toContain("slice of a text, which JavaScript alone works out");
   }, 60_000);
+
+  it("is refused of a function that throws of what is written beside what it is asked", () => {
+    const scope = leanInternals.newScope(c.object({ n: c.int(), name: c.string() }) as never), held = selfTerm<{ n: number; name: string }>();
+    expect(leanInternals.mayThrow(builtin("toFixed", [held.n, 101], ""), c.string() as never, scope)).toBe("JavaScript throws of what it is asked");
+    expect(leanInternals.mayThrow(builtin("toFixed", [held.n, 100], ""), c.string() as never, scope)).toBeUndefined();
+    expect(leanInternals.mayThrow(builtin("text localeCompare", [held.name, "a", "bad_tag"], 0), c.int() as never, scope)).toBe("JavaScript throws of what it is asked");
+    expect(() => read("return { state: s };", { law: "s => s.name.localeCompare('a', 'bad_tag') >= -1" })).toThrow();
+  });
 });

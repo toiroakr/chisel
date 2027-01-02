@@ -810,13 +810,15 @@ function builtinText(node: unknown, scope: Scope): string {
   if (written.filter(arg => arg === undefined).length <= 1 && written.every((arg, index) => arg !== undefined || kinds[index] === "String")) known.calls.set(JSON.stringify(written.map(arg => arg ?? null)), written);
   return `(${[spelled, ...given].join(" ")})`;
 }
+// A function that throws of a text written in the machine is no function of every text.
+const answered = (name: string, given: readonly unknown[]): unknown => { try { return runBuiltin(name, given); } catch (error) { return refuse(`${name.replace(/^text /, "")}, which throws of what it is asked: ${(error as Error).message}`); } };
 // The functions a theorem is claimed for every one of: what is known of each is written beside it, its range and, of the texts given, what JavaScript answers.
 function functionsOf(scope: Scope, texts: readonly string[] = []): string[] {
   const written = (value: unknown) => typeof value === "string" ? value.isWellFormed() ? text(value) : undefined : typeof value === "boolean" ? String(value) : Number.isSafeInteger(value) ? integer(value as number) : undefined;
   return [...scope.nfc ? ["(nfc : String → String)"] : [], ...[...scope.unseen].flatMap(([spelled, { args, type, from, name, calls }]) => {
     const each = Array.from({ length: args }, (_, index) => `a${index}`).join(" ");
     const facts = new Set([...calls.values()].flatMap(call => (call.includes(undefined) ? texts : [""]).map(one => call.map(arg => arg ?? one)).flatMap(given => {
-      const answer = written(runBuiltin(name, given)), asked = given.map(written);
+      const answer = written(answered(name, given)), asked = given.map(written);
       return answer === undefined || asked.includes(undefined) ? [] : [`${spelled} ${asked.join(" ")} = ${answer}`];
     })));
     return [`(${spelled} : ${type})`, ...from === undefined ? [] : [`(${spelled}_range : ∀ ${each}, ${from} ≤ ${spelled} ${each} ∧ ${spelled} ${each} ≤ ${SAFE})`], ...[...facts].map((fact, index) => `(${spelled}_${index} : ${fact})`)];
@@ -845,6 +847,11 @@ function builtinMayThrow(node: unknown, schema: AnySchema, scope: Scope, counted
     const kind = exprKind(arg, scope);
     const may = mayThrow(arg, { kind: kind === "int" ? "integer" : kind === "bool" ? "boolean" : kind, invariants: [] }, scope, counted);
     if (may !== undefined) return may;
+  }
+  // What is written beside what it is asked of may be refused whatever that is, as the places of toFixed are.
+  if (divided === undefined && args.some(arg => typeof arg === "object" || typeof arg === "function")) {
+    const kinds = { string: "a", int: 1, bool: true } as Record<string, unknown>, sample = args.map(arg => typeof arg === "object" || typeof arg === "function" ? kinds[exprKind(arg, scope)] : arg);
+    if (!sample.includes(undefined)) try { runBuiltin(name, sample); } catch { return "JavaScript throws of what it is asked"; }
   }
   return undefined;
 }
@@ -1389,6 +1396,6 @@ export async function proveProperty(property: Property, schema: ObjectSchema<Obj
 }
 
 // What `lean-machine.ts` builds machine obligations from: the same translation, never a second one.
-export const leanInternals = { text, newScope, assemble, expression, proposition, constructed, bound, chosen, promises, functionsOf, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, TACTIC, SYNTHESIS };
+export const leanInternals = { text, newScope, assemble, expression, proposition, constructed, bound, chosen, promises, functionsOf, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, mayThrow, TACTIC, SYNTHESIS };
 export type LeanScope = Scope;
 export type LeanHypothesis = Hypothesis;
