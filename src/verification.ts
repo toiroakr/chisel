@@ -14,7 +14,7 @@ export { checkInterleavings } from "./interleave.js";
 export type { ExternalWrite } from "./external.js";
 export type { ExternalStep, InterleavingReport, InterleavingReportFields, InterleavingStep, InterleavingTrace } from "./interleave.js";
 export type { StateSpaceReport, StateSpaceField } from "./machine-space.js";
-export type { NamedCondition, Conditions, MachineSpecification, MachineReport, MachineReportFields, GroupSummary, MachineTrace, SearchedStep, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal, Symmetry } from "./machine-check.js";
+export type { NamedCondition, Conditions, EventLaw, EventLaws, MachineSpecification, MachineReport, MachineReportFields, GroupSummary, MachineTrace, SearchedStep, Reach, LeadsTo, Always, Eventually, InfinitelyOften, Temporal, Symmetry } from "./machine-check.js";
 export { invariant, transition } from "./world.js";
 export type { LawNotes } from "./world.js";
 export { explainMachine, renderExplanation } from "./explain.js";

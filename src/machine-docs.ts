@@ -121,6 +121,8 @@ export function machineDocs(specification: MachineSpecification<unknown, unknown
   const section = (title: string, items: readonly string[]) => { if (items.length > 0) lines.push(`## ${title}`, "", ...items, ""); };
   section("Invariants", specification.invariants.flatMap(item => [`- ${code(item.name)}: ${conditionOf(item.holds)}`, ...notesOf(item)]));
   section("Transitions", specification.transitions.flatMap(item => [`- ${code(item.name)}: ${conditionOf(item.holds)}`, ...notesOf(item)]));
+  if (machine.event !== undefined) lines.push("## Events", "", "What a command records.", "", ...table(fieldsOf(machine.event as AnySchema, "")), "");
+  section("Event laws", (specification.events ?? []).map(item => `- ${code(item.name)}: ${conditionOf(item.holds)}`));
   section("Goals", specification.reaches.flatMap(item => [`- ${code(item.name)}: some run reaches ${conditionOf(item.holds)}`, ...notesOf(item)]));
   section("Liveness", specification.liveness.map(item => item.kind === "leadsTo"
     ? `- ${code(item.name)}: whenever ${conditionOf(item.premise)}, ${conditionOf(item.conclusion)} then or later`

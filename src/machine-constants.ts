@@ -50,11 +50,12 @@ export function commandConstants(laws: readonly unknown[], starts: readonly unkn
 }
 
 interface Written {
-  readonly machine: { readonly state: unknown; readonly command: unknown; readonly update: unknown };
+  readonly machine: { readonly state: unknown; readonly command: unknown; readonly update: unknown; readonly recording?: unknown };
   readonly invariants: readonly { readonly holds: unknown }[];
   readonly transitions: readonly { readonly holds: unknown }[];
   readonly reaches: readonly { readonly holds: unknown }[];
   readonly requires: object;
+  readonly events?: readonly { readonly holds: unknown }[];
 }
 
 // The words a schema names itself (an enum's values, a sum's cases, a literal), which an open text field has no reason to hold.
@@ -89,8 +90,8 @@ export function valuesWritten(specification: Written): unknown[] {
     if (atom(value)) return;
     childrenOf(value).forEach(walk);
   };
-  walk(specification.machine.update);
-  for (const law of [...specification.invariants, ...specification.transitions, ...specification.reaches]) walk(law.holds);
+  walk(specification.machine.recording ?? specification.machine.update);
+  for (const law of [...specification.invariants, ...specification.transitions, ...specification.reaches, ...specification.events ?? []]) walk(law.holds);
   Object.values(specification.requires).forEach(walk);
   return [...found];
 }

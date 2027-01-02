@@ -9,7 +9,7 @@ import type { MachineReport, MachineSpecification } from "./machine-check.js";
 export type Evidence = "exhausted" | "restricted" | "sampled" | "assumed" | "refuted" | "unestablished";
 
 export interface Claim {
-  readonly kind: "invariant" | "transition" | "precondition";
+  readonly kind: "invariant" | "transition" | "event" | "precondition";
   readonly name: string;
   readonly text: string;
   readonly evidence: Evidence;
@@ -136,11 +136,12 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
     if (found === undefined) return claim;
     const list = claim.kind === "invariant" ? [found.invariants.get(claim.name)] : claim.kind === "precondition" ? found.preconditions.get(claim.name) ?? [] : [];
     const examples = list.filter((example): example is LawExample => example !== undefined);
-    return claim.kind === "transition" ? claim : { ...claim, examples };
+    return claim.kind === "transition" || claim.kind === "event" ? claim : { ...claim, examples };
   };
   const plain: Claim[] = [
     ...specification.invariants.map(law => ({ kind: "invariant" as const, name: law.name, text: wording("reachable state", evidenceOfInvariant(law), textOf(law.holds)), evidence: evidenceOfInvariant(law), ...notes(law) })),
     ...specification.transitions.map(law => ({ kind: "transition" as const, name: law.name, text: wording("step", evidence(law), textOf(law.holds)), evidence: evidence(law), ...notes(law) })),
+    ...(specification.events ?? []).map(law => ({ kind: "event" as const, name: law.name, text: wording("step", evidence(law), textOf(law.holds)), evidence: evidence(law) })),
     ...Object.entries(specification.requires).map(([tag, holds]) => ({ kind: "precondition" as const, name: tag, text: restricted(report as MachineReport<unknown, unknown>) ? `on the steps searched, ${tag} changes the state exactly when ${textOf(holds)}; excluded steps or outcomes were not checked` : `${tag} changes the state exactly when ${textOf(holds)}`, evidence: (refusedPrecondition(tag) ? "refuted" : base) as Evidence })),
   ];
   // Each killed change goes to the law its counterexample breaks first, found by identity, or to the precondition whose refusal it names.
@@ -154,7 +155,8 @@ export function explainMachine<State, Command>(specification: MachineSpecificati
     if (key !== undefined) noticedBy.set(key, [...noticedBy.get(key) ?? [], mutant.description]);
   }
   const lawOf = (claim: Claim): unknown => claim.kind === "invariant" ? specification.invariants.find(law => law.name === claim.name)
-    : claim.kind === "transition" ? specification.transitions.find(law => law.name === claim.name) : claim.name;
+    : claim.kind === "transition" ? specification.transitions.find(law => law.name === claim.name)
+    : claim.kind === "event" ? specification.events?.find(law => law.name === claim.name) : claim.name;
   const attributed = new Set([...noticedBy.values()].flat());
   const elsewhere = (report.mutants ?? []).filter(mutant => mutant.status === "killed" && !attributed.has(mutant.description)).map(mutant => mutant.description);
   const withNoticed = (claim: Claim): Claim => report.mutants === undefined ? claim : { ...claim, noticed: noticedBy.get(lawOf(claim)) ?? [] };

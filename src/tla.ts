@@ -24,7 +24,7 @@ import { isDecimal, isTerm, partsOfMeasure, pathsOf, termData } from "./rule.js"
 import { CARRIED, carriedRange, carriedUnits, instantUnit, refusedCalendar } from "./temporal-units.js";
 import { digitsOf, holdsDecimal, lowerDecimals, unitsAt } from "./tla-decimal.js";
 import type { AtTermData, Rule, TermData } from "./rule.js";
-import { refuseAssumed } from "./machine-refine.js";
+import { refuseUnread } from "./machine-refine.js";
 
 export interface TlaModule {
   readonly name: string;
@@ -76,7 +76,7 @@ export function toTla<State, Command>(specification: MachineSpecification<State,
   readonly domainLimit?: number;
   readonly maxCommands?: number;
 } = {}): TlaModule {
-  refuseAssumed(specification, "toTla");
+  refuseUnread(specification, "toTla");
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) throw new SpecificationError(listed.reason);
   specification = listed.specification;
@@ -202,7 +202,7 @@ const traceOf = (violation: NonNullable<Awaited<ReturnType<typeof checkTla>>["vi
   })) };
 
 export async function checkMachineTla<State, Command>(machine: MachineSpecification<State, Command>, options: TlaOptions<State, Command> = {}): Promise<TlaReport> {
-  refuseAssumed(machine, "checkMachineTla");
+  refuseUnread(machine, "checkMachineTla");
   const listed = withStarts(machine, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", states: 0, generatedStates: 0, reason: listed.reason };
   machine = listed.specification;
@@ -357,7 +357,7 @@ export async function checkInterleavingsTla<State, Command>(specification: Machi
   readonly validate?: (specification: MachineSpecification<State, Command>, module: TlaModule) => ReturnType<typeof validateTranslation>;
 }): Promise<{ readonly status: "held" | "broken" | "undetermined" | "mismatch"; readonly states: number; readonly reason?: string; readonly validation?: TranslationValidation;
   readonly mismatches?: readonly TranslationMismatch[]; readonly module?: TlaModule }> {
-  refuseAssumed(specification, "checkInterleavingsTla");
+  refuseUnread(specification, "checkInterleavingsTla");
   if (options.starts === undefined) {
     const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"), { signedZero: true });
     if ("reason" in listed) return { status: "undetermined", states: 0, reason: listed.reason };
@@ -442,7 +442,7 @@ export function interleavingsToTla<State, Command>(specification: MachineSpecifi
   readonly domainLimit?: number;
   readonly maxCommands?: number;
 }): TlaModule {
-  refuseAssumed(specification, "interleavingsToTla");
+  refuseUnread(specification, "interleavingsToTla");
   if (options.starts === undefined) {
     const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"), { signedZero: true });
     if ("reason" in listed) throw new SpecificationError(listed.reason);
@@ -566,7 +566,7 @@ export type InductiveOptions = LeanMachineOptions & { readonly backend?: "auto" 
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options?: InductiveOptions): Promise<InductiveProof>;
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend: "lean" }): Promise<LeanMachineProof>;
 export async function proveMachine<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions & { readonly backend?: "auto" | "tla" | "lean" | "smt"; readonly z3?: string } = {}): Promise<InductiveProof | LeanMachineProof> {
-  refuseAssumed(specification, "proveMachine");
+  refuseUnread(specification, "proveMachine");
   if (options.backend === "lean") return (await import("./lean-machine.js")).proveMachineWithLean(specification, options);
   if (isPlain(specification)) return { status: "undetermined", obligations: [], reason: `Machine ${specification.name} is written as a function of values, which is run and never read, so there is nothing in it to prove` };
   if (options.backend === "smt") {
@@ -679,7 +679,7 @@ async function finiteInduction<State, Command>(specification: MachineSpecificati
 // Rendering an induction module is independent of running a prover. Lean's
 // renderer conformance can check this text even for a non-inductive machine.
 export function inductionToTla<State, Command>(specification: MachineSpecification<State, Command>, requireSafeArithmetic = false): string {
-  refuseAssumed(specification, "inductionToTla");
+  refuseUnread(specification, "inductionToTla");
   const machine = { ...specification.machine, invariants: specification.invariants, transitions: specification.transitions };
   const requiredTags = Object.keys(specification.requires);
   const compiler = new Compiler(machine.state as AnySchema, machine.command as AnySchema, true, false, requireSafeArithmetic);

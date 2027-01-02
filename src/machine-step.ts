@@ -380,12 +380,13 @@ export function lawOf(condition: unknown, roots: Readonly<Record<string, AnySche
 }
 
 // What each command of `commands` leaves of a state: the state itself where the command leaves it as it is, another value before it is parsed, or `undefined`
-// where the command is to be run as `runMachine` runs it (it emits commands, has effects or is not read here).
-export function compiledSteps<State, Command>(machine: Steps<State, Command>, commands: readonly Command[]): (state: State, index: number) => unknown {
-  const output = compiledOutputs(machine, commands);
+// (`wrote` is handed the events written beside it, as they are), where the command is to be run as `runMachine` runs it (it emits commands, has effects or is not read here).
+export function compiledSteps<State, Command>(machine: Steps<State, Command> & { readonly recording?: unknown }, commands: readonly Command[], wrote: (events: unknown) => void = () => {}): (state: State, index: number) => unknown {
+  const output = compiledOutputs({ state: machine.state, command: machine.command, update: machine.recording ?? machine.update }, commands);
   return (state, index) => {
-    const answer = output(state, index) as { readonly state?: unknown } | null | undefined;
-    if (typeof answer !== "object" || answer === null || !Object.hasOwn(answer, "state") || Object.keys(answer).length !== 1) return undefined;
+    const answer = output(state, index) as { readonly state?: unknown; readonly events?: unknown } | null | undefined;
+    if (typeof answer !== "object" || answer === null || !Object.hasOwn(answer, "state") || Object.keys(answer).some(key => key !== "state" && key !== "events")) return undefined;
+    wrote(answer.events);
     return answer.state;
   };
 }

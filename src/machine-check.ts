@@ -5,7 +5,7 @@ import { sampledStarts, withStarts } from "./initial.js";
 import { nodeOf } from "./model.js";
 import { EvaluationLimit } from "./exact.js";
 import { deepEqual } from "./equal.js";
-import { MachineFailure, MachineLimitError, isMachine, positiveLimit } from "./machine.js";
+import { MachineFailure, MachineLimitError, isMachine, positiveLimit, withUpdate } from "./machine.js";
 import type { MachineOutcome, Machine, MachineExecution, MachineStep } from "./machine.js";
 import { selectedOutcomes } from "./machine-outcomes.js";
 import { findLasso } from "./liveness.js";
@@ -13,7 +13,7 @@ import type { Edge } from "./liveness.js";
 import { registerAt } from "./at-term.js";
 import { rootTerm, selfTerm } from "./rule.js";
 import type { TermOf } from "./rule.js";
-import { isVariantsSchema, tagOf } from "./schema.js";
+import { array, isVariantsSchema, tagOf } from "./schema.js";
 import type { AnySchema, Schema } from "./schema.js";
 import { checks, copyOf, isRuleOnly, lawBody, lawNotes, notesOf, pairable, refusedBy } from "./world.js";
 import type { Invariant, Law, LawNotes, Transition } from "./world.js";
@@ -40,12 +40,14 @@ export type { Symmetry } from "./machine-symmetry.js";
 
 installFastPaths();
 
-export interface MachineSpecification<State, Command> {
+export interface MachineSpecification<State, Command, Event = unknown> {
   readonly kind: "machine-specification";
   readonly name: string;
-  readonly machine: Machine<State, Command>;
+  readonly machine: Machine<State, Command, Event>;
   readonly invariants: readonly Invariant[];
   readonly transitions: readonly Transition[];
+  // What holds of each step and the events it records (`events`).
+  readonly events?: readonly EventLaw[];
   readonly reaches: readonly Reach[];
   // Where the machine may rest: a state that is not terminal and that no command changes is stuck (`checkMachine`).
   readonly terminal?: unknown;
@@ -65,6 +67,16 @@ export interface MachineSpecification<State, Command> {
   // State fields that hold a coarse machine's state in place of a detailed one's (`assumes`): `checkMachine` also checks the refinement and says what its result depends on.
   readonly assumes?: readonly Assumption[];
 }
+
+// A condition over a step: the state before, the command, the state after and the events recorded (none, for a command that records nothing or is refused).
+export interface EventLaw extends LawNotes {
+  readonly kind: "event";
+  readonly name: string;
+  readonly holds: unknown;
+}
+export type EventLaws<State, Command, Event> = {
+  readonly [name: string]: (step: { readonly before: TermOf<State>; readonly command: TermOf<Command>; readonly after: TermOf<State>; readonly events: TermOf<readonly Event[]> }) => Law;
+};
 
 // A condition over a state and a command that the specification gives a name: the name is written once, here, and every diagram that words an arrow by it reads it back.
 export interface NamedCondition {
@@ -150,10 +162,13 @@ export type Requires<State, Command> = {
   readonly [Tag in CommandTags<Command>]?: (state: TermOf<State>, command: TermOf<CommandCase<Command, Tag>>) => unknown;
 };
 
-export function specifyMachine<State, Command>(machine: Machine<State, Command>, properties: {
+export function specifyMachine<State, Command, Event = unknown>(machine: Machine<State, Command, Event>, properties: {
   readonly name?: string;
   readonly invariants?: readonly Invariant[];
   readonly transitions?: readonly Transition[];
+  // Laws of what a command records, by name, each over one step: `{ "the lines balance": ({ events }) => events.$all(event => …) }`. Unlike a transition law, each is asked of every
+  // step, one that leaves the state as it was or is refused included, so `after` need not differ from `before`.
+  readonly events?: EventLaws<State, Command, Event>;
   // States some run must reach (`reach(name, state => …)`): `checkMachine` reports each as reached, with the shortest commands to it, or not.
   readonly reaches?: readonly Reach[];
   // The states the machine may end in (`state => state.phase.$eq("closed")`). With it, `checkMachine` reports as `broken`, with the shortest commands to it,
@@ -184,8 +199,15 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
   // `assumes("approval", abstraction)`: the state field `approval` holds the coarse machine of `abstraction` (`abstracts(name, detailed, coarse, { map })`) where the
   // detailed machine would be. `checkMachine` checks that the detailed machine refines the coarse one and reports it in `assumes`; a `held` it cannot back with a `held` refinement is `undetermined`.
   readonly assumes?: readonly Assumption[];
-} = {}): MachineSpecification<State, Command> {
-  const names = [...properties.invariants ?? [], ...properties.transitions ?? [], ...properties.reaches ?? [], ...properties.liveness ?? []].map(item => item.name);
+} = {}): MachineSpecification<State, Command, Event> {
+  const events = Object.entries(properties.events ?? {}).map(([name, condition]): EventLaw => {
+    if (machine.event === undefined) throw new SpecificationError(`Machine ${machine.name} declares no event, so law ${name} has none to read`);
+    if (properties.symmetry !== undefined) throw new SpecificationError(`Machine ${machine.name} declares laws of its events, which are not checked with symmetry: a step stands for those of its whole orbit`);
+    registerAt();
+    const holds = lawBody((condition as (step: unknown) => unknown)(Object.fromEntries(["before", "command", "after", "events"].map(root => [root, rootTerm(root)]))));
+    return { kind: "event", name, holds };
+  });
+  const names = [...properties.invariants ?? [], ...properties.transitions ?? [], ...events, ...properties.reaches ?? [], ...properties.liveness ?? []].map(item => item.name);
   const repeated = names.find((item, index) => names.indexOf(item) !== index);
   if (repeated !== undefined) throw new SpecificationError(`Machine ${machine.name} names property ${repeated} more than once`);
   for (const transition of properties.transitions ?? []) {
@@ -256,7 +278,7 @@ export function specifyMachine<State, Command>(machine: Machine<State, Command>,
     ]);
   }
   return { kind: "machine-specification", name: properties.name ?? machine.name, machine,
-    invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], reaches: properties.reaches ?? [],
+    invariants: properties.invariants ?? [], transitions: properties.transitions ?? [], ...events.length === 0 ? {} : { events }, reaches: properties.reaches ?? [],
     liveness: properties.liveness ?? [], fair: [...new Set(properties.fair ?? [])], strongFair: [...new Set(properties.strongFair ?? [])],
     ...(properties.terminal === undefined ? {} : { terminal: lawBody(properties.terminal(selfTerm<State>())) }), requires, conditions, columns: properties.columns ?? [], crashes: properties.crashes ?? false,
     ...(properties.interleavings === undefined ? {} : { interleavings: properties.interleavings }),
@@ -410,7 +432,7 @@ export function preconditionFailure(condition: unknown, state: unknown, command:
 }
 
 // What `violation` says, with the invariant or transition broken, so a report can name what it protects.
-export function violationOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): { readonly reason: string; readonly law?: Invariant | Transition } | undefined {
+export function violationOf<State, Command>(specification: MachineSpecification<State, Command>, steps: readonly MachineStep<State, Command>[]): { readonly reason: string; readonly law?: Invariant | Transition | EventLaw } | undefined {
   const first = violationsOf(specification, steps, false)[0];
   return first === undefined ? undefined : first.law === undefined ? { reason: first.reason } : { reason: first.reason, law: first.law };
 }
@@ -418,7 +440,7 @@ export function violationOf<State, Command>(specification: MachineSpecification<
 // A law a step breaks: `broke` names the law, and `at` is what of the step broke it (the state after it for an invariant, the step for the others).
 interface Violation {
   readonly reason: string;
-  readonly law?: Invariant | Transition;
+  readonly law?: Invariant | Transition | EventLaw;
   readonly broke: string;
   readonly at: readonly unknown[];
 }
@@ -458,6 +480,22 @@ function violationsOf<State, Command>(specification: MachineSpecification<State,
         const reason = read(() => refusedBy(transition, specification.name, step.before, step.after));
         if (reason === unread || reason === undefined) continue;
         (found ??= []).push({ reason: after(reason), law: transition, broke: `transition ${transition.name}`, at: [step.before, step.after] });
+        if (!every) return found;
+      }
+      for (const law of specification.events ?? []) {
+        const recorded = step.events ?? [];
+        // A law that rebuilds the state may come to one its schema refuses: the events do not say what the command did, and the run is the counterexample.
+        let stopped = "";
+        const held = read(() => {
+          try { return checks(law.holds, { before: step.before, command: step.command, after: step.after, events: recorded }); }
+          catch (error) {
+            if (error instanceof EvaluationLimit) throw error;
+            stopped = `: ${error instanceof Error ? error.message : String(error)}`;
+            return false;
+          }
+        });
+        if (held === unread || held) continue;
+        (found ??= []).push({ reason: after(`Event law ${law.name} failed at ${tag ?? "a command"}, which recorded ${recorded.length === 0 ? "nothing" : startText(recorded)}${stopped}`), law, broke: `event ${law.name}`, at: [step.before, step.command, step.after] });
         if (!every) return found;
       }
       const precondition = tag === undefined ? undefined : specification.requires[tag];
@@ -685,7 +723,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   const plain = domainOf(specification.machine.command as AnySchema, domainLimit, [], { signedZero: true });
   // The values the laws and the update name matter only where the commands could not all be listed; adding them to a domain that was exhaustive could only push it past the limit.
   const commands = plain.exhaustive ? plain : domainOf(specification.machine.command as AnySchema, domainLimit,
-    [...commandConstants([...specification.invariants.map(item => item.holds), ...specification.transitions.map(item => item.holds),
+    [...commandConstants([...specification.invariants.map(item => item.holds), ...specification.transitions.map(item => item.holds), ...(specification.events ?? []).map(item => item.holds),
       ...Object.values(specification.requires), ...specification.reaches.map(goal => goal.holds)], specification.machine.initial, Math.floor(domainLimit / 8)),
       // What the update itself turns on, an amount or an id: a rule that changes at 1,000,000 is met only by a command near it.
       ...valuesWritten(specification)], { signedZero: true });
@@ -882,7 +920,10 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   // Most steps of a search leave the state as it is or lead to a state it has found already, and all there is to ask of those is the transition laws and the
   // command's precondition: each is told by the compiled step alone. `undefined` where the step is to be run and read in full: a new state, a law that breaks.
   const stateSchema = specification.machine.state as AnySchema;
-  const quick = symmetries !== undefined || project !== undefined || options.fingerprint === true || liveness || specification.columns.length > 0 ? undefined : compiledSteps(specification.machine, commandList);
+  let recorded: unknown;
+  const quick = symmetries !== undefined || project !== undefined || options.fingerprint === true || liveness || specification.columns.length > 0 ? undefined : compiledSteps(specification.machine, commandList, events => { recorded = events; });
+  const eventSchema = specification.machine.event === undefined ? undefined : array(specification.machine.event as AnySchema);
+  const quickEvents = (specification.events ?? []).map(item => eventSchema === undefined ? undefined : lawOf(item.holds, { before: stateSchema, command: specification.machine.command as AnySchema, after: stateSchema, events: eventSchema }));
   const quickLaws = specification.transitions.map(item => item.each === undefined ? lawOf(item.holds, { before: stateSchema, after: stateSchema }) : undefined);
   const quickRequires = quick === undefined ? [] : commandList.map(command => {
     const tag = tagOf(specification.machine.command as never, command);
@@ -903,6 +944,12 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
     const required = quickRequires[commandIndex];
     if (required !== undefined && required(current, commandList[commandIndex]) !== (to !== index)) return undefined;
     if (to !== index) for (const law of quickLaws) if (law?.(current, next) !== true) return undefined;
+    if (recorded !== undefined || quickEvents.length > 0) {
+      // An event its schema refuses is worded by the run of the command, as a broken law is.
+      const events = eventSchema === undefined ? undefined : parsedWith(eventSchema, recorded === undefined ? [] : recorded);
+      if (!events?.success) return undefined;
+      for (const law of quickEvents) if (law?.(current, commandList[commandIndex], next, events.value) !== true) return undefined;
+    }
     return to;
   };
   // A schema of the caller's own may throw, which the run reports.
@@ -910,7 +957,7 @@ function exploreQueue<State, Command>(specification: MachineSpecification<State,
   const parsedCommands = quick === undefined ? [] : commandList.map(command => parsedWith(specification.machine.command as Schema<Command>, command));
   // The run of a command the compiled step reads whole: it leaves another state and nothing else (no effect, no command emitted), so it has the one outcome.
   const ranAs = (next: unknown, current: State, commandIndex: number): MachineOutcome<State, Command>[] | undefined => {
-    if (next === undefined || Object.is(next, current)) return undefined;
+    if (next === undefined || Object.is(next, current) || recorded !== undefined) return undefined;
     const command = parsedCommands[commandIndex], after = parsedWith(specification.machine.state, next);
     if (!command?.success || !after?.success || deepEqual(after.value, current)) return undefined;
     return [{ result: { state: after.value, steps: [{ command: command.value, before: current, after: after.value }] } }];
@@ -1295,8 +1342,8 @@ function firstDifference<State, Command>(original: MachineSpecification<State, C
 function withMutants<State, Command>(specification: MachineSpecification<State, Command>, report: MachineReport<State, Command>,
   options: MachineCheckOptions, maxMutants: number): MachineReport<State, Command> {
   if (report.status === "broken") return { ...report, mutants: [], reason: "The machine is broken, so changes to it are not tried" };
-  const all = mutationsOf(specification.machine.update);
-  const mutants = all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: { ...specification.machine, update: mutation.update as never } }, mutation.description, options));
+  const all = mutationsOf(specification.machine.recording ?? specification.machine.update);
+  const mutants = all.slice(0, maxMutants).map(mutation => judged(specification, report, { ...specification, machine: withUpdate(specification.machine, mutation.update) }, mutation.description, options));
   return { ...report, mutants, ...all.length > maxMutants ? { mutantsOmitted: all.length - maxMutants } : {} };
 }
 
@@ -1336,7 +1383,7 @@ function judged<State, Command>(original: MachineSpecification<State, Command>, 
 // or not the machine holds.
 function checkedSites<State, Command>(specification: MachineSpecification<State, Command>, declared: NonNullable<MachineCheckOptions["mutants"]>) {
   const machine = specification.machine;
-  const sites = sitesOf(machine.update, machine.initialFrom?.where, machine.initialFrom?.derive);
+  const sites = sitesOf(machine.recording ?? machine.update, machine.initialFrom?.where, machine.initialFrom?.derive);
   for (const [name, replacements] of Object.entries(declared)) {
     const places = Object.keys(replacements);
     if (places.length === 0) throw new SpecificationError(`Mutant ${name} replaces no mutation site`);

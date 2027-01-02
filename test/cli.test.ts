@@ -103,6 +103,27 @@ describe("chisel check", () => {
 });
 
 describe("chisel machines", () => {
+  it("prints the events of a run, and names their laws beside the interleavings", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chisel-events-"));
+    try {
+      const file = join(directory, "switch.ts");
+      await writeFile(file, `import * as c from ${JSON.stringify(fixture("src/index.ts"))};
+import { specifyMachine } from ${JSON.stringify(fixture("src/verification.ts"))};
+export const machine = c.machine("switch", { state: c.boolean(), command: c.enum(["on", "off"]), event: c.string(), initial: [false],
+  update: (state, command) => c.choose(state.$eq(c.choose(command.$eq("on"), true, false)), { refused: "already so" }, { state: c.choose(state, false, true), events: ["turned"] }) });
+export const specification = specifyMachine(machine, { events: { "one at most": ({ events }) => events.$length().$lte(1) }, interleavings: { copies: ["on", "off"] } });
+`);
+      const ran = await run(["run-machine", file, "--state", "false", "--command", '"on"']);
+      expect(ran.error?.message).toBeUndefined();
+      expect(JSON.parse(stdoutOf(ran)).steps).toMatchObject([{ events: ["turned"] }]);
+      const refused = await run(["run-machine", file, "--state", "true", "--command", '"on"']);
+      expect(JSON.parse(stdoutOf(refused)).steps).toMatchObject([{ refused: "already so" }]);
+      const checked = await run(["model-check", file]);
+      expect(stdoutOf(checked)).toContain("laws of events are not read over interleavings, so this says nothing of one at most");
+      expect(JSON.parse(stdoutOf(await run(["model-check", file, "--json"])))).toMatchObject([{ status: "held" }, { eventLawsNotRead: ["one at most"] }]);
+    } finally { await rm(directory, { recursive: true }); }
+  }, 30_000);
+
   it("proves an invariant over an open command domain", async () => {
     const result = await run(["prove-machine", fixture("examples/open-machine.spec.ts"), "--json"]);
     expect(result.exitCode).toBe(0);
@@ -566,7 +587,7 @@ describe("chisel machines", () => {
     const file = fixture("test/fixtures/select-properties.spec.ts");
     const unknown = await run(["model-check", file, "--only", "nothing"]);
     expect(unknown.exitCode).toBe(1);
-    expect(String(unknown.error)).toContain("Unknown property nothing. Known invariants, transitions, reach goals and liveness properties: stays below two, never negative, never decreases, stays at zero or more");
+    expect(String(unknown.error)).toContain("Unknown property nothing. Known invariants, transitions, event laws, reach goals and liveness properties: stays below two, never negative, never decreases, stays at zero or more");
     const both = await run(["model-check", file, "--only", "never negative", "--except", "stays below two"]);
     expect(both.exitCode).toBe(1);
     expect(String(both.error)).toContain("--only and --except cannot be used together");

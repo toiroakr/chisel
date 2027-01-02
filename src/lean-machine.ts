@@ -14,13 +14,13 @@ import { isEffectRecord } from "./machine.js";
 import { nodeOf } from "./model.js";
 import { leanInternals } from "./lean-prove.js";
 import type { LeanHypothesis, LeanOptions, LeanScope } from "./lean-prove.js";
-import { refuseAssumed } from "./machine-refine.js";
+import { refuseUnread } from "./machine-refine.js";
 
 // `proveMachine(specification, { backend: "lean" })`: the invariants and transition properties of a machine as Lean theorems over every value of
 // its state and command schemas, written with the translation `lean-prove.ts` already has. An obligation counts only when Lean closes it on its
 // standard axioms; a refusal of the translation, a failed search, a missing `lean` and a `sorry` all leave it `undetermined`, with the reason.
 
-const { newScope, assemble, expression, proposition, constructed, promises, withLocal, withSelf, checkSource, tyText, fieldsOf, project, Refusal } = leanInternals;
+const { newScope, assemble, proposition, constructed, bound, chosen, promises, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, SYNTHESIS } = leanInternals;
 
 interface AnySchema { readonly kind: string; readonly [key: string]: any }
 
@@ -50,8 +50,52 @@ export type LeanMachineProof =
   | { readonly status: "undetermined"; readonly backend: "lean"; readonly obligations: readonly LeanObligation[]; readonly reason: string; readonly induction?: InductionCounterexample };
 
 const conjunction = (parts: readonly string[]) => parts.length === 0 ? "True" : parts.join(" ∧ ");
+// A search that runs past Lean's own budget fails the whole proof rather than the one attempt; `timeoutMs` is the limit a caller sets.
+const HEARTBEATS = `${SYNTHESIS}set_option maxHeartbeats 2000000\nset_option linter.all false\n`;
 const CLOSED = "first | decide | (simp; done) | grind";
 const STEP = "first | ((try dsimp only); (repeat' split) <;> first | omega | (simp_all; done) | (simp_all; omega) | grind) | grind";
+
+// The choices of an update are taken apart one by one around a statement that is not written out until its one next state is known, which keeps
+// each case as small as what it writes: a field the step leaves alone is the promise it was, and the rest is a search.
+const ITE_IND = `theorem ite_ind {α : Type} {P : α → Prop} {c : Prop} [Decidable c] {a b : α} (ha : c → P a) (hb : ¬c → P b) : P (if c then a else b) := by
+  split
+  · exact ha ‹_›
+  · exact hb ‹_›
+`;
+
+// A fold that appends one element a step is a `map`, and one that leaves out the first element a condition holds of is `eraseP`: Lean's library
+// knows how those two meet, which no search works out from the folds as they are written.
+const WALK_FORMS = `theorem length_zero {α : Type} (xs : List α) : ((xs.length : Int) = 0) = (xs = []) := by simp
+theorem foldl_snoc {α β : Type} (f : α → β) (xs : List α) (init : List β) :
+    List.foldl (fun a x => a ++ [f x]) init xs = init ++ List.map f xs := by
+  induction xs generalizing init with
+  | nil => simp
+  | cons x t ih => simp [ih]
+theorem foldl_taken {α : Type} (p : α → Prop) [DecidablePred p] (xs k : List α) :
+    List.foldl (fun (a : Bool × List α) x => if (¬ (a.1 = true)) ∧ p x then (true, a.2) else (a.1, a.2 ++ [x])) (true, k) xs = (true, k ++ xs) := by
+  induction xs generalizing k with
+  | nil => simp
+  | cons x t ih => simp at ih; simp [ih]
+theorem foldl_take {α : Type} (p : α → Prop) [DecidablePred p] (xs k : List α) :
+    List.foldl (fun (a : Bool × List α) x => if (¬ (a.1 = true)) ∧ p x then (true, a.2) else (a.1, a.2 ++ [x])) (false, k) xs = (xs.any (fun x => decide (p x)), k ++ xs.eraseP (fun x => decide (p x))) := by
+  induction xs generalizing k with
+  | nil => simp
+  | cons x t ih =>
+    by_cases h : p x
+    · have := foldl_taken p t k
+      simp at this
+      simp [h, this]
+    · simp at ih
+      simp [h, ih]
+theorem foldl_take_false {α : Type} (p : α → Prop) [DecidablePred p] (xs k : List α) :
+    List.foldl (fun (a : Bool × List α) x => if (a.1 = false) ∧ p x then (true, a.2) else (a.1, a.2 ++ [x])) (false, k) xs = (xs.any (fun x => decide (p x)), k ++ xs.eraseP (fun x => decide (p x))) := by
+  have := foldl_take p xs k
+  simpa using this
+`;
+const WALKED = "(simp only [length_zero, foldl_snoc, foldl_take, foldl_take_false, List.foldl_append, List.foldl_cons, List.foldl_nil, String.reduceEq, reduceCtorEq, false_or, or_false, true_or, or_true, ite_true, ite_false, List.nil_append] at *; first | grind | (simp_all [Prod.ext_iff, List.eraseP_map, List.any_map, List.eraseP_cons, Function.comp_def]; done))";
+// What is left of a statement once a field that may be left out is known to be there, or not.
+const THERE = "Option.isSome_some, Option.isSome_none, Option.getD_some, Option.some.injEq, forall_eq', reduceCtorEq, Bool.false_eq_true, false_implies, implies_true, not_true_eq_false, not_false_eq_true, false_or, or_false, true_or, or_true, true_and, and_true, false_and, and_false, ite_true, ite_false";
+const byCase = (next: string, type: string, goal: string, known: string): string => `(obtain ⟨P, hP⟩ : ∃ P : ${type} → Prop, P = fun ${next} => ${goal} := ⟨_, rfl⟩; (suffices P ${next} by rw [hP] at this; exact this); rw [hn]; clear hn ${next}; (try dsimp only); (repeat' (refine ite_ind ?_ ?_ <;> intro _)) <;> (rw [hP]; clear hP P; (try dsimp only)) <;> ${known}(repeat' apply And.intro) <;> first | assumption | omega | grind | ${WALKED})`;
 
 // The statement over every state a command with effects may end in is a conjunction with a case split inside each part.
 const STEP_EACH_END = "first | ((try dsimp only); (repeat' (first | split | apply And.intro)) <;> first | omega | (simp_all; done) | (simp_all; omega) | grind) | grind";
@@ -87,11 +131,9 @@ function leaves(value: unknown, pick: (record: Record<string, unknown>) => strin
     if (typeof value !== "object" || value === null || Array.isArray(value)) return refuse("an update that is not a record with a state");
     return pick(value as Record<string, unknown>);
   }
-  if (node.kind === "choose") return `(if ${proposition(node.condition, scope)} then ${leaves(node.yes, pick, scope)} else ${leaves(node.no, pick, scope)})`;
+  if (node.kind === "choose") return chosen(node, scope, value => leaves(value, pick, scope));
   if (node.kind === "bind") {
-    const name = `l${scope.counter++}`;
-    const value0 = expression(node.value, scope);
-    return withLocal(node.name, { text: name, schema: node.schema as AnySchema }, scope, () => `(let ${name} := ${value0}; ${leaves(node.body, pick, scope)})`);
+    return bound(node, scope, () => leaves(node.body, pick, scope));
   }
   return refuse(`the node ${node.kind} in an update`);
 }
@@ -111,12 +153,12 @@ function effectLists(value: unknown, scope: LeanScope, build: (effects: readonly
     return build(value as Record<string, unknown>[]);
   }
   const node = nodeOf(value);
-  if (node?.kind === "choose") return `(if ${proposition(node.condition, scope)} then ${effectLists(node.yes, scope, build)} else ${effectLists(node.no, scope, build)})`;
+  if (node?.kind === "choose") return chosen(node, scope, value => effectLists(value, scope, build));
   return refuse("effects that are neither a list written out nor a choice between such lists");
 }
 
 export async function proveMachineWithLean<State, Command>(specification: MachineSpecification<State, Command>, options: LeanMachineOptions = {}): Promise<LeanMachineProof> {
-  refuseAssumed(specification, "proveMachineWithLean");
+  refuseUnread(specification, "proveMachineWithLean");
   if (isPlain(specification)) return { status: "undetermined", backend: "lean", obligations: [], reason: `Machine ${specification.name} is written as a function of values, which is run and never read, so there is nothing in it to prove` };
   const listed = withStarts(specification, positiveLimit(options.domainLimit, 10000, "domainLimit"));
   if ("reason" in listed) return { status: "undetermined", backend: "lean", obligations: [], reason: listed.reason };
@@ -130,8 +172,11 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
 
   const fresh = (): LeanScope => { const scope = newScope(input); scope.used.add("state"); scope.used.add("command"); return scope; };
   const S = "«v_state»", C = "«v_command»", N = "«v_next»";
-  const invariantsOn = (scope: LeanScope, state: string): LeanHypothesis[] => specification.invariants.map(item => ({
-    prop: withSelf({ text: state, schema: stateSchema }, scope, () => proposition(item.holds as never, scope)), label: `invariant ${item.name}` }));
+  // An invariant the translation does not read is not assumed, which only makes what is left to prove stronger; its own obligation stays open.
+  const invariantsOn = (scope: LeanScope, state: string): LeanHypothesis[] => specification.invariants.flatMap(item => {
+    try { return [{ prop: withSelf({ text: state, schema: stateSchema }, scope, () => proposition(item.holds as never, scope)), label: `invariant ${item.name}` }]; }
+    catch (error) { if (error instanceof Refusal) return []; throw error; }
+  });
   const nextOf = (scope: LeanScope) => leaves(machine.update, record => {
     if (!Object.hasOwn(record, "state")) return refuse("an update that writes no state");
     return constructed(stateSchema, record.state, scope);
@@ -140,7 +185,7 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     const list = (emitted: unknown): string => {
       if (Array.isArray(emitted)) return `([${emitted.map(item => constructed(commandSchema, item, scope)).join(", ")}] : List ${commandTy})`;
       const node = nodeOf(emitted);
-      if (node?.kind === "choose") return `(if ${proposition(node.condition, scope)} then ${list(node.yes)} else ${list(node.no)})`;
+      if (node?.kind === "choose") return chosen(node, scope, list);
       return refuse("emitted commands that are neither a list nor a choice between lists");
     };
     return list(record.commands === undefined ? [] : record.commands);
@@ -158,7 +203,7 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
   // Whether some leaf writes a command that may be emitted: with none, `emitted commands` is a vacuous goal and an unread rule on the command is no gap.
   const emits = (() => {
     let found = false;
-    try { leaves(machine.update, record => { if (record.commands !== undefined && !(Array.isArray(record.commands) && record.commands.length === 0)) found = true; return ""; }, fresh()); } catch (error) { if (!(error instanceof Refusal)) throw error; }
+    try { leaves(machine.update, record => { if (record.commands !== undefined && !(Array.isArray(record.commands) && record.commands.length === 0)) found = true; return ""; }, fresh()); } catch (error) { if (!(error instanceof Refusal)) throw error; return true; }
     return found;
   })();
   type Which = "final" | "ends" | "declared";
@@ -192,23 +237,36 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
   }
 
   // A theorem over a state and command that keep the schemas' promises and the invariants, and the state(s) the command leads to.
-  const inductive = (name: string, statement: (scope: LeanScope, state: string) => string | readonly string[], run: Run = {}): string => {
+  const inductive = (name: string, stated: (scope: LeanScope, state: string) => string | readonly string[], run: Run = {}): string => {
     const scope = fresh();
-    const extra = [...(run.invariants === false ? [] : invariantsOn(scope, S)), ...(run.assume?.(scope) ?? [])];
+    // Only a walk of the update has facts worked out for it: what a law walks is what there is to prove.
+    const aside = <T>(write: () => T): T => {
+      const before = new Set(scope.walks.keys());
+      try { return write(); } finally { for (const walk of [...scope.walks.keys()]) if (!before.has(walk)) scope.walks.delete(walk); }
+    };
+    const statement = (given: LeanScope, state: string) => aside(() => stated(given, state));
+    const extra = aside(() => [...(run.invariants === false ? [] : invariantsOn(scope, S)), ...(run.assume?.(scope) ?? [])]);
     const which = run.next ?? "ends";
     if (which !== "none" && effectful) {
       const goal = overEnds(scope, which, state => statement(scope, state));
-      const { binders, preamble, unpack } = assemble(input, scope, extra);
-      return `${run.lemmas ?? ""}${preamble}theorem ${name} ${binders} :\n    ${goal} := by\n  ${unpack}${run.tactic ?? STEP_EACH_END}\n#print axioms ${name}\n`;
+      const { binders, named, preamble, unpack } = assemble(input, scope, extra);
+      const walks = walkFacts(scope, named);
+      return `${HEARTBEATS}${run.lemmas ?? ""}${walks.lemmas}${preamble}theorem ${name} ${binders} :\n    ${goal} := by\n  ${unpack}${walks.facts}${run.tactic ?? STEP_EACH_END}\n#print axioms ${name}\n`;
     }
     const next = which === "none" ? undefined : nextOf(scope);
     const written = statement(scope, N);
     const parts = typeof written === "string" ? [written] : written;
     const goal = conjunction(parts);
     const proof = run.tactic ?? (parts.length > 1 ? `(refine ⟨${parts.map(() => "?_").join(", ")}⟩) <;> (${STEP})` : STEP);
-    const { binders, preamble, unpack } = assemble(input, scope, extra);
+    const { binders, named, preamble, unpack } = assemble(input, scope, extra);
+    const walks = walkFacts(scope, named);
+    // An update that asks whether a field is there is proved where it is and where it is not, each with what it holds written out.
+    const asked = [...scope.asked].filter(item => !item.includes(N) && !item.includes(".getD") && closed(item)).slice(0, 3);
+    const held = `simp only [${asked.map((_, index) => `o${index}`).join(", ")}, ${THERE}]`;
+    const apart = asked.length === 0 || next === undefined || run.tactic !== undefined ? "" : [
+      ...asked.map((item, index) => `rcases o${index} : ${item} with _ | w${index}`), `(try ${held} at ${[...named.map(item => item.name), "hn"].join(" ")})`, ...walks.names.map(item => `(try ${held} at ${item})`)].join(" <;> ");
     const nextBinders = next === undefined ? "" : ` (${N} : ${stateTy}) (hn : ${N} = ${next})`;
-    return `${run.lemmas ?? ""}${preamble}theorem ${name} ${binders}${nextBinders} :\n    ${goal} := by\n  ${unpack}${next === undefined ? "" : "subst hn\n  "}${proof}\n#print axioms ${name}\n`;
+    return `${HEARTBEATS}${run.lemmas ?? ""}${next === undefined || run.tactic !== undefined ? "" : ITE_IND + WALK_FORMS}${walks.lemmas}${preamble}theorem ${name} ${binders}${nextBinders} :\n    ${goal} := by\n  ${unpack}${walks.facts}${next === undefined ? proof : run.tactic === undefined ? `first\n  | ${apart === "" ? "" : `(${apart} <;> `}${byCase(N, stateTy!, goal, apart === "" ? "" : `(try ${held}) <;> `)}${apart === "" ? "" : ")"}\n  | (subst hn; ${proof})` : `subst hn\n  ${proof}`}\n#print axioms ${name}\n`;
   };
 
   const plans: Plan[] = [];
@@ -219,13 +277,14 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
       const text = constructed(stateSchema, value, scope);
       return specification.invariants.map(item => withSelf({ text, schema: stateSchema }, scope, () => proposition(item.holds as never, scope)));
     });
-    return `theorem initial ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial\n`;
+    return `${HEARTBEATS}theorem initial ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial\n`;
   } });
   plans.push({ name: "state contract", build: () => inductive("state_contract", (scope, state) => {
     const after = strictly(scope, () => promises(stateSchema, state, "state", scope)).filter(item => item.nfc === undefined || scope.nfc);
     return after.map(item => item.prop);
   }, { next: "declared" }) });
   plans.push({ name: "emitted commands", build: () => inductive("emitted_commands", scope => {
+    if (!emits) return "True";
     const list = commandsOf(scope);
     const item = "e";
     const after = (emits ? strictly(scope, () => promises(commandSchema, item, "command", scope)) : promises(commandSchema, item, "command", scope)).filter(entry => entry.nfc === undefined || scope.nfc);
@@ -275,7 +334,7 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     plans.push({ name: named(`keys at ${item.each.path.join(".")} distinct initially`), build: () => {
       const scope = fresh();
       const goals = machine.initial.map(value => distinct(constructed(stateSchema, value, scope)));
-      return `theorem initial_keys ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial_keys\n`;
+      return `${HEARTBEATS}theorem initial_keys ${scope.nfc ? "(nfc : String → String) " : ""}:\n    ${conjunction(goals)} := by\n  ${CLOSED}\n#print axioms initial_keys\n`;
     } });
     const assume = (): ((scope: LeanScope) => LeanHypothesis[]) => () => [{ prop: distinct(S), label: `the keys at ${item.each!.path.join(".")} are distinct` }];
     plans.push({ name: named(`keys at ${item.each.path.join(".")} stay distinct`), build: () => inductive("keys_distinct", (_scope, state) => distinct(state), { assume: assume() }) });

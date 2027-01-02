@@ -8,7 +8,7 @@ import { canonicalOf, compileSymmetry, updateGap } from "./machine-symmetry.js";
 import type { Symmetries, Symmetry } from "./machine-symmetry.js";
 import { MachineLimitError, positiveLimit, runMachineOutcomes } from "./machine.js";
 import type { Machine, MachineStep } from "./machine.js";
-import type { MachineReport, MachineSpecification } from "./machine-check.js";
+import type { EventLaw, MachineReport, MachineSpecification } from "./machine-check.js";
 import { conditionsAsBooleans, interpret } from "./model.js";
 import type { Template } from "./model.js";
 import { registerAt } from "./at-term.js";
@@ -453,8 +453,9 @@ export function withAssumptions<State, Command>(specification: MachineSpecificat
     reason: `held only if ${open.map(item => `${item.detailed} refines ${item.coarse}`).join(" and ")}, which ${open.map(item => item.status === "not run" ? "was not checked" : `the refinement check answered ${item.status}${item.reason === undefined ? "" : ` (${item.reason})`}`).join("; ")}` };
 }
 
-// An engine that reports a result without the refinement answer refuses a specification that holds a coarse machine in a field.
-export function refuseAssumed(specification: { readonly name: string; readonly assumes?: readonly Assumption[] }, what: string): void {
+// An engine that reports a result without the refinement answer refuses a specification that holds a coarse machine in a field, and one that reads the states alone refuses laws of the events.
+export function refuseUnread(specification: { readonly name: string; readonly assumes?: readonly Assumption[]; readonly events?: readonly EventLaw[] }, what: string): void {
+  if ((specification.events?.length ?? 0) > 0) throw new SpecificationError(`Machine ${specification.name} declares laws of the events it records (${specification.events!.map(law => law.name).join(", ")}), which only checkMachine and simulateMachine read: hand ${what} the specification without them, { ...specification, events: [] }`);
   if (specification.assumes !== undefined && specification.assumes.length > 0) {
     throw new SpecificationError(`${what} does not check the refinement that ${specification.name} assumes (${specification.assumes.map(item => item.field).join(", ")}); use checkMachine, whose answer says what the result depends on`);
   }

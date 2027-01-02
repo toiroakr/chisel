@@ -800,7 +800,8 @@ const modelCheckCommand = defineCommand({
         };
         return [{ name: declaration.name, ...assumedOf(declaration.name), ...checked },
           ...(interleavingOptions === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
-            ...checkInterleavings(declaration, interleavingOptions), ...(interleavingOptions.faults === false ? { faults: false as const } : {}) }])];
+            ...checkInterleavings({ ...declaration, events: [] }, interleavingOptions), ...(interleavingOptions.faults === false ? { faults: false as const } : {}),
+            ...(declaration.events === undefined ? {} : { eventLawsNotRead: declaration.events.map(law => law.name) }) }])];
       }
       const { module: _module, ...report } = await checkMachineTla(declaration,
         { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
@@ -853,6 +854,7 @@ const modelCheckCommand = defineCommand({
         console.log(`  probabilistic: states are kept as ${bits}-bit hashes, and the chance that two distinct states shared one is at most ${collisionBound.toExponential(2)}${report.status === "held" ? ", so held is not a proof" : ""}`);
       }
       if ("faults" in report && report.faults === false) console.log(`  no effect was failed and no process died (--no-faults)${report.status === "held" ? ", so held says nothing of a run where one does" : ""}`);
+      if ("eventLawsNotRead" in report) console.log(`  laws of events are not read over interleavings, so this says nothing of ${(report.eventLawsNotRead as readonly string[]).join(", ")}`);
       const listed = "counterexamples" in report ? report.counterexamples as readonly LawNotes[] | undefined : undefined;
       if (listed) console.log(`  ${listed.length} counterexample${listed.length === 1 ? "" : "s"}, the shortest for ${args.counterexamples === "each-law" ? "each law broken" : "each state that breaks a law"}:`);
       for (const found of listed ?? ("counterexample" in report && report.counterexample ? [report.counterexample as LawNotes] : [])) {
@@ -1132,13 +1134,13 @@ class UsageError extends Error {
 function selectedProperties(machines: readonly MachineSpecification<unknown, unknown>[], only: readonly string[], except: readonly string[]): readonly MachineSpecification<unknown, unknown>[] {
   const requested = [...only, ...except];
   if (requested.length === 0) return machines;
-  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions, ...machine.reaches, ...machine.liveness].map(item => item.name);
+  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions, ...machine.events ?? [], ...machine.reaches, ...machine.liveness].map(item => item.name);
   const known = [...new Set(machines.flatMap(namesOf))];
   const unknown = requested.filter(name => !known.includes(name));
-  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants, transitions, reach goals and liveness properties: ${known.join(", ")}`);
+  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants, transitions, event laws, reach goals and liveness properties: ${known.join(", ")}`);
   const kept = (item: { readonly name: string }) => only.length > 0 ? only.includes(item.name) : !except.includes(item.name);
   return machines.filter(machine => only.length === 0 || namesOf(machine).some(name => only.includes(name)))
-    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept), reaches: machine.reaches.filter(kept), liveness: machine.liveness.filter(kept) }));
+    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept), events: (machine.events ?? []).filter(kept), reaches: machine.reaches.filter(kept), liveness: machine.liveness.filter(kept) }));
 }
 
 async function loadSpecifications(file: string, name?: string): Promise<readonly MachineSpecification<unknown, unknown>[]> {

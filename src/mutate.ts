@@ -1,4 +1,4 @@
-import { effect, isEffectRecord } from "./machine.js";
+import { effect, isEffectRecord, withUpdate } from "./machine.js";
 import type { Effect } from "./machine.js";
 import { childrenOf, expressionOf, nodeOf } from "./model.js";
 import type { Node } from "./model.js";
@@ -194,7 +194,7 @@ export function sitesOf(...templates: readonly unknown[]): ReadonlyMap<string, r
 // The machine with each named site replaced: in `update`, and in the `where` and `derive` of `initialFrom`, which is how a change to the starts is written.
 // A replacement that is a function (and no term, which may be one) is handed the context of each place it replaces. A record site is replaced as a whole where the
 // machine still holds it, and leaf by leaf where `ite` or `select` took it apart; a leaf held in two fields takes one value, or the replacement is refused.
-export function mutatedMachine<M extends { readonly update: unknown; readonly initialFrom?: { readonly where?: unknown; readonly derive?: Readonly<Record<string, unknown>> } }>(
+export function mutatedMachine<M extends { readonly name?: string; readonly update: unknown; readonly recording?: unknown; readonly initialFrom?: { readonly where?: unknown; readonly derive?: Readonly<Record<string, unknown>> } }>(
   machine: M, sites: ReadonlyMap<string, readonly SitePlace[]>, replacements: Readonly<Record<string, unknown>>): M {
   const chosen = new Map<object, unknown>();
   for (const [name, to] of Object.entries(replacements)) {
@@ -222,7 +222,7 @@ export function mutatedMachine<M extends { readonly update: unknown; readonly in
   }
   const change = (template: unknown) => replacedAll(template, chosen);
   const from = machine.initialFrom;
-  return { ...machine, update: change(machine.update),
+  return { ...withUpdate(machine, change(machine.recording ?? machine.update)),
     ...from === undefined ? {} : { initialFrom: { ...from, ...from.where === undefined ? {} : { where: change(from.where) },
       ...from.derive === undefined ? {} : { derive: change(from.derive) as Readonly<Record<string, unknown>> } } } };
 }

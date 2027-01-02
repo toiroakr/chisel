@@ -17,6 +17,7 @@ type AnyMachine = Machine<unknown, unknown>;
 export function encodeExecution(declaration: AnyMachine, result: MachineExecution<unknown, unknown>): unknown {
   const output = encode(object({ state: declaration.state, steps: array(object({
     command: declaration.command, before: declaration.state, after: declaration.state,
+    refused: string().optional(), events: array((declaration.event ?? object({})) as AnySchema).optional(),
     performed: array(object({ name: string(), outcome: enumOf(["succeeded", "failed"] as const) })).optional(),
     died: object({ after: int() }).optional(),
   })) }), result);

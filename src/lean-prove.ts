@@ -54,7 +54,16 @@ interface Scope {
   // What must be there on the way to what a condition reads: a field that may be left out, with the name that stands for what it holds, and the cases of a sum that have a field.
   // The condition is claimed of a value that is there, as `holds` reads it of an absent one.
   through?: ({ readonly name: string; readonly optional: string } | { readonly among: string })[] | undefined;
+  // The cases the choices around what is written leave a sum, by the text of its tag.
+  readonly left: Map<string, readonly string[]>;
+  // The fields that may be left out and that those choices found there, by the text of the optional.
+  readonly present: Set<string>;
+  // Every one so found anywhere in what is written, which a proof takes apart first.
+  readonly asked: Set<string>;
+  // The folds written so far that read nothing bound around them, by their text: what an induction on the list can say of each one's answer.
+  readonly walks: Map<string, Walk>;
 }
+interface Walk { readonly step: string; readonly initial: string; readonly list: string; readonly element: AnySchema; readonly output: AnySchema }
 
 const OPERATORS: Readonly<Record<string, string>> = { "<": "<", "<=": "≤", ">": ">", ">=": "≥", "==": "=", "!=": "≠" };
 const SAFE = 9007199254740991;
@@ -170,7 +179,9 @@ function bindingAt(path: readonly string[], scope: Scope): Binding {
     rest = path.slice(1);
   }
   const held = (): void => {
-    if (current.schema.kind !== "optional" || scope.through === undefined) return;
+    if (current.schema.kind !== "optional") return;
+    if (scope.present.has(current.text)) { current = { text: `(${current.text}.getD default)`, schema: current.schema.schema as AnySchema }; return; }
+    if (scope.through === undefined) return;
     const name = fresh("w", scope);
     scope.through.push({ name, optional: current.text });
     current = { text: name, schema: current.schema.schema as AnySchema };
@@ -183,13 +194,14 @@ function bindingAt(path: readonly string[], scope: Scope): Binding {
     if (index < 0) return refuse(`the field ${key}, which the schema does not have`);
     // A field of some cases of a sum stands in the translation of the others too, holding nothing the run reads.
     if (current.schema.kind === "variants" && key !== current.schema.discriminant && scope.through !== undefined) {
-      const sum = current.schema, tags = sum.variantTags as readonly string[], having = tags.filter(tag => Object.hasOwn(sum.variants[tag]!.shape as object, key));
+      const sum = current.schema, tags = sum.variantTags as readonly string[], left = scope.left.get(project(current.text, 0, fields.length)) ?? tags;
+      const having = left.every(tag => Object.hasOwn(sum.variants[tag]!.shape as object, key)) ? tags : tags.filter(tag => Object.hasOwn(sum.variants[tag]!.shape as object, key));
       if (having.length < tags.length) scope.through.push({ among: `(${having.map(tag => `${project(current.text, 0, fields.length)} = ${text(tag)}`).join(" ∨ ")})` });
       if (having.length < tags.length && having.some(tag => (sum.variants[tag]!.shape as Record<string, AnySchema>)[key]!.kind === "optional") !== having.every(tag => (sum.variants[tag]!.shape as Record<string, AnySchema>)[key]!.kind === "optional")) return refuse(`the field ${key}, which only some cases of a sum may leave out`);
     }
     current = { text: project(current.text, index, fields.length), schema: fields[index]!.schema };
   }
-  held();
+  if (scope.through !== undefined) held();
   return current;
 }
 
@@ -234,6 +246,7 @@ function withLocal<T>(name: string, binding: Binding, scope: Scope, run: () => T
 }
 
 function proposition(rule: Rule, scope: Scope): string {
+  if (nodeOf(rule) !== undefined) return lawOf(rule, scope);
   if (rule.kind === "and" || rule.kind === "or" || rule.kind === "not") return claimed(rule, scope);
   const outer = scope.through, through: NonNullable<Scope["through"]> = scope.through = [];
   try {
@@ -282,6 +295,10 @@ function claimed(rule: Rule, scope: Scope): string {
       else if (typeof rule.right === "number" && typeof rule.left !== "number") { left = operand(rule.left, scope); right = plain(rule.right, left); }
       else { left = operand(rule.left, scope); right = operand(rule.right, scope); }
       for (const side of [rule.left, rule.right]) if (isTerm(side) && termData(side).kind === "position" && carriesRecord(place((termData(side) as { path: readonly string[] }).path, "value", scope).schema) && (termData(side) as { measure: string }).measure === "value") return refuse("a comparison of a record (the entries have no order, and a list of them has one)");
+      if (left.kind === "other" && right.kind === "other" && isTerm(rule.left) && isTerm(rule.right)) {
+        const at = (side: unknown) => place((termData(side as never) as { path: readonly string[] }).path, "value", scope).schema;
+        if (!sameConstructionShape(at(rule.left), at(rule.right))) return refuse("a comparison of two values whose schema shapes differ");
+      }
       if (left.kind !== "other" && right.kind !== "other" && !alike(left.kind, right.kind)) return refuse(`a comparison of a ${left.kind} with a ${right.kind}`);
       if (rule.operator !== "==" && rule.operator !== "!=" && !NUMERIC.has(left.kind) && !CARRIED.has(left.kind)) {
         // `compareText` orders NFC code points, as Lean's `String` order does (a string field is held in NFC, an enum or literal declares NFC text); a rawString is kept as written, so its order is not that.
@@ -333,7 +350,7 @@ function claimed(rule: Rule, scope: Scope): string {
         default: return refuse(`the relation ${rule.relation}`);
       }
     }
-    // What is no rule (a law worked out by an expression, or a function of values) is not read as one.
+    // What is no rule (a function of values) is not read as one.
     default: return refuse("a condition that is worked out by an expression");
   }
 }
@@ -370,15 +387,35 @@ function parsed(schema: AnySchema, value: string, scope: Scope): string {
   return value;
 }
 
+// The list a walk goes through, each element parsed by the walk's element schema.
+function walked(node: { readonly values: unknown; readonly element: unknown }, scope: Scope): string {
+  return constructed({ kind: "array", element: node.element as AnySchema, invariants: [] }, node.values, scope);
+}
+
+// What a value already held to `source` is once `target` parses it. Text inside an object or a list is normalised by the parse, which changes
+// nothing where the source holds NFC text, and is not written where it may.
+function reparsed(source: AnySchema, target: AnySchema, value: string, scope: Scope): string {
+  if (!sameConstructionShape(source, target, kindOf(target) === "other")) return refuse("a copied value whose schema shape differs from its destination");
+  tyText(target);
+  if (target.kind === "string") { scope.nfc = true; return `(nfc ${value})`; }
+  return value;
+}
+
+// Whether a text reads no name bound around it: every one of the translation's own names in it is bound in it.
+function closed(written: string): boolean {
+  const own = new Set([...written.matchAll(/(?:fun ((?:l\d+ ?)+)=>|let (l\d+) :|[∀∃] ([ew]\d+),)/g)].flatMap(([, walked, held, some]) => (walked ?? held ?? some)!.trim().split(" ")));
+  return [...written.matchAll(/(?<![\w»])[lew]\d+(?!\w)/g)].every(([name]) => own.has(name));
+}
+
 // The step of a fold as a Lean function (its accumulator and element named by the binders inside it), its first value and its list.
 function foldParts(node: FoldNode, scope: Scope): { step: string; initial: string; list: string } {
-  const list = expression(node.values, scope);
-  const initial = parsed(node.output as AnySchema, expression(node.initial, scope), scope);
+  const list = walked(node, scope);
+  const initial = constructed(node.output as AnySchema, node.initial, scope);
   const accumulator = fresh("l", scope);
   const element = fresh("l", scope);
   tyText(node.element as AnySchema);
   const body = withLocal(node.accumulator, { text: accumulator, schema: node.output as AnySchema }, scope, () =>
-    withLocal(node.name, { text: element, schema: node.element as AnySchema }, scope, () => parsed(node.output as AnySchema, expression(node.body, scope), scope)));
+    withLocal(node.name, { text: element, schema: node.element as AnySchema }, scope, () => constructed(node.output as AnySchema, node.body, scope)));
   return { step: `(fun ${accumulator} ${element} => ${body})`, initial, list };
 }
 
@@ -402,6 +439,11 @@ function sameConstructionShape(source: AnySchema, target: AnySchema, copied = fa
   return kindOf(source) !== "other" && kindOf(source) === kindOf(target);
 }
 
+// A field that may be left out, taken where a value is: what it holds, where a choice around it found it there.
+function there(at: Binding, target: AnySchema, scope: Scope): Binding {
+  return at.schema.kind === "optional" && target.kind !== "optional" && scope.present.has(at.text) ? { text: `(${at.text}.getD default)`, schema: at.schema.schema as AnySchema } : at;
+}
+
 // Under which cases of the sums on its way a place is there at all.
 function casesHaving(path: readonly string[], scope: Scope): string[] {
   const outer = scope.through, through: NonNullable<Scope["through"]> = scope.through = [];
@@ -409,16 +451,74 @@ function casesHaving(path: readonly string[], scope: Scope): string[] {
   return through.flatMap(item => "among" in item ? [item.among] : []);
 }
 
+// Whether a place is there whatever the case of a sum on its way, and the fields on it that may be left out are known to be there.
+function unguarded(path: readonly string[], scope: Scope): boolean {
+  try { bindingAt(path, scope); return casesHaving(path, scope).length === 0; } catch (error) { if (error instanceof Refusal) return false; throw error; }
+}
+
+// What is written where a condition holds, or fails: a choice on the tag of a sum leaves it the cases that answer so, whose fields are there, and
+// one on whether a field is there says that it is.
+function under<T>(condition: Rule, outcome: boolean, scope: Scope, run: () => T): T {
+  const undo: (() => void)[] = [];
+  const at = (path: readonly string[]): Binding | undefined => {
+    if (path.length === 0 || (path.length === 1 && !scope.locals.has(path[0]!) && scope.self === undefined && scope.input.shape[path[0]!] === undefined)) return undefined;
+    // What stands behind a field that may be left out says nothing here until that field is found there.
+    try { return bindingAt(path, scope); } catch (error) { if (error instanceof Refusal) return undefined; throw error; }
+  };
+  const learn = (rule: Rule, holds: boolean): void => {
+    if (rule.kind === "not") return learn(rule.rule, !holds);
+    if (rule.kind === (holds ? "and" : "or")) { for (const part of (rule as { rules: readonly Rule[] }).rules) learn(part, holds); return; }
+    if (rule.kind === "relation" && rule.relation === "hasKey" && holds && typeof rule.other === "string") {
+      const data = termData(rule.subject);
+      if (data.kind !== "position" || data.measure !== "value" || !unguarded([...data.path, rule.other], scope)) return;
+      const found = at([...data.path, rule.other]);
+      if (found?.schema.kind !== "optional" || scope.present.has(found.text)) return;
+      scope.present.add(found.text);
+      scope.asked.add(found.text);
+      undo.push(() => scope.present.delete(found.text));
+      return;
+    }
+    if (rule.kind !== "compare" || (rule.operator !== "==" && rule.operator !== "!=")) return;
+    const [tag, compared] = isTerm(rule.left) ? [rule.left, rule.right] : [rule.right, rule.left];
+    if (!isTerm(tag) || typeof compared !== "string") return;
+    const data = termData(tag);
+    // A comparison with a tag that is not there holds, whichever it names.
+    if (data.kind !== "position" || data.measure !== "value" || !unguarded(data.path, scope)) return;
+    const sum = at(data.path.slice(0, -1));
+    if (sum === undefined || sum.schema.kind !== "variants" || sum.schema.discriminant !== data.path.at(-1)) return;
+    const text = project(sum.text, 0, fieldsOf(sum.schema)!.length), before = scope.left.get(text);
+    const same = holds === (rule.operator === "==");
+    scope.left.set(text, (before ?? sum.schema.variantTags as readonly string[]).filter(item => (item === compared) === same));
+    undo.push(() => { if (before === undefined) scope.left.delete(text); else scope.left.set(text, before); });
+  };
+  learn(condition, outcome);
+  try { return run(); } finally { for (const back of undo.reverse()) back(); }
+}
+// Each side of a choice under what it says, or undefined for a side that leaves a sum no case, which no value its schema takes comes to.
+function sides<T>(node: { readonly condition: Rule; readonly yes: unknown; readonly no: unknown }, scope: Scope, write: (value: unknown) => T): readonly [T | undefined, T | undefined] {
+  const side = (value: unknown, outcome: boolean) => under(node.condition, outcome, scope, () => [...scope.left.values()].some(cases => cases.length === 0) ? undefined : write(value));
+  return [side(node.yes, true), side(node.no, false)];
+}
+function chosen(node: { readonly condition: Rule; readonly yes: unknown; readonly no: unknown }, scope: Scope, write: (value: unknown) => string): string {
+  const condition = proposition(node.condition, scope), [yes, no] = sides(node, scope, write);
+  return yes === undefined || no === undefined ? yes ?? no ?? refuse("a choice no side of which can be taken") : `(if ${condition} then ${yes} else ${no})`;
+}
+
 function constructed(schema: AnySchema, value: unknown, scope: Scope): string {
   if (schema.kind === "optional" && isTerm(value)) {
     const data = termData(value);
     const having = data.kind === "position" && data.measure === "value" ? casesHaving(data.path, scope) : [];
     // A field of another case is left out of what it is copied to, which takes that.
-    if (having.length > 0) return `(if ${having.join(" ∧ ")} then ${copied(schema, value, scope)} else (none : ${tyText(schema)}))`;
+    if (having.length > 0) return `(if ${having.join(" ∧ ")} then ${copied(schema, value, scope, true)} else (none : ${tyText(schema)}))`;
   }
   return copied(schema, value, scope);
 }
-function copied(schema: AnySchema, value: unknown, scope: Scope): string {
+// `asked`: what is written stands where the cases that have the field were asked for.
+function copied(schema: AnySchema, value: unknown, scope: Scope, asked = false): string {
+  const node = nodeOf(value);
+  // A choice and a binding hand the schema down to what they answer, which may be a record written out.
+  if (node?.kind === "choose") return chosen(node, scope, value => constructed(schema, value, scope));
+  if (node?.kind === "bind") return bound(node, scope, () => constructed(schema, node.body, scope));
   if (schema.kind === "optional") {
     if (isTerm(value)) {
       const data = termData(value);
@@ -427,19 +527,22 @@ function copied(schema: AnySchema, value: unknown, scope: Scope): string {
         if (source.kind === "optional") return sameConstructionShape(source, schema, true) ? expression(value, scope) : refuse("an optional copy whose schema shape differs from its destination");
       }
     }
-    return value === undefined ? `(none : ${tyText(schema)})` : `(some ${constructed(schema.schema, value, scope)})`;
-  }
-  // A choice between values written out (a record, an object) is a choice of their Lean values; `expression` reads only numbers and places.
-  const chosen = nodeOf(value);
-  if (chosen?.kind === "choose") {
-    return `(if ${proposition(chosen.condition, scope)} then ${constructed(schema, chosen.yes, scope)} else ${constructed(schema, chosen.no, scope)})`;
+    return value === undefined ? `(none : ${tyText(schema)})` : `(some ${asked ? copied(schema.schema, value, scope, true) : constructed(schema.schema, value, scope)})`;
   }
   if (isTerm(value)) {
     const data = termData(value);
-    if (data.kind === "position" && data.measure === "value" && !sameConstructionShape(bindingAt(data.path, scope).schema, schema)) return refuse("a copied value whose schema shape differs from its destination");
+    if (data.kind === "position" && data.measure === "value" && !asked && casesHaving(data.path, scope).length > 0) return refuse(`the field ${data.path.at(-1)}, which only some cases of a sum have, taken where a value is required`);
+    if (data.kind === "position" && data.measure === "value") { const at = there(bindingAt(data.path, scope), schema, scope); return reparsed(at.schema, schema, at.text, scope); }
     return parsed(schema, expression(value, scope), scope);
   }
-  if (nodeOf(value) !== undefined) return parsed(schema, expression(value, scope), scope);
+  if (node?.kind === "fold") return reparsed(node.output as AnySchema, schema, expression(value, scope), scope);
+  if (node?.kind === "construct") return reparsed(node.schema as AnySchema, schema, expression(value, scope), scope);
+  if (node?.kind === "map") return reparsed({ kind: "array", element: node.output as AnySchema, invariants: [] }, schema, expression(value, scope), scope);
+  if (node?.kind === "operation" && node.operator === "append") {
+    if (schema.kind !== "array") return refuse(`append where a ${schema.kind} is taken`);
+    return `(${constructed(schema, node.left, scope)} ++ [${constructed(schema.element, node.right, scope)}])`;
+  }
+  if (node !== undefined) return parsed(schema, expression(value, scope), scope);
   switch (schema.kind) {
     case "object": case "variants": {
       if (typeof value !== "object" || value === null || Array.isArray(value)) return refuse("a constructed value that is not a record");
@@ -489,6 +592,116 @@ function copied(schema: AnySchema, value: unknown, scope: Scope): string {
   }
 }
 
+// A bound value, parsed by its schema, under the name its body reads. A value that is a place, or the answer of a walk, is read where it is,
+// so that a proof meets the place itself and the walk it has a fact about; anything else is a `let`.
+function bound(node: Extract<NonNullable<ReturnType<typeof nodeOf>>, { kind: "bind" }>, scope: Scope, body: () => string): string {
+  const schema = node.schema as AnySchema;
+  const value = constructed(schema, node.value, scope);
+  const inner = nodeOf(node.value);
+  if (isTerm(node.value) && termData(node.value).kind === "position" || inner?.kind === "fold" || inner?.kind === "map") return withLocal(node.name, { text: value, schema }, scope, body);
+  const name = fresh("l", scope);
+  return withLocal(node.name, { text: name, schema }, scope, () => `(let ${name} : ${tyText(schema)} := ${value}; ${body()})`);
+}
+
+// A law worked out by an expression that answers a boolean, as the condition under which it answers true. A run on which such a law throws has
+// not kept it, and Lean's functions throw nothing, so an expression that may throw is refused rather than read as one that answers.
+function lawOf(value: unknown, scope: Scope): string {
+  if (typeof value === "boolean") return value ? "True" : "False";
+  if (isTerm(value)) {
+    const data = termData(value);
+    if (data.kind === "position" && casesHaving(data.path, scope).length > 0) return refuse("a law that answers a field only some cases of a sum have");
+    const at = operand(value, scope);
+    return at.kind === "bool" ? `(${at.text} = true)` : refuse(`a law that answers a ${at.kind}`);
+  }
+  const node = nodeOf(value);
+  switch (node?.kind) {
+    case "choose": {
+      const condition = proposition(node.condition, scope), [yes, no] = sides(node, scope, value => lawOf(value, scope));
+      if (yes === undefined || no === undefined) return yes ?? no ?? "True";
+      return yes === "True" && no === "False" ? condition : yes === "False" && no === "True" ? `(¬ ${condition})` : yes === "True" ? `(${condition} ∨ ${no})` : no === "True" ? `(${condition} → ${yes})` : `((${condition} → ${yes}) ∧ (¬ ${condition} → ${no}))`;
+    }
+    case "bind": {
+      const may = mayThrow(node.value, node.schema as AnySchema, scope);
+      if (may !== undefined) return refuse(`a law that may throw: ${may}`);
+      return bound(node, scope, () => lawOf(node.body, scope));
+    }
+    case "fold": {
+      const may = mayThrow(value, { kind: "boolean" }, scope);
+      if (may !== undefined) return refuse(`a law that may throw: ${may}`);
+      return `(${expression(value, scope)} = true)`;
+    }
+    default: return refuse("a condition that is worked out by an expression");
+  }
+}
+
+// Why a value may be one that `schema` refuses, or may not be worked out at all, or undefined where neither can be.
+function mayThrow(value: unknown, schema: AnySchema, scope: Scope): string | undefined {
+  const held = ownInvariants(schema) ? "it binds a value under a schema with an invariant of its own" : undefined;
+  const taken = (source: AnySchema): string | undefined => takes(schema, source) ? undefined : "it binds a value whose schema is wider than the one it is bound under";
+  if (isTerm(value)) {
+    const data = termData(value);
+    if (data.kind === "position" && data.measure === "value") {
+      if (casesHaving(data.path, scope).length > 0) return "it binds a field that only some cases of a sum have";
+      return taken(there(bindingAt(data.path, scope), schema, scope).schema);
+    }
+    return data.kind === "position" && data.measure === "length" && schema.kind === "integer" ? held : "it works out a number";
+  }
+  const node = nodeOf(value);
+  const inside = (name: string, held: AnySchema, run: () => string | undefined) => withLocal(name, { text: fresh("m", scope), schema: held }, scope, run);
+  if (node !== undefined) switch (node.kind) {
+    case "choose": { const [yes, no] = sides(node, scope, value => mayThrow(value, schema, scope)); return yes ?? no; }
+    case "bind": return mayThrow(node.value, node.schema as AnySchema, scope) ?? inside(node.name, node.schema as AnySchema, () => mayThrow(node.body, schema, scope));
+    case "construct": return mayThrow(node.value, node.schema as AnySchema, scope) ?? taken(node.schema as AnySchema);
+    case "fold": case "map": {
+      const element = node.element as AnySchema, output = node.output as AnySchema;
+      const list = mayThrow(node.values, { kind: "array", element, invariants: [] }, scope);
+      if (list !== undefined) return list;
+      if (node.kind === "map") return inside(node.name, element, () => mayThrow(node.body, output, scope)) ?? taken({ kind: "array", element: output, invariants: [] });
+      return mayThrow(node.initial, output, scope) ?? inside(node.accumulator, output, () => inside(node.name, element, () => mayThrow(node.body, output, scope))) ?? taken(output);
+    }
+    case "operation":
+      if (node.operator === "append" && schema.kind === "array") return held ?? mayThrow(node.left, schema, scope) ?? mayThrow(node.right, schema.element, scope);
+      return `it works out ${node.operator}`;
+    default: return `it reads a ${node.kind}`;
+  }
+  // A value written out, whose places stand under the schema's own.
+  if (schema.kind === "optional") return value === undefined ? undefined : mayThrow(value, schema.schema, scope);
+  if (held !== undefined && typeof value === "object" && value !== null && !isDecimal(value) && !isRational(value)) return held;
+  if (schema.kind === "array" && Array.isArray(value)) { for (const item of value) { const may = mayThrow(item, schema.element, scope); if (may !== undefined) return may; } return undefined; }
+  if ((schema.kind === "object" || schema.kind === "variants") && typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    const shape = (schema.kind === "object" ? schema.shape : schema.variants[record[schema.discriminant] as string]?.shape) as Record<string, AnySchema> | undefined;
+    if (shape === undefined) return "it writes a case the sum does not have";
+    if (schema.kind === "variants" && ownInvariants(schema.variants[record[schema.discriminant] as string])) return "it writes a case with an invariant of its own";
+    if (Object.keys(record).some(key => !Object.hasOwn(shape, key) && !(schema.kind === "variants" && key === schema.discriminant))) return "it writes a field the schema does not have";
+    for (const [key, field] of Object.entries(shape)) { const may = mayThrow(record[key], field, scope); if (may !== undefined) return may; }
+    return undefined;
+  }
+  return (schema as unknown as { parse(value: unknown): { success: boolean } }).parse(value).success ? undefined : "it writes a value the schema refuses";
+}
+
+const ownInvariants = (schema: AnySchema): boolean => ((schema as { invariants?: readonly unknown[] }).invariants ?? []).length > 0;
+
+// Whether `target` takes every value of `source`. An invariant is told from another by the schema that holds it alone.
+function takes(target: AnySchema, source: AnySchema): boolean {
+  if (target === source) return true;
+  if (ownInvariants(target)) return false;
+  if (target.kind === "optional") return takes(target.schema, source.kind === "optional" ? source.schema : source);
+  const fields = (a: Record<string, AnySchema>, b: Record<string, AnySchema>) => Object.keys(b).every(key => Object.hasOwn(a, key)) && Object.entries(a).every(([key, field]) => Object.hasOwn(b, key) ? takes(field, b[key]!) : field.kind === "optional");
+  if (target.kind === "string") return source.kind === "string" || source.kind === "enum";
+  if (target.kind !== source.kind) return false;
+  switch (target.kind) {
+    case "array": return takes(target.element, source.element);
+    case "record": return takes(target.value, source.value);
+    case "object": return fields(target.shape, source.shape);
+    case "variants": return target.discriminant === source.discriminant && (source.variantTags as readonly string[]).every(tag => Object.hasOwn(target.variants, tag) && (target.variants[tag] === source.variants[tag] || (!ownInvariants(target.variants[tag]) && fields(target.variants[tag].shape, source.variants[tag].shape))));
+    case "enum": return (source.values as readonly string[]).every(item => (target.values as readonly string[]).includes(item));
+    case "literal": return Object.is(target.value, source.value);
+    case "decimal": return target.scale === undefined || (source.scale !== undefined && source.scale <= target.scale);
+    default: return true;
+  }
+}
+
 // The kind of what an expression answers, where the translation can say without writing it: the kind of its first part for arithmetic, a quotient a rational, a round a decimal.
 function exprKind(value: unknown, scope: Scope): Kind {
   if (typeof value === "number" || typeof value === "bigint") return "int";
@@ -513,7 +726,7 @@ function expression(value: unknown, scope: Scope): string {
   const node = nodeOf(value);
   if (node === undefined) return refuse("a value that is not a number, a place or a model node");
   switch (node.kind) {
-    case "choose": return `(if ${proposition(node.condition, scope)} then ${expression(node.yes, scope)} else ${expression(node.no, scope)})`;
+    case "choose": return chosen(node, scope, value => expression(value, scope));
     case "operation": {
       if (node.operator === "concat") { scope.nfc = true; return `(nfc (${expression(node.left, scope)} ++ ${expression(node.right, scope)}))`; }
       // A quotient answers an exact fraction, and chisel reads a whole number, a decimal or a rational into it; Lean's division by zero is 0 where chisel throws, which is outside the claim.
@@ -537,21 +750,19 @@ function expression(value: unknown, scope: Scope): string {
       if (length === undefined) return refuse(`${node.operator} of an instant by ${node.unit}, which has no fixed length in nanoseconds`);
       return `(${left} ${node.operator === "plus" ? "+" : "-"} ${expression(node.right, scope)} * ${integer(length)})`;
     }
-    case "bind": {
-      const bound = parsed(node.schema as AnySchema, expression(node.value, scope), scope);
-      const name = fresh("l", scope);
-      return withLocal(node.name, { text: name, schema: node.schema as AnySchema }, scope, () => `(let ${name} := ${bound}; ${expression(node.body, scope)})`);
-    }
+    case "bind": return bound(node, scope, () => expression(node.body, scope));
     case "map": {
-      const list = expression(node.values, scope);
+      const list = walked(node, scope);
       const name = fresh("l", scope);
       tyText(node.element as AnySchema);
       return withLocal(node.name, { text: name, schema: node.element as AnySchema }, scope, () =>
-        `(List.map (fun ${name} => ${parsed(node.output as AnySchema, expression(node.body, scope), scope)}) ${list})`);
+        `(List.map (fun ${name} => ${constructed(node.output as AnySchema, node.body, scope)}) ${list})`);
     }
     case "fold": {
       const { step, initial, list } = foldParts(node, scope);
-      return `(List.foldl ${step} ${initial} ${list})`;
+      const written = `(List.foldl ${step} ${initial} ${list})`;
+      if (closed(written)) scope.walks.set(written, { step, initial, list, element: node.element as AnySchema, output: node.output as AnySchema });
+      return written;
     }
     case "construct": return constructed(node.schema as AnySchema, node.value, scope);
     default: return refuse(`the node ${node.kind}`);
@@ -669,6 +880,8 @@ function rootsRead(value: unknown, into: Set<string>, locals: ReadonlySet<string
   }
 }
 
+// Whether two records of several fields are equal is worked out field by field, which takes Lean more steps than it allows by default.
+const SYNTHESIS = "set_option synthInstance.maxHeartbeats 200000\nset_option synthInstance.maxSize 1000\n";
 const TACTIC = "first | ((repeat' split) <;> omega) | (simp; done) | grind | ((repeat' split) <;> simp_all)";
 
 // What a proof claims. The models are held to run: where one throws (an integer past the safe range, a value a bound schema or a construct refuses) the input is not covered.
@@ -706,7 +919,7 @@ function leafPairs(left: unknown, right: unknown): [unknown, unknown][] {
 }
 
 function newScope(schema: ObjectSchema<ObjectShape>): Scope {
-  return { input: schema, used: new Set(), locals: new Map(), counter: 0, nfc: false, helpers: new Set(), constants: new Set() };
+  return { input: schema, used: new Set(), locals: new Map(), counter: 0, nfc: false, helpers: new Set(), constants: new Set(), walks: new Map(), left: new Map(), present: new Set(), asked: new Set() };
 }
 
 interface Assembled { readonly binders: string; readonly named: readonly (Hypothesis & { readonly name: string })[]; readonly preamble: string; readonly unpack: string; readonly assumptions: string[] }
@@ -762,6 +975,48 @@ function factsOver(named: readonly (Hypothesis & { readonly name: string })[], l
   }).join(" ");
 }
 
+const FOLD_LENGTH = `theorem foldl_length {α β : Type} (m : β → Nat) (F : β → α → β) (xs : List α) (hs : ∀ a x, m (F a x) ≤ m a + 1) (init : β) :
+    m (List.foldl F init xs) ≤ m init + xs.length := by
+  induction xs generalizing init with
+  | nil => simp
+  | cons x t ih =>
+    simp only [List.foldl_cons, List.length_cons]
+    have h1 := ih (F init x)
+    have h2 := hs init x
+    omega
+`;
+
+// The lists a value holds outside any other list, an optional or a sum, each as its place in the value.
+function listsIn(schema: AnySchema, value: string): readonly { readonly text: string; readonly element: AnySchema }[] {
+  if (schema.kind === "array") return [{ text: value, element: schema.element }];
+  if (schema.kind !== "object") return [];
+  const fields = fieldsOf(schema)!;
+  return fields.flatMap((field, index) => listsIn(field.schema, project(value, index, fields.length)));
+}
+
+// What an induction on its list can say of the answer of each fold a statement holds: what its schema promises, and, of each list in it, that it is no
+// longer than what the fold was handed and holds only elements it was handed. Each is proved before the statement, by Lean like anything else,
+// and left out where it does not close.
+function walkFacts(scope: Scope, named: readonly (Hypothesis & { readonly name: string })[]): { readonly lemmas: string; readonly facts: string; readonly names: readonly string[] } {
+  const lines: string[] = [];
+  const have = () => `have f${lines.length} :=`;
+  // A step is about one element, and what is known of everything else only slows the search.
+  const forget = named.length === 0 ? "" : `clear ${named.map(item => item.name).join(" ")}; `;
+  for (const [written, walk] of [...scope.walks]) {
+    const fact = (at: (value: string) => string) => lines.push(`first | (${have()} foldl_invariant (fun a => ${at("a")}) ${walk.step} ${walk.list} (by intro a x hx ha; ${factsOver(named, walk.list)} ${forget}(try dsimp only at ha ⊢); ${WALK_TACTIC}) ${walk.initial} (by ${forget}${WALK_TACTIC})) | skip`);
+    const all = (value: string) => promises(walk.output, value, "", scope).filter(item => item.nfc === undefined || scope.nfc).map(item => item.prop);
+    if (all("a").length > 0) fact(value => all(value).join(" ∧ "));
+    const element = tyText(walk.element);
+    for (const [index, list] of listsIn(walk.output, "a").entries()) {
+      const at = (value: string) => listsIn(walk.output, value)[index]!.text;
+      lines.push(`first | (${have()} foldl_length (fun a => ${at("a")}.length) ${walk.step} ${walk.list} (by ${forget}intro a x; (try dsimp only); ${WALK_TACTIC}) ${walk.initial}) | skip`);
+      if (tyText(list.element) === element) fact(value => `∀ e, e ∈ ${at(value)} → e ∈ ${walk.list}`);
+    }
+  }
+  return lines.length === 0 ? { lemmas: "", facts: "", names: [] } : { names: lines.map((_, index) => `f${index}`), lemmas: `${FOLD_INVARIANT}${FOLD_LENGTH}`, facts: lines.map(line => `${line}\n  `).join("") };
+}
+const WALK_TACTIC = "first | ((repeat' split) <;> grind) | grind";
+
 interface Goal { readonly statement: string; readonly proof: (facts: (list: string) => string) => string; readonly folded: boolean }
 
 // One equality of two answers and how to prove it: two folds over one list from one start by what their steps do to each element, anything else by cases.
@@ -793,7 +1048,7 @@ export function equivalenceSource(left: unknown, right: unknown, schema: ObjectS
     : goals.length === 1 ? goals[0]!.proof(facts)
     : `refine ⟨${goals.map(() => "?_").join(", ")}⟩\n${goals.map(goal => `  · ${goal.proof(facts)}`).join("\n")}`;
   const lemmas = goals.some(goal => goal.folded) ? FOLD_CONGRUENCE : "";
-  return { source: `${lemmas}${preamble}theorem equivalent ${binders} :\n    ${statement} := by\n  ${unpack}${proof}\n#print axioms equivalent\n`, assumptions, hypotheses: named.map(item => item.prop) };
+  return { source: `${SYNTHESIS}${lemmas}${preamble}theorem equivalent ${binders} :\n    ${statement} := by\n  ${unpack}${proof}\n#print axioms equivalent\n`, assumptions, hypotheses: named.map(item => item.prop) };
 }
 
 function run(lean: string, source: string, timeoutMs: number): Promise<{ readonly code: number | null; readonly output: string; readonly missing: boolean }> {
@@ -958,7 +1213,7 @@ export function propertySource(property: Property, schema: ObjectSchema<ObjectSh
   }
   const { binders, named, preamble, unpack, assumptions } = assemble(schema, scope, extra);
   const facts = (list: string) => factsOver(named, list);
-  return { source: `${lemmas}${preamble}theorem property ${binders} :\n    ${statement} := by\n  ${unpack}${proof(facts)}\n#print axioms property\n`, assumptions, hypotheses: named.map(item => item.prop) };
+  return { source: `${SYNTHESIS}${lemmas}${preamble}theorem property ${binders} :\n    ${statement} := by\n  ${unpack}${proof(facts)}\n#print axioms property\n`, assumptions, hypotheses: named.map(item => item.prop) };
 }
 
 export async function proveProperty(property: Property, schema: ObjectSchema<ObjectShape>, options: LeanOptions = {}): Promise<PropertyResult> {
@@ -986,6 +1241,6 @@ export async function proveProperty(property: Property, schema: ObjectSchema<Obj
 }
 
 // What `lean-machine.ts` builds machine obligations from: the same translation, never a second one.
-export const leanInternals = { text, newScope, assemble, expression, proposition, constructed, promises, withLocal, withSelf, checkSource, tyText, fieldsOf, project, Refusal, TACTIC };
+export const leanInternals = { text, newScope, assemble, expression, proposition, constructed, bound, chosen, promises, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, TACTIC, SYNTHESIS };
 export type LeanScope = Scope;
 export type LeanHypothesis = Hypothesis;
