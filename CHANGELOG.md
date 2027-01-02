@@ -1,5 +1,13 @@
 # @toiroakr/chisel
 
+## 0.9.48
+
+### Patch Changes
+
+- d5950c8: `proveMachine` with Lean now proves machines whose state holds a list of records with text: `append`, and a `bind`, `map` or `fold` of values that hold text, are translated, and what a fold keeps of its list is proved by induction on the list. A law worked out by an expression (`matchValue`, `bind`, `fold`) is read too, and is refused only where it may throw. An invariant the translation does not read no longer leaves the other obligations open. A field that may be left out is read in an update under a choice that found it there
+- 890c2b9: A machine can decide what a command records: declare `event` with a schema and write `{ state, events: [...] }` in the update, and `decideMachine` answers the events beside the state. `specifyMachine` takes laws of them, `events: { "…": ({ before, command, after, events }) => … }`, which `checkMachine` and `simulateMachine` hold at every step. Machines written with `@toiroakr/chisel/plain` take both, `terms` reads them, and `replayMachine` hands them to `answers`.
+- 388278d: `terms` reads functions that loop over a list of the state and change what they made on the way: `for … of`, `break`, `continue` and `return` in a loop, a variable given another value, `push`, a field written, deleted or counted up, `slice`, and an error thrown while a list is walked, which comes out as an assumption. The `chisel` command reads a machine written with `@toiroakr/chisel/plain` by itself: `model-check --mutate` and `--engine tla`, `tla`, `prove-machine` and `explain --mutate` take such a file as it is, and `--mutate` names each mistake by its file and line. The TLA+ translation takes a fold that carries an object or a list, and a list worked out before.
+
 ## 0.9.47
 
 ### Patch Changes
