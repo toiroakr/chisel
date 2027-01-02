@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import * as c from "../src/index.js";
+import { terms } from "../src/lift.js";
+import { machine as plainMachine, same, specify } from "../src/plain.js";
 import { checkMachine, invariant, proveEquivalent, proveMachine, selfTerm, specifyMachine, transition } from "../src/verification.js";
 
 const lean = process.env.CHISEL_LEAN ?? "lean";
@@ -171,4 +173,105 @@ describe("the cases choices leave a sum, in Lean", () => {
     // What the other side of a comparison says is not known of a case that is still open.
     expect(await refused((form, add) => c.choose(form.is.$eq("sent"), { refused: "sent" }, add(form.to) as never))).toContain("only some cases of a sum have");
   });
+});
+
+// How `terms` writes `list.filter((_, i) => i !== list.findIndex(...))`: one walk counts to the element, another keeps every other place.
+describe("a walk that counts, in Lean", () => {
+  const Found = c.object({ index: c.int(), held: c.int() });
+  const Kept = c.object({ index: c.int(), held: c.array(Loan) });
+  const past = (loans: Loans, loan: LoanTerm, by = 1) => c.bind(Found, c.fold(Loan, Found, loans, { index: 0, held: -1 }, (walk, x) => c.choose(walk.held.$gte(0),
+    { index: c.arithmetic("add", walk.index, by), held: walk.held }, c.choose(x.$eq(loan), { index: c.arithmetic("add", walk.index, by), held: walk.index }, { index: c.arithmetic("add", walk.index, by), held: walk.held }))),
+  found => c.bind(Kept, c.fold(Loan, Kept, loans, { index: 0, held: [] }, (walk, x) => c.choose(walk.index.$ne(found.held),
+    { index: c.arithmetic("add", walk.index, by), held: c.append(walk.held, x) }, { index: c.arithmetic("add", walk.index, by), held: walk.held })), kept => kept.held));
+  const counted = (by: number) => c.machine("counted room", {
+    state: Room, command: Visit, initial: [{ open: true, loans: [], log: [] }],
+    update: (room, visit): c.WrittenUpdate<Room, Visit> => c.matchValue(Visit, visit, {
+      take: ({ loan }): c.WrittenUpdate<Room, Visit> => c.choose(room.open, { state: { ...room, loans: c.append(room.loans, loan), log: c.append(room.log, { kind: "taken", loan }) } }, { refused: "closed" }),
+      bring: ({ loan }): c.WrittenUpdate<Room, Visit> => c.choose(room.loans.$any(x => x.$eq(loan)), { state: { ...room, loans: past(room.loans, loan, by), log: c.append(room.log, { kind: "returned", loan }) } }, { refused: "not taken out" }),
+      close: (): c.WrittenUpdate<Room, Visit> => c.choose(room.loans.$length().$eq(0), { state: { ...room, open: false } }, { refused: "books are out" }),
+      reopen: (): c.WrittenUpdate<Room, Visit> => ({ state: { ...room, open: true } }),
+    }),
+  });
+  const told = invariant<Room>("the log tells the loans", room => c.bind(c.array(Loan), c.fold(Entry, c.array(Loan), room.log, [], (loans, entry) =>
+    c.choose(entry.kind.$eq("taken"), c.append(loans, entry.loan), past(loans, entry.loan))), told => c.choose(told.$eq(room.loans), true, false)));
+
+  withLean("is read as the list without that element, in an update and in a law", async () => {
+    expect(statuses(await proveMachine(specifyMachine(counted(1), { invariants: [told] }), { backend: "lean", lean, search: false })))
+      .toStrictEqual({ initial: "proved", "state contract": "proved", "emitted commands": "proved", [told.name]: "proved" });
+  }, 120_000);
+
+  withLean("is not proved where the places do not line up", async () => {
+    // The update counts by nought, so the walk that leaves an element out never passes the place it looks for.
+    const proof = await proveMachine(specifyMachine(counted(0), { invariants: [told] }), { backend: "lean", lean, search: false, timeoutMs: 20_000 });
+    expect(statuses(proof)).toMatchObject({ initial: "proved", [told.name]: "undetermined" });
+  }, 120_000);
+
+  // A list holds fewer than 2^32 elements, so a whole number that grows by a constant a step stays one chisel keeps; any other sum may not.
+  const Sums = c.object({ n: c.int(), m: c.int() });
+  const Numbers = c.object({ xs: c.array(c.int().min(0).max(1)).max(2) });
+  const numbers = c.machine("numbers", { state: Numbers, command: c.enum(["go"]), initial: [{ xs: [] }], update: state => ({ state }) });
+  const reasonOf = async (step: (walk: any, x: any) => unknown, start: unknown = { n: 0, m: 0 }) => {
+    const law = invariant<c.Infer<typeof Numbers>>("law", state => c.bind(Sums, c.fold(c.int(), Sums, state.xs, start as never, step as never), sums => c.choose(sums.n.$gte(0), true, false)));
+    return (await proveMachine(specifyMachine(numbers, { invariants: [law] }), { backend: "lean", search: false, ...nowhere })).obligations.find(item => item.name === "law")!.reason;
+  };
+  const refusedSum = "Lean has no translation of a law that may throw: it works out add";
+  const plus = (a: unknown, b: unknown) => c.arithmetic("add", a as never, b as never);
+  it.each<[string, (walk: any, x: any) => unknown, unknown, boolean]>([
+    ["by a constant", walk => ({ n: plus(walk.n, 1), m: walk.n }), undefined, true],
+    ["by a constant written first, with the two fields crossed", walk => ({ n: plus(2, walk.m), m: plus(walk.n, 3) }), undefined, true],
+    ["by itself", walk => ({ n: plus(walk.n, walk.n), m: 0 }), undefined, false],
+    ["by a number of the element", (walk, x) => ({ n: plus(walk.n, x), m: 0 }), undefined, false],
+    ["from a field that is written a number of the element", (walk, x) => ({ n: plus(walk.m, 1), m: x }), undefined, false],
+    ["by a constant a long list takes past the numbers chisel keeps", walk => ({ n: plus(walk.n, 2 ** 21), m: 0 }), undefined, false],
+    ["from a start at the end of them", walk => ({ n: plus(walk.n, 1), m: 0 }), { n: Number.MAX_SAFE_INTEGER, m: 0 }, false],
+  ])("is no sum that may throw only where it grows %s", async (_name, step, start, read) => {
+    expect(await reasonOf(step, start)).toBe(read ? "no lean executable was found (set options.lean or CHISEL_LEAN)" : refusedSum);
+  });
+});
+
+describe("a list written as another kind of list, in Lean", () => {
+  const Plain = c.object({ kind: c.literal("taken"), loan: Loan });
+  const Wide = c.object({ kind: c.enum(["taken", "returned"]), loan: Loan.optional(), note: c.string().optional() });
+  const Held = c.object({ loans: c.array(Loan) });
+  type Held = c.Infer<typeof Held>;
+  const held = c.machine("held", { state: Held, command: c.variants("op", { take: c.object({ loan: Loan }) }), initial: [{ loans: [] }], update: (held, { loan }) => ({ state: { loans: c.append(held.loans, loan) } }) });
+  const empty = (same: boolean) => invariant<Held>("law", held => c.bind(c.array(c.literal("never")), [], none => c.choose(same ? (held.loans as any).$eq(none) : c.or((held.loans as any).$ne(none), held.loans.$length().$eq(0)), true, false)));
+  const written = invariant<Held>("as many", held => c.bind(c.array(Plain), c.map(Loan, Plain, held.loans, loan => ({ kind: "taken" as const, loan })), plain =>
+    c.bind(c.array(Wide), c.fold(Plain, c.array(Wide), plain, [], (all, x) => c.append(all, x as never)), wide => c.choose(wide.$length().$eq(held.loans.$length()), true, false))));
+
+  withLean("gives each field that may be left out, and is never one of another kind of element unless both are empty", async () => {
+    const statusOf = async (law: typeof written) => statuses(await proveMachine(specifyMachine(held, { invariants: [law] }), { backend: "lean", lean, search: false, timeoutMs: 20_000 }))[law.name];
+    expect(await statusOf(written)).toBe("proved");
+    expect(await statusOf(empty(false))).toBe("proved");
+    expect(await statusOf(empty(true))).toBe("undetermined");
+  }, 120_000);
+});
+
+// The folds `terms` writes are matched by their text, so this holds the two together.
+describe("a machine written with functions of values, in Lean", () => {
+  const Book = c.object({ name: c.enum(["a", "b"]) });
+  const Note = c.object({ kind: c.enum(["taken", "returned"]), book: Book.optional() });
+  const Shelf = c.object({ out: c.array(Book), log: c.array(Note).max(3) });
+  const erase = <T>(list: readonly T[], x: T) => { const at = list.findIndex(y => same(x, y)); return list.filter((_, i) => i !== at); };
+  const shelf = () => specify(plainMachine("shelf", {
+    state: Shelf, command: c.variants("op", { take: c.object({ book: Book }), bring: c.object({ book: Book }) }), initial: [{ out: [], log: [] }],
+    update: (state, { op, book }) => state.log.length >= 3 ? { state }
+      : op === "take" ? { state: { out: [...state.out, book], log: [...state.log, { kind: "taken", book }] } }
+      : state.out.some(x => same(x, book)) ? { state: { out: erase(state.out, book), log: [...state.log, { kind: "returned", book }] } } : { state },
+  }), {
+    invariants: {
+      "the log tells what is out": ({ out, log }) => same(
+        log.reduce<readonly c.Infer<typeof Note>[]>((open, e) => {
+          if (e.kind === "taken") return [...open, e];
+          const undone = { ...e, kind: "taken" as const };
+          return open.some(x => same(x, undone)) ? erase(open, undone) : [...open, e];
+        }, []),
+        out.map(book => ({ kind: "taken" as const, book }))),
+    },
+  });
+
+  withLean("proves a law that takes elements out with findIndex and filter", async () => {
+    const proof = await proveMachine(terms(shelf()).specification, { backend: "lean", lean, search: false });
+    expect(statuses(proof)).toStrictEqual({ initial: "proved", "state contract": "proved", "emitted commands": "proved", "the log tells what is out": "proved" });
+  }, 120_000);
 });

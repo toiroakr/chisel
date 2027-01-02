@@ -66,6 +66,9 @@ const ITE_IND = `theorem ite_ind {α : Type} {P : α → Prop} {c : Prop} [Decid
 // A fold that appends one element a step is a `map`, and one that leaves out the first element a condition holds of is `eraseP`: Lean's library
 // knows how those two meet, which no search works out from the folds as they are written.
 const WALK_FORMS = `theorem length_zero {α : Type} (xs : List α) : ((xs.length : Int) = 0) = (xs = []) := by simp
+theorem same_option {α : Type} (a b : Option α) :
+    (((a.isSome = true) ∧ (b.isSome = true) ∧ (∀ v, a = some v → ∀ w, b = some w → v = w)) ∨ ((¬ (a.isSome = true)) ∧ (¬ (b.isSome = true)))) = (a = b) := by
+  cases a <;> cases b <;> simp
 theorem foldl_snoc {α β : Type} (f : α → β) (xs : List α) (init : List β) :
     List.foldl (fun a x => a ++ [f x]) init xs = init ++ List.map f xs := by
   induction xs generalizing init with
@@ -92,10 +95,57 @@ theorem foldl_take_false {α : Type} (p : α → Prop) [DecidablePred p] (xs k :
   have := foldl_take p xs k
   simpa using this
 `;
-const WALKED = "(simp only [length_zero, foldl_snoc, foldl_take, foldl_take_false, List.foldl_append, List.foldl_cons, List.foldl_nil, String.reduceEq, reduceCtorEq, false_or, or_false, true_or, or_true, ite_true, ite_false, List.nil_append] at *; first | grind | (simp_all [Prod.ext_iff, List.eraseP_map, List.any_map, List.eraseP_cons, Function.comp_def]; done))";
+// The element a condition first holds of, left out by its place: one walk counts to it (`findIndex`), and another keeps every element whose place
+// is not that one. It is `eraseP` again. Written only where a walk counts.
+const COUNTED = `theorem ite_held {α : Type} {c : Prop} [Decidable c] (h : c) (a b : α) : (if c then a else b) = a := by simp [h]
+theorem ite_failed {α : Type} {c : Prop} [Decidable c] (h : ¬c) (a b : α) : (if c then a else b) = b := by simp [h]
+theorem index_kept {α : Type} (p : α → Prop) [DecidablePred p] (xs : List α) (i h : Int) (hh : 0 ≤ h) :
+    (List.foldl (fun (a : Int × Int) x => if a.2 ≥ 0 then (a.1 + 1, a.2) else if p x then (a.1 + 1, a.1) else (a.1 + 1, a.2)) (i, h) xs).2 = h := by
+  induction xs generalizing i with
+  | nil => simp
+  | cons x t ih => simp only [List.foldl_cons]; rw [ite_held hh]; exact ih (i + 1)
+theorem index_past {α : Type} (p : α → Prop) [DecidablePred p] (xs : List α) (i : Int) (hi : 0 ≤ i) :
+    ∀ (j g : Int), i < j → (g = -1 ∨ i < g) → i ≠ (List.foldl (fun (a : Int × Int) x => if a.2 ≥ 0 then (a.1 + 1, a.2) else if p x then (a.1 + 1, a.1) else (a.1 + 1, a.2)) (j, g) xs).2 := by
+  induction xs with
+  | nil => intro j g _ _; simp only [List.foldl_nil]; omega
+  | cons y r ih =>
+    intro j g h1 h2
+    simp only [List.foldl_cons]
+    split
+    · exact ih _ _ (by omega) h2
+    · split
+      · exact ih _ _ (by omega) (by omega)
+      · exact ih _ _ (by omega) h2
+theorem kept_past {α : Type} (t : Int) (xs k : List α) (i : Int) (h : t < i) :
+    (List.foldl (fun (a : Int × List α) x => if a.1 ≠ t then (a.1 + 1, a.2 ++ [x]) else (a.1 + 1, a.2)) (i, k) xs).2 = k ++ xs := by
+  induction xs generalizing i k with
+  | nil => simp
+  | cons x s ih => simp only [List.foldl_cons]; rw [ite_held (by omega), ih _ _ (by omega)]; simp
+theorem erased_from {α : Type} (p : α → Prop) [DecidablePred p] (xs k : List α) (i : Int) (hi : 0 ≤ i) :
+    (List.foldl (fun (a : Int × List α) x => if a.1 ≠ (List.foldl (fun (a : Int × Int) x => if a.2 ≥ 0 then (a.1 + 1, a.2) else if p x then (a.1 + 1, a.1) else (a.1 + 1, a.2)) (i, -1) xs).2 then (a.1 + 1, a.2 ++ [x]) else (a.1 + 1, a.2)) (i, k) xs).2 = k ++ xs.eraseP (fun x => decide (p x)) := by
+  induction xs generalizing i k with
+  | nil => simp
+  | cons x s ih =>
+    simp only [List.foldl_cons]
+    rw [ite_failed (show ¬ ((-1 : Int) ≥ 0) by decide)]
+    by_cases h : p x
+    · rw [ite_held h, index_kept p s (i + 1) i hi, ite_failed (by simp), kept_past i s k (i + 1) (by omega)]
+      simp [h]
+    · rw [ite_failed h, ite_held (index_past p s i hi (i + 1) (-1) (by omega) (by omega)), ih _ _ (by omega)]
+      simp [h]
+theorem foldl_erase {α : Type} (p : α → Prop) [DecidablePred p] (xs : List α) :
+    (List.foldl (fun (a : Int × List α) x => if a.1 ≠ (List.foldl (fun (a : Int × Int) x => if a.2 ≥ 0 then (a.1 + 1, a.2) else if p x then (a.1 + 1, a.1) else (a.1 + 1, a.2)) (0, -1) xs).2 then (a.1 + 1, a.2 ++ [x]) else (a.1 + 1, a.2)) (0, []) xs).2 = xs.eraseP (fun x => decide (p x)) := by
+  rw [erased_from p xs [] 0 (by omega)]; rfl
+`;
+const counts = (...texts: readonly string[]): boolean => texts.some(item => item.includes("List.foldl") && item.includes(".1 + 1)"));
+
+// What a comparison of two walks is left as: lists written out, and conditions of an element with a side that is settled.
+const TIDY = "ne_eq, not_true_eq_false, not_false_eq_true, true_and, and_true, false_and, and_false, true_or, false_or, or_false, or_true, false_implies, true_implies, implies_true, List.map_map, Function.comp_def, List.map_nil, List.cons_append, List.nil_append, String.reduceEq, reduceCtorEq";
+const LISTS = "List.eraseP_map, List.eraseP_cons, Function.comp_def, -Prod.exists, -Prod.forall";
+const WALKED = (counted: boolean): string => `(simp only [length_zero, same_option, ${counted ? "foldl_erase, " : ""}foldl_snoc, foldl_take, foldl_take_false, List.foldl_append, List.foldl_cons, List.foldl_nil, String.reduceEq, reduceCtorEq, false_or, or_false, true_or, or_true, ite_true, ite_false, List.nil_append] at *; first | grind | (simp only [${TIDY}] at *; first | (simp_all [${LISTS}]; done) | (simp_all [${LISTS}]; grind)) | (simp_all [Prod.ext_iff, List.eraseP_map, List.any_map, List.eraseP_cons, Function.comp_def]; done))`;
 // What is left of a statement once a field that may be left out is known to be there, or not.
 const THERE = "Option.isSome_some, Option.isSome_none, Option.getD_some, Option.some.injEq, forall_eq', reduceCtorEq, Bool.false_eq_true, false_implies, implies_true, not_true_eq_false, not_false_eq_true, false_or, or_false, true_or, or_true, true_and, and_true, false_and, and_false, ite_true, ite_false";
-const byCase = (next: string, type: string, goal: string, known: string): string => `(obtain ⟨P, hP⟩ : ∃ P : ${type} → Prop, P = fun ${next} => ${goal} := ⟨_, rfl⟩; (suffices P ${next} by rw [hP] at this; exact this); rw [hn]; clear hn ${next}; (try dsimp only); (repeat' (refine ite_ind ?_ ?_ <;> intro _)) <;> (rw [hP]; clear hP P; (try dsimp only)) <;> ${known}(repeat' apply And.intro) <;> first | assumption | omega | grind | ${WALKED})`;
+const byCase = (next: string, type: string, goal: string, known: string, counted: boolean): string => `(obtain ⟨P, hP⟩ : ∃ P : ${type} → Prop, P = fun ${next} => ${goal} := ⟨_, rfl⟩; (suffices P ${next} by rw [hP] at this; exact this); rw [hn]; clear hn ${next}; (try dsimp only); (repeat' (refine ite_ind ?_ ?_ <;> intro _)) <;> (rw [hP]; clear hP P; (try dsimp only)) <;> ${known}(repeat' apply And.intro) <;> first | assumption | omega | grind | ${WALKED(counted)})`;
 
 // The statement over every state a command with effects may end in is a conjunction with a case split inside each part.
 const STEP_EACH_END = "first | ((try dsimp only); (repeat' (first | split | apply And.intro)) <;> first | omega | (simp_all; done) | (simp_all; omega) | grind) | grind";
@@ -265,8 +315,9 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     const held = `simp only [${asked.map((_, index) => `o${index}`).join(", ")}, ${THERE}]`;
     const apart = asked.length === 0 || next === undefined || run.tactic !== undefined ? "" : [
       ...asked.map((item, index) => `rcases o${index} : ${item} with _ | w${index}`), `(try ${held} at ${[...named.map(item => item.name), "hn"].join(" ")})`, ...walks.names.map(item => `(try ${held} at ${item})`)].join(" <;> ");
+    const counted = counts(goal, next ?? "");
     const nextBinders = next === undefined ? "" : ` (${N} : ${stateTy}) (hn : ${N} = ${next})`;
-    return `${HEARTBEATS}${run.lemmas ?? ""}${next === undefined || run.tactic !== undefined ? "" : ITE_IND + WALK_FORMS}${walks.lemmas}${preamble}theorem ${name} ${binders}${nextBinders} :\n    ${goal} := by\n  ${unpack}${walks.facts}${next === undefined ? proof : run.tactic === undefined ? `first\n  | ${apart === "" ? "" : `(${apart} <;> `}${byCase(N, stateTy!, goal, apart === "" ? "" : `(try ${held}) <;> `)}${apart === "" ? "" : ")"}\n  | (subst hn; ${proof})` : `subst hn\n  ${proof}`}\n#print axioms ${name}\n`;
+    return `${HEARTBEATS}${run.lemmas ?? ""}${next === undefined || run.tactic !== undefined ? "" : ITE_IND + WALK_FORMS + (counted ? COUNTED : "")}${walks.lemmas}${preamble}theorem ${name} ${binders}${nextBinders} :\n    ${goal} := by\n  ${unpack}${walks.facts}${next === undefined ? proof : run.tactic === undefined ? `first\n  | ${apart === "" ? "" : `(${apart} <;> `}${byCase(N, stateTy!, goal, apart === "" ? "" : `(try ${held}) <;> `, counted)}${apart === "" ? "" : ")"}\n  | (subst hn; ${proof})` : `subst hn\n  ${proof}`}\n#print axioms ${name}\n`;
   };
 
   const plans: Plan[] = [];
