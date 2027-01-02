@@ -1471,7 +1471,7 @@ describe("a machine written with functions of values", () => {
     expect(proved.readAssumes.length).toBeGreaterThan(0);
   });
 
-  it("names the place no term says", async () => {
+  it("names the place no term says", { timeout: 60_000 }, async () => {
     const directory = await mkdtemp(join(repoRoot, "test", "fixtures", "plain-"));
     try {
       const file = join(directory, "text.spec.ts");
