@@ -1102,8 +1102,8 @@ const settledLists = (schema: Any): Any => !holdsNever(schema) ? schema : schema
 
 // A condition under which a function of the model throws none of its errors.
 export interface Assumption { readonly in: string; readonly holds: Rule; readonly condition: string }
-export interface Lifted<State, Command> {
-  readonly specification: MachineSpecification<State, Command>;
+export interface Lifted<State, Command, Event = unknown> {
+  readonly specification: MachineSpecification<State, Command, Event>;
   // Where one of these fails the model as written may stop with an error, and the one read here does not say so.
   readonly assumes: readonly Assumption[];
 }
@@ -1111,7 +1111,7 @@ const WRITTEN = Symbol.for("chisel.written");
 type Laws = Readonly<Record<string, (...values: Any[]) => unknown>>;
 
 // The same specification, written with terms: what proves, translates and mutates a model reads this one.
-export function terms<State, Command>(specification: MachineSpecification<State, Command>): Lifted<State, Command> {
+export function terms<State, Command, Event = unknown>(specification: MachineSpecification<State, Command, Event>): Lifted<State, Command, Event> {
   const read = lifted(specification, new Reader());
   held(specification, read);
   return read;
@@ -1124,15 +1124,16 @@ const shown = (value: unknown): string => JSON.stringify(value, (_, held: unknow
 // They are run from the states of some runs, and from states drawn whether a run reaches them or not, since a mistake may show in a state few runs come to.
 function held<State, Command>(specification: MachineSpecification<State, Command>, { specification: read, assumes }: Lifted<State, Command>): void {
   const machine = specification.machine as Any, discriminant = machine.command.discriminant as string | undefined;
-  const { traces = [] } = simulateMachine(specifyMachine(specification.machine), { runs: 200, steps: 10, seed: "terms", traces: 200 }) as { traces?: readonly { steps: readonly { before: Any; after: Any; command: Any }[] }[] };
+  const { traces = [] } = simulateMachine(specifyMachine(specification.machine), { runs: 200, steps: 10, seed: "terms", traces: 200 }) as { traces?: readonly { steps: readonly { before: Any; after: Any; command: Any; events?: Any }[] }[] };
   const random = mulberry32(1), constants = valuesWritten(read as Any);
   const [states, commands] = [machine.state, machine.command].map(schema => sampler(schema, constants, random)) as [() => Any, () => Any];
-  const drawn = Array.from({ length: SAMPLED }, () => ({ before: states(), after: states(), command: commands() })).flatMap(({ before, after, command }) => {
+  const recorded = (specification.events?.length ?? 0) === 0 ? () => [] : (draw => () => draw() ?? [])(sampler(array(machine.event), constants, random) as () => Any);
+  const drawn = Array.from({ length: SAMPLED }, () => ({ before: states(), after: states(), command: commands(), events: recorded() })).flatMap(({ before, after, command, events }) => {
     const [from, to, by] = [machine.state.parse(before), machine.state.parse(after), machine.command.parse(command)];
-    return from.success && to.success && by.success ? [{ before: from.value, after: to.value, command: by.value }] : [];
+    return from.success && to.success && by.success ? [{ before: from.value, after: to.value, command: by.value, events }] : [];
   });
   type Asked = { what: string; scope: unknown; run: () => unknown };
-  for (const { before, after, command } of [...traces.flatMap(({ steps }) => steps), ...drawn]) {
+  for (const { before, after, command, events = [] } of [...traces.flatMap(({ steps }) => steps), ...drawn]) {
     const both = { state: before, command }, tag = discriminant === undefined ? undefined : command[discriminant] as string;
     const answers = (one: MachineSpecification<State, Command>): Asked[] => [
       { what: "update", scope: both, run: () => {
@@ -1142,6 +1143,7 @@ function held<State, Command>(specification: MachineSpecification<State, Command
       } },
       ...[...one.invariants, ...one.reaches].map(item => ({ what: item.name, scope: before, run: () => checks(item.holds, before) })),
       ...one.transitions.map(item => ({ what: item.name, scope: { before, after }, run: () => checks(item.holds, { before, after }) })),
+      ...(one.events ?? []).map(item => ({ what: item.name, scope: { before, command, after, events }, run: () => checks(item.holds, { before, command, after, events }) })),
       ...one.terminal === undefined ? [] : [{ what: "terminal", scope: before, run: () => checks(one.terminal, before) }],
       ...tag === undefined || !Object.hasOwn(one.requires, tag) ? [] : [{ what: `the precondition of ${tag}`, scope: both, run: () => checks((one.requires as Any)[tag], both) }],
     ];
@@ -1162,7 +1164,7 @@ function held<State, Command>(specification: MachineSpecification<State, Command
     });
   }
 }
-function lifted<State, Command>(specification: MachineSpecification<State, Command>, updating: Reader): Lifted<State, Command> {
+function lifted<State, Command, Event>(specification: MachineSpecification<State, Command, Event>, updating: Reader): Lifted<State, Command, Event> {
   registerAt();
   const laws = (specification as Any)[WRITTEN], machine = specification.machine as Any, functions = machine[WRITTEN];
   if (laws === undefined || functions === undefined) throw new SpecificationError("terms takes a specification written with @toiroakr/chisel/plain");
@@ -1170,7 +1172,7 @@ function lifted<State, Command>(specification: MachineSpecification<State, Comma
   const sourced = (what: string, fn: unknown, by: Reader) => by.closureOf(fn) ?? (() => { throw new Unread(`The source of ${what} is not in sight: write it as a function (\`${what.split(" ").at(-1)}: state => …\`, not as a method \`${what.split(" ").at(-1)}(state) { … }\`), in a file the plugin of @toiroakr/chisel/source reads`); })();
   const answering = (by: Reader, fn: unknown, args: readonly unknown[], facts?: Facts): unknown => { const answer = attempt(() => by.call(fn, args, facts)); return answer === THROWN ? by.refuse("a function that answers nothing but an error") : answer; };
   const update = answering(updating, sourced("update", functions.update, updating), [updating.place(termOf("state"), machine.state), updating.place(termOf("command"), machine.command)]);
-  const read = writtenMachine(machine.name, { state: machine.state, command: machine.command, initialFrom: { schema: machine.state }, update: () => updating.emit(update) } as Any) as Any;
+  const read = writtenMachine(machine.name, { state: machine.state, command: machine.command, ...machine.event === undefined ? {} : { event: machine.event }, initialFrom: { schema: machine.state }, update: () => updating.emit(update) } as Any) as Any;
   const { initialFrom: _starts, ...body } = read;
   const model = { ...body, initial: machine.initial, ...machine.initialFrom === undefined ? {} : { initialFrom: machine.initialFrom }, ...machine.description === undefined ? {} : { description: machine.description } };
   const law = (name: string, fn: unknown, tag?: string) => (...given: Any[]) => {
@@ -1178,18 +1180,28 @@ function lifted<State, Command>(specification: MachineSpecification<State, Comma
     readers.push([name, reader]);
     // A precondition is asked of a command of its own case.
     const known = tag === undefined ? undefined : { key: identityKey(compare("==", given[1][machine.command.discriminant], tag)), holds: true, rule: compare("==", given[1][machine.command.discriminant], tag) };
-    const answer = reader.truthful(name, answering(reader, sourced(name, fn, reader), given.map((term, index) => reader.place(term, tag !== undefined && index === 1 ? machine.command : machine.state)), known));
+    return lawAnswered(reader, name, fn, given.map((term, index) => reader.place(term, tag !== undefined && index === 1 ? machine.command : machine.state)), known);
+  };
+  const lawAnswered = (reader: Reader, name: string, fn: unknown, args: readonly unknown[], known?: Facts) => {
+    const answer = reader.truthful(name, answering(reader, sourced(name, fn, reader), args, known));
     return typeof answer === "boolean" ? answer ? and() : or() : reader.lawOf(answer);
   };
-  const { invariants = {}, transitions = {}, reaches = {}, requires = {}, terminal, ...rest } = laws as { invariants?: Laws; transitions?: Laws; reaches?: Laws; requires?: Laws; terminal?: unknown };
+  // A law of a step takes its parts as the fields of one object.
+  const ofStep = (name: string, fn: unknown) => (step: Any) => {
+    const reader = new Reader(), schemas: Any = { before: machine.state, command: machine.command, after: machine.state, events: array(machine.event) };
+    readers.push([name, reader]);
+    return lawAnswered(reader, name, fn, [Object.fromEntries(Object.entries(schemas).map(([part, schema]) => [part, reader.place(step[part], schema)]))]);
+  };
+  const { invariants = {}, transitions = {}, events = {}, reaches = {}, requires = {}, terminal, ...rest } = laws as { invariants?: Laws; transitions?: Laws; events?: Laws; reaches?: Laws; requires?: Laws; terminal?: unknown };
   const asTerms = specifyMachine(model, {
     ...rest,
     invariants: Object.entries(invariants).map(([name, fn]) => invariant(name, law(name, fn) as Any)),
     transitions: Object.entries(transitions).map(([name, fn]) => transition(name, law(name, fn) as Any)),
+    events: Object.fromEntries(Object.entries(events).map(([name, fn]) => [name, ofStep(name, fn)])),
     reaches: Object.entries(reaches).map(([name, fn]) => reach(name, law(name, fn) as Any)),
     requires: Object.fromEntries(Object.entries(requires).map(([tag, fn]) => [tag, law(`the precondition of ${tag}`, fn, tag)])),
     ...terminal === undefined ? {} : { terminal: law("terminal", terminal) },
-  } as Any) as MachineSpecification<State, Command>;
+  } as Any) as MachineSpecification<State, Command, Event>;
   return { specification: asTerms, assumes: readers.flatMap(([name, reader]) => [...reader.assumed.values()].map(holds => ({ in: name, holds, condition: describeRule(holds) }))) };
 }
 

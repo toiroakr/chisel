@@ -157,7 +157,7 @@ export function simulateMachine<State, Command>(specification: MachineSpecificat
   // A function of values is not read for whether it refuses anything, so a command it does nothing for is one it did not take.
   const unread = isPlain(specification);
   const accepted = (taken: readonly MachineStep<State, Command>[]): boolean => specification.machine.refusals !== undefined && !unread ? taken[0]?.refused === undefined
-    : taken[0]?.refused === undefined && taken.some(step => step.performed !== undefined && step.performed.length > 0 || step.died !== undefined || !deepEqual(step.before, step.after));
+    : taken[0]?.refused === undefined && taken.some(step => step.events !== undefined || step.performed !== undefined && step.performed.length > 0 || step.died !== undefined || !deepEqual(step.before, step.after));
   const reproduce = `Use seed=${typeof given === "string" ? JSON.stringify(given) : seed} to reproduce`;
   const random = mulberry32(seed);
   const domain = domainOf(specification.machine.command as AnySchema, domainLimit);

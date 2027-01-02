@@ -147,6 +147,7 @@ export interface SpaceInput<State, Command> {
   readonly terminal?: unknown;
   readonly liveness: readonly { readonly kind: string; readonly name: string; readonly holds?: unknown; readonly premise?: unknown; readonly conclusion?: unknown }[];
   readonly requires: Readonly<Record<string, unknown>>;
+  readonly events?: readonly unknown[];
   readonly columns: readonly string[];
   readonly symmetry?: unknown;
   readonly interleavings?: unknown;
@@ -184,7 +185,8 @@ export function spaceTracker<State, Command>(specification: SpaceInput<State, Co
     if (!usable || names.length === 0) return undefined;
     const laws = lawsOf(specification);
     const laid = readsOf(laws);
-    const updated = specification.interleavings === undefined ? updateReads(specification.machine.update) : undefined;
+    // What an event holds may be read from any field, and is not followed here.
+    const updated = specification.interleavings === undefined && specification.machine.recording === undefined && (specification.events?.length ?? 0) === 0 ? updateReads(specification.machine.update) : undefined;
     const initial = specification.machine.initialFrom;
     const derived = initial === undefined ? [] : [initial.where, initial.build, ...Object.values(initial.derive ?? {})].filter(value => value !== undefined);
     const started = readsOf(derived.map(value => ({ label: "the starts", value, roots: "state-command" as const })));

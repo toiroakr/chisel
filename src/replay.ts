@@ -89,6 +89,8 @@ export interface AnsweredStep<State, Command> extends ReplayedStep<State, Comman
   readonly faults: readonly ReplayFault<Command>[];
   // The reason the machine refuses the command, where its update writes one (`{ refused: "…" }`).
   readonly refused?: string;
+  // What the machine records of the command, for a machine that declares `event`: code that answers what it recorded is held to it.
+  readonly events?: readonly unknown[];
 }
 
 // A state of a trace the subject was reset to with one value changed, and read back equal to the state the trace holds,
@@ -121,7 +123,7 @@ export interface ReplayReach {
   readonly step?: number;
 }
 
-type Told<State, Command> = Pick<Node<State, Command>, "mayThrow" | "breaks"> & { readonly refused?: string };
+type Told<State, Command> = Pick<Node<State, Command>, "mayThrow" | "breaks"> & { readonly refused?: string; readonly events?: readonly unknown[] };
 const same = (a: unknown, b: unknown) => deepEqual(a, b);
 const DROPPED = Symbol("dropped");
 
@@ -169,6 +171,8 @@ interface Node<State, Command> {
   readonly mayThrow: boolean;
   // The reason the machine refuses the replayed command, which the code must then refuse too.
   readonly refused?: string;
+  // What the run records, where the machine declares `event`.
+  readonly events?: readonly unknown[];
   // The commands of the run that change the state although their `requires` is false there, as a reason words them.
   readonly breaks: readonly string[];
   // How many commands lead to it.
@@ -352,7 +356,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
       const answered: unknown = await subject.read();
       const read = machine.state.parse(answered);
       const answer = options.answers === undefined || threw !== undefined ? undefined
-        : { expected: kept(await options.answers({ state: copyOf(before), command: copyOf(item.command!), next: copyOf(item.state), faults: copyOf(item.faults), ...(item.refused === undefined ? {} : { refused: item.refused }) })), actual: actualAnswer };
+        : { expected: kept(await options.answers({ state: copyOf(before), command: copyOf(item.command!), next: copyOf(item.state), faults: copyOf(item.faults), ...(item.refused === undefined ? {} : { refused: item.refused }), ...(item.events === undefined ? {} : { events: copyOf(item.events) }) })), actual: actualAnswer };
       const step: ReplayStep<State, Command> = { command: item.command!, faults: item.faults, expected: item.state,
         ...(read.success ? { actual: read.value } : { read: kept(answered) }), ...(threw === undefined ? {} : { threw }), ...(answer === undefined ? {} : { answer }) };
       steps.push(step);
@@ -390,7 +394,7 @@ export async function replayMachine<State, Command>(target: Machine<State, Comma
     const permitted = options.mayThrow === undefined ? []
       : steps.map(step => asked("mayThrow", { state: step.before, command: step.command }));
     const refused = steps[0]?.refused;
-    return { ...(refused === undefined ? {} : { refused }), breaks: unmet.filter(step => !deepEqual(step.before, step.after)).map(step => labelOf(step.command)),
+    return { ...(refused === undefined ? {} : { refused }), ...(machine.event !== undefined ? { events: steps.flatMap(step => step.events ?? []) } : {}), breaks: unmet.filter(step => !deepEqual(step.before, step.after)).map(step => labelOf(step.command)),
       mayThrow: unmet.length > 0 || permitted.includes(true) || steps.some(step => step.refused !== undefined) };
   };
 

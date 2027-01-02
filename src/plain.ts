@@ -23,10 +23,10 @@ type Answered<T> = T extends string | number | bigint | boolean | null | undefin
   : T extends readonly (infer E)[] ? readonly Answered<E>[]
   : T extends object ? { readonly [K in keyof T]: {} extends Pick<T, K> ? Answered<T[K]> | undefined : Answered<T[K]> } : T;
 
-export type Update<State, Command> =
-  | { readonly state: Answered<State>; readonly commands?: readonly Answered<Command>[]; readonly effects?: never; readonly refused?: never }
-  | { readonly effects: readonly Effect<Answered<State>>[]; readonly commands?: readonly Answered<Command>[]; readonly state?: never; readonly refused?: never }
-  | { readonly refused: string; readonly state?: never; readonly effects?: never; readonly commands?: never };
+export type Update<State, Command, Event = unknown> =
+  | { readonly state: Answered<State>; readonly commands?: readonly Answered<Command>[]; readonly events?: readonly Answered<Event>[]; readonly effects?: never; readonly refused?: never }
+  | { readonly effects: readonly Effect<Answered<State>>[]; readonly commands?: readonly Answered<Command>[]; readonly state?: never; readonly refused?: never; readonly events?: never }
+  | { readonly refused: string; readonly state?: never; readonly effects?: never; readonly commands?: never; readonly events?: never };
 
 // An option written as undefined is one left out: `{ failure: due ? late : undefined }`.
 export const effect = <State>(name: string, state: State, options: { readonly failure?: NoInfer<State> | undefined; readonly ifUnchanged?: boolean; readonly writes?: readonly string[] } = {}): Effect<State> =>
@@ -63,10 +63,12 @@ const answered = (label: string, value: unknown): boolean => {
 
 // As in `machine.ts`: resolved to the schemas' types before what the functions answer is read, so `{ at: "Start" }` is a value of a sum and not a `string`.
 type Settled<State, Written> = unknown extends State ? Written : Written;
-export function machine<State, Command, Drawn = State>(name: string, definition: {
+export function machine<State, Command, Drawn = State, Event = unknown>(name: string, definition: {
   readonly description?: string;
   readonly state: Schema<State>;
   readonly command: Schema<Command>;
+  // What a command records: the update then answers `{ state, events: [...] }`.
+  readonly event?: Schema<Event>;
   readonly initial?: readonly NoInfer<State>[];
   // The starts: what is drawn (or listed whole, where it is few enough), which of it is taken, and the state made of it.
   readonly initialFrom?: {
@@ -74,8 +76,8 @@ export function machine<State, Command, Drawn = State>(name: string, definition:
     readonly where?: (drawn: Given<NoInfer<Drawn>>) => boolean;
     readonly state: Settled<State, (drawn: Given<NoInfer<Drawn>>) => Answered<State>>;
   };
-  readonly update: Settled<State, (state: Given<State>, command: Given<Command>) => Update<NoInfer<State>, NoInfer<Command>>>;
-}): Machine<State, Command> {
+  readonly update: Settled<State, (state: Given<State>, command: Given<Command>) => Update<NoInfer<State>, NoInfer<Command>, NoInfer<Event>>>;
+}): Machine<State, Command, Event> {
   const { update, initialFrom, initial, ...rest } = definition;
   if ((initial === undefined) === (initialFrom === undefined)) throw new SpecificationError(`Machine ${name} gives exactly one of initial and initialFrom`);
   type Scope = { readonly state: State; readonly command: Command };
@@ -85,6 +87,7 @@ export function machine<State, Command, Drawn = State>(name: string, definition:
       const forms = ["state", "effects", "refused"].filter(key => (answer as Record<string, unknown>)[key] !== undefined);
       if (forms.length > 1) throw new SpecificationError(`Machine ${name} answers ${forms.join(" and ")} together: an update answers the next state, the effects that lead to it, or why it refuses`);
       if (forms[0] === "refused" && (answer as { commands?: unknown }).commands !== undefined) throw new SpecificationError(`Machine ${name} refuses a command and emits commands: a refused command does nothing`);
+      if (forms[0] !== "state" && (answer as { events?: unknown }).events !== undefined) throw new SpecificationError(`Machine ${name} answers events beside ${forms[0] ?? "no state"}: events are written beside a state only`);
     }
     return answer;
   };
@@ -94,13 +97,16 @@ export function machine<State, Command, Drawn = State>(name: string, definition:
     return start;
   };
   // `machine` checks a list of starts; the drawn ones are put in after it, being no states.
+  const taken = (scope: Scope) => { const answer = run(scope); return refusal(answer) === null ? answer : { state: scope.state }; };
   const machine = written(name, {
     ...rest,
     ...(initialFrom === undefined ? { initial } : { initialFrom: { schema: definition.state } }),
-    update: () => native((scope: Scope) => { const answer = run(scope); return refusal(answer) === null ? answer : { state: scope.state }; }),
-  } as never) as Machine<State, Command>;
+    // What reads the states only is answered no events.
+    update: () => native(definition.event === undefined ? taken : (scope: Scope) => { const { events: _events, ...answer } = taken(scope) as { events?: unknown }; return answer; }),
+  } as never) as Machine<State, Command, Event>;
   return keeping({
     ...machine,
+    ...(definition.event === undefined ? {} : { recording: native(taken) }),
     refusals: native((scope: Scope) => refusal(run(scope))),
     ...(initialFrom === undefined ? {} : { initialFrom: { schema: initialFrom.schema as never, build: native(({ state: drawn }: { state: never }) => {
       const given = frozen(drawn);
@@ -112,22 +118,25 @@ export function machine<State, Command, Drawn = State>(name: string, definition:
 // The command of each case, by the literal that names it.
 type NameOf<Command> = { [Key in keyof Command]-?: Command[Key] extends string ? (string extends Command[Key] ? never : Key) : never }[keyof Command];
 type Case<Command, Tag, Key = NameOf<Command>> = Command extends unknown ? Key extends keyof Command ? Tag extends Command[Key] ? Command : never : never : never;
-type Rest<State, Command> = Omit<NonNullable<Parameters<typeof specifyMachine<State, Command>>[1]>, "invariants" | "transitions" | "terminal" | "reaches" | "requires">;
-export function specify<State, Command>(definition: Machine<State, Command>, laws: Rest<State, Command> & {
+type Rest<State, Command> = Omit<NonNullable<Parameters<typeof specifyMachine<State, Command>>[1]>, "invariants" | "transitions" | "events" | "terminal" | "reaches" | "requires">;
+export function specify<State, Command, Event = unknown>(definition: Machine<State, Command, Event>, laws: Rest<State, Command> & {
   readonly invariants?: Readonly<Record<string, (state: Given<State>) => boolean>>;
   readonly transitions?: Readonly<Record<string, (before: Given<State>, after: Given<State>) => boolean>>;
+  // Laws of one step and what it records, asked of every step, one that changes nothing or is refused included.
+  readonly events?: Readonly<Record<string, (step: { readonly before: Given<State>; readonly command: Given<Command>; readonly after: Given<State>; readonly events: readonly Given<Event>[] }) => boolean>>;
   // States some run must reach.
   readonly reaches?: Readonly<Record<string, (state: Given<State>) => boolean>>;
   readonly terminal?: (state: Given<State>) => boolean;
   // The states and commands in which a command is meant to change the state.
   readonly requires?: { readonly [Tag in Command[NameOf<Command>] & string]?: (state: Given<State>, command: Given<Case<Command, Tag>>) => boolean };
-}): MachineSpecification<State, Command> {
-  const { invariants = {}, transitions = {}, reaches = {}, requires = {}, terminal, ...rest } = laws;
+}): MachineSpecification<State, Command, Event> {
+  const { invariants = {}, transitions = {}, events = {}, reaches = {}, requires = {}, terminal, ...rest } = laws;
   const ofState = (label: string, holds: (state: Given<State>) => boolean) => native(state => answered(label, holds(frozen(state))));
   return keeping(specifyMachine(definition, {
     ...rest,
     invariants: Object.entries(invariants).map(([name, holds]): Invariant => ({ kind: "invariant", name, holds: ofState(`Invariant ${name}`, holds) })),
     transitions: Object.entries(transitions).map(([name, holds]): Transition => ({ kind: "transition", name, holds: native(({ before, after }: { before: never; after: never }) => answered(`Transition ${name}`, holds(frozen(before), frozen(after)))) })),
+    events: Object.fromEntries(Object.entries(events).map(([name, holds]) => [name, () => native((step: never) => answered(`Event law ${name}`, holds(frozen(step))))])),
     reaches: Object.entries(reaches).map(([name, holds]): Reach => ({ kind: "reach", name, holds: ofState(`Goal ${name}`, holds) })),
     requires: Object.fromEntries(Object.entries(requires as Readonly<Record<string, (state: never, command: never) => boolean>>).map(([tag, holds]) =>
       [tag, () => native(({ state, command }: { state: never; command: never }) => answered(`Precondition of ${tag}`, holds(frozen(state), frozen(command))))])),

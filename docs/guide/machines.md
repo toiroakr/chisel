@@ -30,7 +30,7 @@ A whole list, record, object or sum is compared with `$eq` and `$ne`, with anoth
 
 An update says that it refuses a command by writing the reason in place of a state: `c.choose(state.status.$eq("open"), { state: { ...state, status: "paid" } }, { refused: "only an open order is paid" })`. The state stays as it was and nothing is performed or emitted, so every check reads it as `{ state }`, but the step `runMachine` and `driveMachine` return carries `refused` with the reason, which a command accepted without changing anything does not. `replayMachine` then holds the code to it: `run` must throw where the machine refuses the command it replays, and may not where the machine takes it. Code that answers a refusal instead of throwing is compared through `answers`, which is handed `refused` (`answers: ({ refused }) => refused === undefined ? { ok: true } : { ok: false, reason: refused }`).
 
-The reason is a text or an expression that answers one, read in the state and the command it refuses: `{ refused: c.concat("a payment that is ", state.status, " is not cancelled") }`. Code that asks before it writes takes `c.decideMachine(machine, state, command)`, which answers `{ accepted: true, state, steps }` or `{ accepted: false, reason }`:
+The reason is a text or an expression that answers one, read in the state and the command it refuses: `{ refused: c.concat("a payment that is ", state.status, " is not cancelled") }`. Code that asks before it writes takes `c.decideMachine(machine, state, command)`, which answers `{ accepted: true, state, events, steps }` or `{ accepted: false, reason }` (`events` are [what the command records](#recording-what-a-command-did)):
 
 ```ts
 const decided = c.decideMachine(payment, current, { op: "settle", target });
@@ -143,6 +143,60 @@ A command without effects has no point to die at, and a command that stopped by 
 `checkMachine(specification, { faults: false })` runs each command only with every effect succeeding and the process alive, as `replayMachine` does with the same option. It answers whether the laws hold while nothing fails, which tells a law the plain logic breaks from one only a failure breaks, with no second machine whose commands are written as one step. The report then holds `faults: false`, since `held` says nothing of a run where an effect fails; without the option the report is as before. `chisel model-check <file> --no-faults` does the same.
 
 `runMachineOutcomes(machine, state, command, { crashes })` (from `@toiroakr/chisel/verification`) lists every way one command can end, as the checks explore them: the run where every effect succeeds first, then each run where an effect failed (and, with `crashes: true`, each where the process died), as `{ result }` with the state and the `steps` saying what each `performed`, or `{ error }` where the machine fails on the command. It is the oracle for a harness of your own: what the code may be left in after a command, whatever failed.
+
+## Recording what a command did
+
+Production code that changes a state often writes a row of what happened as well: an event of a history, a journal entry. A machine that declares `event` decides that too. The update writes `events` beside the state, values of that schema, and `decideMachine` answers them for the caller to store:
+
+```ts
+const Entry = c.object({ account: c.enum(["cash", "owed", "sales"]), amount: c.int() });
+const Recorded = c.variants("type", {
+  charged: c.object({ amount: c.int(), entries: c.array(Entry) }),
+  spent: c.object({ amount: c.int(), entries: c.array(Entry) }),
+});
+
+const card = c.machine("card", {
+  state: Card, command: Command, event: Recorded, initial: [{ left: 0 }],
+  update: (state, command) => c.matchValue(Command, command, {
+    charge: ({ amount }): c.WrittenUpdate<Card, Command, Recorded> => ({
+      state: { left: c.arithmetic("add", state.left, amount) },
+      events: [{ type: "charged", amount, entries: [{ account: "cash", amount }, { account: "owed", amount: c.arithmetic("subtract", 0, amount) }] }],
+    }),
+    spend: ({ amount }): c.WrittenUpdate<Card, Command, Recorded> => c.choose(state.left.$gte(amount), {
+      state: { left: c.arithmetic("subtract", state.left, amount) },
+      events: [{ type: "spent", amount, entries: [{ account: "owed", amount }, { account: "sales", amount: c.arithmetic("subtract", 0, amount) }] }],
+    }, { refused: "too little is left" }),
+  }),
+});
+
+const decided = c.decideMachine(card, current, command);
+if (!decided.accepted) throw new Error(decided.reason);
+for (const event of decided.events) await insertEvent(event); // in the same transaction as the state
+await save(decided.state);
+```
+
+The machine writes nothing itself. A refused command records nothing, and `events` left out is none. The events of a command are followed by those of the commands it emits. They are written beside a state only: beside `effects`, which of them succeed decides what happened, so that is refused. An id the database gives is not known yet, so an event that undoes an earlier one names it by what the state holds, such as its place in a list, and the caller, which has the rows, looks the id up.
+
+What is recorded is held to laws of its own, `events` of `specifyMachine`. Each is a condition over one step, `{ before, command, after, events }`:
+
+```ts
+const Sum = c.int();
+specifyMachine(card, {
+  events: {
+    "the entries balance": ({ events }) => c.bind(Sum, c.fold(Recorded, Sum, events, 0, (sum, event) =>
+      c.fold(Entry, Sum, event.entries, sum, (of, entry) => c.arithmetic("add", of, entry.amount))), sum => sum.$eq(0)),
+    "the events rebuild the state": ({ before, after, events }) => c.bind(Card, c.fold(Recorded, Card, events, before, (state, event) =>
+      c.matchValue(Recorded, event, {
+        charged: ({ amount }) => ({ left: c.arithmetic("add", state.left, amount) }),
+        spent: ({ amount }) => ({ left: c.arithmetic("subtract", state.left, amount) }),
+      })), rebuilt => rebuilt.$eq(after)),
+  },
+});
+```
+
+The second is the one to write first where the state is read back from its history: an event left out, recorded twice or naming the wrong row breaks it. Unlike a transition law, a law of the events is asked of every step, one that leaves the state as it was or is refused included, so "nothing is recorded where nothing changed" can be said. A law that stops with an error fails, with the error in the reason. `checkMachine` and `simulateMachine` read these laws, and a broken one is a counterexample as any other is; an event its schema refuses stops the command. A change of `mutate` to a guard changes the state and the events together, and a guard written inside an event is changed too. The TLA+ translation, the provers and `checkInterleavings` read the states alone, so they refuse a specification with such laws rather than answer `held` without having read them: hand them `{ ...specification, events: [] }`. `replayMachine` hands `events` to `answers`, so code that returns what it recorded is held to it.
+
+A machine written [with ordinary functions](#a-machine-written-with-ordinary-functions) answers `{ state, events: [...] }` alike, and its laws are `events: { "…": ({ before, command, after, events }) => events.every(…) }`.
 
 ## A machine written with ordinary functions
 
@@ -309,7 +363,7 @@ Without `ifUnchanged` both copies read a stock of 1 and both write, the report i
 
 Pass `{ copies, faults: true }` to `checkInterleavings` or `checkInterleavingsTla` to explore faults.
 The default explores successful execution and guard refusals only. For the CLI, declare
-`interleavings: { copies, faults: true }` in `specifyMachine`. The CLI checks it as `<name> (interleavings)`.
+`interleavings: { copies, faults: true }` in `specifyMachine`. The CLI checks it as `<name> (interleavings)`, and names there the laws of events it does not read over interleavings.
 Optional `starts` and `maxCopies` apply to both engines.
 
 - `failed` ends the command, skips its emissions and keeps already queued siblings. A declared `failure` replaces

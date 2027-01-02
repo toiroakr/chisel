@@ -65,6 +65,7 @@ export function sliceOf<State, Command>(specification: MachineSpecification<Stat
   if (specification.interleavings !== undefined) return off("the machine declares interleavings, whose copies share one state");
   if (specification.terminal !== undefined) return off("the machine declares terminal states, whose stuck check reads whether any field changes");
   if (Object.keys(specification.requires).length > 0) return off("the machine declares requires, whose check reads whether any field changes");
+  if (specification.machine.event !== undefined || (specification.events?.length ?? 0) > 0) return off("the machine writes events, which may read any field");
   const shape = (specification.machine.state as { shape?: Record<string, AnySchema> }).shape;
   if (shape === undefined) return off("the state is not a record of named fields");
   const names = Object.keys(shape);
