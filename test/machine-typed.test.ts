@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Decimal } from "decimal.js";
 import * as chisel from "../src/index.js";
+import { builtin } from "../src/builtin.js";
 import { interpret } from "../src/model.js";
 import { compiledOutputs } from "../src/machine-step.js";
 import { allowSteps } from "../src/step-limit.js";
@@ -121,6 +122,11 @@ describe("a program the search reads beforehand", () => {
     expect(refused).toBeLessThan(count / 5);
     expect(answered).toBeGreaterThan(asked / 5);
     expect(answered).toBeLessThan(asked);
+  });
+
+  // Told apart by what stands for an answer where there is none, they are not one part.
+  it("keeps apart two calls that differ only in what they answer of a missing value", () => {
+    expect(agrees(s => [true, false].map(other => builtin("text startsWith", [s.last.note, "n"], other)))).toBe(11);
   });
 
   // One program for all of the commands, each a value it is given, against the general reading of each.

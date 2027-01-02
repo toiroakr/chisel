@@ -459,7 +459,7 @@ class Reader {
     }
     if (node?.kind === "operation" || node?.kind === "temporal") {
       const leftValue = this.read(node.left, reading), rightValue = this.read(node.right, reading), left = this.run(leftValue), right = this.run(rightValue), free = freeOf([leftValue, rightValue]);
-      const key = `${node.kind}|${JSON.stringify(Object.entries(node).filter(([, part]) => typeof part === "string" || typeof part === "number"))}|${leftValue.id}|${rightValue.id}`;
+      const key = `${node.kind}|${JSON.stringify(Object.entries(node).filter(([, part]) => ["string", "number", "boolean"].includes(typeof part)).map(([name, part]) => [name, constantKey(part)]))}|${leftValue.id}|${rightValue.id}`;
       if (node.kind === "temporal") return this.one(key, () => ({ free, run: (frame: Frame) => { const a = left(frame), b = right(frame); return evaluate("temporal", node, a, b); } }));
       if (node.operator === "append") return this.one(key, () => ({ free, ...typeOf({ type: leftValue.type === undefined || rightValue.type === undefined ? undefined : { list: eitherOf([elementType(leftValue.type), rightValue.type]) } }), run: (frame: Frame) => {
         const list = left(frame), item = right(frame);
