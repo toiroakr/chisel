@@ -826,7 +826,9 @@ export class Compiler {
     if (node?.kind === "choose") return `(IF ${this.rule(node.condition, names, names.get("") ?? "s")} THEN ${this.value(node.yes, names, result, target)} ELSE ${this.value(node.no, names, result, target)})`;
     if (node?.kind === "bind") {
       const data = isTerm(node.value) ? termData(node.value) : undefined;
-      if (data?.kind !== "position" || data.measure !== "value" || this.schemaAt(data.path) !== node.schema || this.mayBeLeftOut(data.path)) {
+      // A whole number or a boolean with no bound of its own, or a record of them, is one of its schema however it was worked out, a sum past the exact range being guarded where it is written.
+      const worked = this.recordOfPlain(node.schema as AnySchema) && this.workedAs(node.value, node.schema as AnySchema, names);
+      if (!worked && (data?.kind !== "position" || data.measure !== "value" || this.placed(data.path, names) !== node.schema || this.mayBeLeftOut(data.path))) {
         throw new SpecificationError("TLA+ translation cannot preserve bind schema validation");
       }
       const local = `local${this.next++}`;
@@ -842,7 +844,7 @@ export class Compiler {
     }
     if (node?.kind === "map") {
       const data = isTerm(node.values) ? termData(node.values) : undefined;
-      const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.schemaAt(data.path) : undefined;
+      const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.placed(data.path, names) : undefined;
       if (array?.kind !== "array" || (array as ArraySchema<unknown>).element !== node.element ||
           node.element !== node.output || !this.safeMappedBody(node.body, node.element as AnySchema, node.name)) {
         throw new SpecificationError("TLA+ translation cannot preserve map element and output schema validation");
@@ -855,11 +857,11 @@ export class Compiler {
     if (node?.kind === "fold") {
       if (this.proving) throw new SpecificationError("TLA+ translation cannot write a fold for the inductive proof: TLAPS does not support recursive operators (the prover reports `Recursive operators not supported by TLAPS`), so only checkMachineTla and checkInterleavingsTla read it");
       const data = isTerm(node.values) ? termData(node.values) : undefined;
-      const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.schemaAt(data.path) : undefined;
+      const array = data?.kind === "position" && data.measure === "value" && !this.mayBeLeftOut(data.path) ? this.placed(data.path, names) : undefined;
       // TypeScript checks the accumulator against its schema after every step, so an invariant of an integer or a boolean accumulator is checked
       // inside the recursive operator on each value it is handed, the seed and every step; any other kind is refused.
       const kind = (node.output as AnySchema).kind;
-      const plain = kind === "integer" || kind === "boolean";
+      const scalar = kind === "integer" || kind === "boolean", plain = scalar || this.recordOfPlain(node.output as AnySchema);
       if (array?.kind !== "array" || (array as ArraySchema<unknown>).element !== node.element || !plain || node.name === node.accumulator) {
         throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
       }
@@ -874,7 +876,8 @@ export class Compiler {
       this.locals.set(node.name, node.element as AnySchema);
       this.locals.set(node.accumulator, node.output as AnySchema);
       try {
-        if (!this.foldKind(node.initial, kind as "integer" | "boolean", names) || !this.foldKind(node.body, kind as "integer" | "boolean", inner)) {
+        const fits = (value: unknown, known: Names) => scalar ? this.foldKind(value, kind as "integer" | "boolean", known) : this.workedAs(value, node.output as AnySchema, known);
+        if (!fits(node.initial, names) || !fits(node.body, inner)) {
           throw new SpecificationError("TLA+ translation cannot preserve fold element and accumulator schema validation");
         }
         // A simple additive fold over a bounded array has a bounded accumulator,
@@ -1186,6 +1189,9 @@ export class Compiler {
 
   // Whether a fold's initial value or step answers the kind its accumulator holds: a whole number, or a boolean written as a constant, a field or a choice between such.
   private foldKind(value: unknown, kind: "integer" | "boolean", names: Names): boolean {
+    // A fold is held to its own accumulator, and its elements, where it is written.
+    const walk = nodeOf(value);
+    if (walk?.kind === "fold") return (walk.output as AnySchema).kind === kind;
     if (kind === "integer") return this.wholeNumber(value, names);
     const node = nodeOf(value);
     if (node?.kind === "choose") return this.foldKind(node.yes, kind, names) && this.foldKind(node.no, kind, names);
@@ -1200,6 +1206,44 @@ export class Compiler {
   private wholeSchema(schema: AnySchema | undefined): boolean {
     if (schema?.kind === "integer") return true;
     return schema?.kind === "literal" && Number.isSafeInteger((schema as unknown as { value: unknown }).value);
+  }
+
+  // An integer or a boolean with no bound of its own, or an object of such fields, none left out: nothing in its schema refuses a value of the kind.
+  private recordOfPlain(schema: AnySchema): boolean {
+    if (schema.invariants.length > 0) return false;
+    return schema.kind === "integer" || schema.kind === "boolean" || schema.kind === "object" && Object.values((schema as ObjectSchema<ObjectShape>).shape).every(field => this.recordOfPlain(field as AnySchema));
+  }
+
+  // Whether a value is one of such a schema however its choices turn out.
+  private workedAs(value: unknown, schema: AnySchema, names: Names): boolean {
+    const node = nodeOf(value);
+    if (node?.kind === "choose") return this.workedAs(node.yes, schema, names) && this.workedAs(node.no, schema, names);
+    if (node?.kind === "fold" && node.output === schema) return true;
+    if (node?.kind === "bind") {
+      const outer = this.locals.get(node.name);
+      this.locals.set(node.name, node.schema as AnySchema);
+      try { return this.workedAs(node.body, schema, new Map([...names, [node.name, node.name]])); } finally { if (outer === undefined) this.locals.delete(node.name); else this.locals.set(node.name, outer); }
+    }
+    if (schema.kind !== "object") return this.foldKind(value, schema.kind as "integer" | "boolean", names) && this.neverAbsent(value, names);
+    if (isTerm(value)) {
+      const data = termData(value);
+      return data.kind === "position" && data.measure === "value" && data.path.length === 1 && names.has(data.path[0]!) && this.locals.get(data.path[0]!) === schema;
+    }
+    if (node !== undefined || typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    const { shape } = schema as ObjectSchema<ObjectShape>, keys = Object.keys(value);
+    return keys.length === Object.keys(shape).length && keys.every(key => Object.hasOwn(shape, key) && this.workedAs((value as Record<string, unknown>)[key], shape[key] as AnySchema, names));
+  }
+
+  // Whether what is worked out reads no field that may be left out. A fold is held to that where it is written.
+  private neverAbsent(value: unknown, names: Names): boolean {
+    if (isTerm(value)) {
+      const data = termData(value);
+      return data.kind === "position" && (names.has(data.path[0]!) && !["state", "command"].includes(data.path[0]!) ? this.locals.has(data.path[0]!) && (data.path.length === 1 || this.recordOfPlain(this.locals.get(data.path[0]!)!)) : !this.mayBeLeftOut(data.path));
+    }
+    const node = nodeOf(value);
+    if (node?.kind === "choose") return this.neverAbsent(node.yes, names) && this.neverAbsent(node.no, names);
+    if (node?.kind === "operation") return this.neverAbsent(node.left, names) && this.neverAbsent(node.right, names);
+    return node === undefined || node.kind === "fold";
   }
 
   // Whether the field at the path, or an object on the way to it, is optional: a bind of it fails on its absence, which the translation does not model.
@@ -1241,6 +1285,11 @@ export class Compiler {
   atTheState<T>(compile: () => T): T {
     this.atState = true;
     try { return compile(); } finally { this.atState = false; }
+  }
+
+  // The schema of a field of the state or the command, which a law over the state reads by its name alone.
+  private placed(path: readonly string[], names: Names): AnySchema | undefined {
+    return this.schemaAt(this.atState && !names.has(path[0]!) ? ["state", ...path] : path);
   }
 
   private schemaAt(path: readonly string[]): AnySchema | undefined {

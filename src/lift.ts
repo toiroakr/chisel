@@ -428,11 +428,15 @@ class Reader {
     const since = this.made, key = ++this.made, base = this.store, outer = this.assumed, cells: Cell[] = [];
     const one = this.place(termOf(`#one${key}`), element);
     let boxed = false, flagged = false, last: unknown;
-    const pack = (value: unknown, store: Store, threw: unknown): unknown => !boxed ? value : Object.fromEntries([["value", value], ...cells.map((cell, index) => [`of${index}`, store.get(cell)]), ["threw", flagged ? threw : undefined]].filter(([, held]) => held !== undefined));
-    const opened = (from: unknown): Store => cells.reduce<Store>((store, cell, index) => new Map(store).set(cell, this.read(from, `of${index}`, facts)), base);
+    // One variable changed by a step that answers nothing is carried as it is, so a sum is a fold to a number.
+    let alone = seed === undefined;
+    const lone = () => alone && boxed && cells.length === 1 && !flagged;
+    const pack = (value: unknown, store: Store, threw: unknown): unknown => !boxed ? value : lone() ? store.get(cells[0]!) : Object.fromEntries([["value", value], ...cells.map((cell, index) => [`of${index}`, store.get(cell)]), ["threw", flagged ? threw : undefined]].filter(([, held]) => held !== undefined));
+    const opened = (from: unknown): Store => cells.reduce<Store>((store, cell, index) => new Map(store).set(cell, lone() ? from : this.read(from, `of${index}`, facts)), base);
     const settled = (): Any => {
       const schema = schemaOf(pack(seed, base, false), refuse);
       if (schema !== ABSENT && !wrapped(schema)) return schema;
+      if (lone()) alone = false;
       boxed = true;
       return schemaOf(pack(seed, base, false), refuse);
     };
@@ -441,15 +445,16 @@ class Reader {
       for (let round = 0; ; round++) {
         if (round > 12 + cells.length) return this.refuse("what a walk over a list carries, whose shape does not settle");
         const carried = this.place(termOf(`#carried${key}`), schema), mine = this.assumed = new Map<string, Rule>();
-        const start = this.store = opened(carried), held = boxed ? this.read(carried, "value", facts) : carried;
+        const start = this.store = opened(carried), held = !boxed ? carried : lone() ? undefined : this.read(carried, "value", facts);
         const answer = attempt(() => step(held, one, facts)), after = answer === THROWN ? start : this.store;
         const changed = [...base.keys()].filter(cell => after.get(cell) !== start.get(cell) && !cells.includes(cell));
         const throws = mine.size > 0 || answer === THROWN;
         if (changed.length > 0 || throws && !flagged) { cells.push(...changed); boxed = true; flagged ||= throws; schema = settled(); continue; }
+        if (lone() && answer !== undefined) { alone = false; schema = settled(); continue; }
         const threw = flagged ? this.read(carried, "threw", facts) : undefined, kept = pack(held, start, true);
         last = answer === THROWN ? kept : flagged ? this.either(and(...mine.values()), facts, () => pack(answer, after, threw), () => kept) : pack(answer, after, threw);
         const shape = schemaOf(last, refuse);
-        if (!boxed && (shape === ABSENT || wrapped(shape))) { boxed = true; schema = settled(); continue; }
+        if ((!boxed || lone()) && (shape === ABSENT || wrapped(shape))) { boxed = true; alone = false; schema = settled(); continue; }
         const next = joined(schema, shape, refuse);
         if (shapeKey(next) === shapeKey(schema)) break;
         schema = next;
@@ -460,7 +465,7 @@ class Reader {
       this.naming({ [`#carried${key}`]: carried, [`#one${key}`]: held }, () => this.scoped(facts, () => this.emit(last, facts))) as Any), () => { this.emit(list, facts); this.emit(first, facts); this.emit(last, facts); }, since);
     if (!boxed) return answer;
     this.store = opened(answer);
-    return this.branch(flagged ? this.read(answer, "threw", facts) : false, facts, () => this.thrown(), known => this.read(answer, "value", known));
+    return this.branch(flagged ? this.read(answer, "threw", facts) : false, facts, () => this.thrown(), known => lone() ? undefined : this.read(answer, "value", known));
   }
   private appended(list: unknown, item: unknown, facts: Facts | undefined): unknown {
     if (Array.isArray(list)) return [...list, item];
@@ -703,6 +708,9 @@ class Reader {
           return this.either(this.within(index, term), facts, known => this.picked(term, index, schema.element, known), () => undefined);
         }
         if (schema.kind === "string" && key === "length") return this.refuse("the length of a text, which a rule counts in characters and not in UTF-16 units");
+        // An enum names one of a few fields, so the reading is a choice among them.
+        if (key instanceof Place && key.schema.kind === "enum" && schema.kind === "object" && !key.schema.values.some((name: string) => INHERITED.includes(name)))
+          return key.schema.values.slice(0, -1).reduceRight((rest: (known: Facts | undefined) => unknown, name: string) => (known: Facts | undefined) => this.either(this.compared("==", key, name, known), known, inside => this.read(object, name, inside), rest), (known: Facts | undefined) => this.read(object, key.schema.values.at(-1), known))(facts);
         if (typeof key !== "string") return this.refuse("a field whose name is computed from the state");
         if (schema.kind === "variants") {
           if (key === schema.discriminant) return new Place(term[key], enumOf(schema.variantTags));

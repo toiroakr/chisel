@@ -32,10 +32,39 @@ export function program({ pick, chance }: Drawing): { readonly update: string; r
     () => { const name = `late${++locals}`; return `(() => { const make = () => { if (${of("bool", depth)}) {} const ${name} = ${of(kind, depth)}; return () => ${name}; }; return make()(); })()`; },
     () => `((v) => { switch (v) { case "x": return ${of(kind, depth)}; case "y": ${chance(0.5) ? `return ${of(kind, depth)};` : ""} default: return ${of(kind, depth)}; } })(${of("maybeKey", depth)})`,
   ])();
+  // Statements that give a variable another value, or change in place a list or an object made there.
+  const changing = (kind: Kind, depth: number): string | undefined => {
+    const id = ++locals, n = (one: Kind) => of(one, depth), b = () => of("bool", depth), item = `e${id}`, at = `p${id}`;
+    const about = () => pick([() => `${item} === ${n("maybeKey")}`, () => `${item} !== ${n("key")}`, () => b(), () => `${item} === "x" && ${b()}`])();
+    const leave = (result: string) => pick([() => "", () => "", () => `if (${about()}) continue;`, () => `if (${about()}) break;`, () => `if (${about()}) return ${result};`])();
+    const over = (body: string) => pick([() => `for (const ${item} of ${n("log")}) { ${body} }`, () => `for (const ${item} of KEYS) { ${body} }`, () => `for (const [${at}, ${item}] of ${n("log")}.entries()) { if (${at} > ${n("num")}) continue; ${body} }`,
+      () => `const list${id} = ${n("log")}; for (let ${at} = 0; ${at} < list${id}.length; ${at}++) { const ${item} = list${id}[${at}]; ${body} }`])();
+    const v = `v${id}`;
+    switch (kind) {
+      case "num": return pick([
+        () => `(() => { let ${v} = ${n("num")}; ${over(`${leave(v)} ${pick([`${v} += ${n("num")};`, `${v}++;`, `${v} = clamp(${v} + 1, ${n("num")});`, `if (${about()}) ${v} -= 1; else ${v} = ${n("num")};`])} ${leave(v)}`)} return ${v}; })()`,
+        () => `(() => { let ${v} = ${n("num")}, w${id} = 0; ${n("log")}.forEach((${item}, ${at}) => { if (${about()}) { w${id} = ${v}; ${v} = ${at}; } else ${v} += w${id}; }); return ${v} + w${id}; })()`,
+        () => `(() => { let ${v}; if (${b()}) ${v} = ${n("num")}; else { ${v} = ${n("num")}; if (${b()}) ${v} *= 2; } return ${v}; })()`,
+        () => `(() => { let ${v} = 0; for (let i${id} = 0; i${id} < 3; i${id}++) { if (i${id} === ${n("num")}) break; ${v} += i${id} + ${n("num")}; } return ${v}; })()`])();
+      case "bool": return pick([() => `(() => { let ${v} = ${b()}; ${over(`if (${about()}) ${v} = !${v}; ${leave(v)}`)} return ${v}; })()`, () => `(() => { ${over(`if (${about()}) return ${b()};`)} return ${b()}; })()`, () => `(() => { let ${v} = false; ${v} ||= ${b()}; ${v} &&= ${b()}; return ${v}; })()`])();
+      case "key": return `(() => { let ${v} = ${n("key")}; ${over(`${leave(v)} if (${about()}) ${v} = ${pick([item, `TABLE[${v}].next`, n("key")])};`)} return ${v}; })()`;
+      case "maybeKey": return pick([() => `(() => { let ${v}; ${over(`if (${about()}) ${v} = ${item}; ${leave(v)}`)} return ${v}; })()`, () => `(() => { let ${v} = ${n("maybeKey")}; ${v} ??= ${n("maybeKey")}; return ${v}; })()`])();
+      case "maybeNum": return `(() => { let ${v}; ${over(`if (${about()}) ${v} = (${v} ?? 0) + 1;`)} return ${v}; })()`;
+      case "t": return pick([() => `(() => { const ${v} = { k: ${n("key")} }; if (${b()}) ${v}.m = ${n("num")}; if (${b()}) ${v}.k = ${n("key")}; return ${v}; })()`, () => `(() => { const ${v} = { k: ${n("key")}, m: 1 }; if (${b()}) delete ${v}.m; else ${v}.m += ${n("num")}; return ${v}; })()`,
+        () => `(() => { const ${v} = { k: "x", m: 0 }; ${over(`${leave(v)} ${v}.m += 1; ${v}.k = ${item};`)} return ${v}; })()`])();
+      case "tags": return pick([() => `(() => { const ${v} = { ...${n("tags")} }; for (const ${item} of KEYS) ${v}[${item}] = ${b()}; return ${v}; })()`, () => `(() => { const ${v} = { x: false, y: false }; ${over(`${leave(v)} ${v}[${item}] = !${v}[${item}] || ${b()};`)} return ${v}; })()`, () => `(() => { const ${v} = { ...${n("tags")} }; if (${b()}) ${v}[${n("key")}] = ${b()}; return ${v}; })()`])();
+      case "log": return pick([
+        () => `(() => { const ${v} = []; ${over(`${leave(v)} ${v}.${pick(["push", "push", "unshift"])}(${pick([item, n("key")])}); ${leave(v)}`)} return ${v}; })()`,
+        () => `(() => { let ${v} = ${n("log")}; ${over(`if (${about()}) ${v} = [...${v}, ${item}]; else ${v} = ${v}.slice(${pick(["0, 1", "1", "-1"])});`)} return ${v}; })()`,
+        () => `(() => { const ${v} = [${n("key")}]; if (${b()}) ${v}.push(${n("key")}, ${n("key")}); return ${v}; })()`])();
+      default: return undefined;
+    }
+  };
   const of = (kind: Kind, depth: number): string => {
     if (depth <= 0 || chance(0.15)) return pick(leaf[kind].filter(text => inUpdate || !text.includes("command")));
     const next = depth - 1, n = (one: Kind) => of(one, next);
     if (chance(0.25)) return both(kind, next);
+    if (chance(0.2)) { const text = changing(kind, next); if (text !== undefined) return text; }
     switch (kind) {
       case "num": return pick([() => `(${n("num")} + ${n("num")})`, () => `(${n("num")} - ${n("num")})`, () => `(${n("maybeNum")} ?? ${n("num")})`, () => `ranked(${n("key")})`, () => `clamp(${n("num")})`, () => `Math.max(${n("num")}, ${n("num")})`, () => `(${n("maybeNum")} || ${n("num")})`, () => `(state.n * ${n("num")})`,
         () => `${n("log")}.length`, () => `${n("log")}.findIndex(item => item === ${n("maybeKey")})`, () => `${n("log")}.reduce((sum, item, at) => item === ${n("maybeKey")} ? sum + at : sum + 1, ${n("num")})`])();

@@ -647,7 +647,7 @@ export function interpret(template: unknown, scope: unknown, options: {
   const compiled = fast.compiled?.(template, options);
   if (compiled) return compiled(scope, { remaining: options.steps ?? stepLimitOf(template) });
   let remaining = options.steps ?? stepLimitOf(template);
-  const choices = choicesOf(template);
+  const choices = options.arm === undefined ? [] : choicesOf(template);
   let distinguishing = options.distinguish;
   function parsed(schema: Schema<unknown>, value: unknown): unknown {
     const result = schema.parse(value);
