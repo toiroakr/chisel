@@ -51,6 +51,32 @@ describe("walks of a compiled law", () => {
     }
   });
 
+  it("answer alike however often and in whatever order the states come, where one walk is written in many places", () => {
+    const over = (bound: number, then: unknown) => (s: any) => c.bind(c.rational(), total(s.rows), (sum: any) => c.choose(sum.$gt(q(bound)), then, false));
+    const law = invariant<any>("law", (s: any) => c.choose(s.few.$length().$eq(0), over(0, true)(s), c.bind(Rows, c.fold(Row, Rows, s.rows, [], (kept: any, row: any) => c.choose(row.amount.$eq(q(0)), kept, c.append(kept, row))),
+      (kept: any) => c.bind(c.rational(), total(kept), (sum: any) => c.choose(sum.$gt(q(0)), over(0, over(-1, true)(s))(s), over(-1, true)(s)))))).holds;
+    const compiled = lawOf(law, {}, State)!;
+    for (const state of [0, 1, 1, 2, 1, 3, 3, 0, 2, 2, 1, 0].map(index => states[index]!)) expect(compiled(state)).toBe(answers(law, state));
+  });
+
+  it("tell apart walks that differ in a zero's sign, a schema or the walk they stand in", () => {
+    const list = (seed: number, then: unknown) => (s: any) => c.bind(c.array(c.int()), c.fold(Row, c.array(c.int()), s.rows, [seed], (kept: any, row: any) => c.append(kept, row.id)), (made: any) => c.choose(made.$includes(0), then, false));
+    const nested = (wanted: number) => (s: any) => c.bind(c.int(), c.fold(Row, c.int(), s.rows, 0, (n: any, row: any) => c.fold(Row, c.int(), s.rows, n, (m: any, other: any) => c.choose(other.id.$eq(row.id), c.arithmetic("add", m, 1), m))), (n: any) => n.$eq(wanted));
+    const law = (wanted: number) => invariant<any>("law", (s: any) => c.choose(s.few.$length().$gt(0), list(0, nested(wanted)(s))(s), list(-0, true)(s))).holds;
+    for (const wanted of [0, 2, 3]) { const compiled = lawOf(law(wanted), {}, State)!; for (const state of states) expect(compiled(state)).toBe(answers(law(wanted), state)); }
+  });
+
+  it("charge a walk worked out once as often as it is written", () => {
+    const counted = (s: any, then: (n: any) => any) => c.bind(c.int(), c.fold(Row, c.int(), s.rows, 0, (n: any, row: any) => c.choose(row.id.$eq(0), n, c.choose(row.id.$eq(1), c.arithmetic("add", n, 1), n))), then);
+    const law = invariant<any>("law", (s: any) => counted(s, (a: any) => counted(s, (b: any) => a.$eq(b)))).holds;
+    const compiled = lawOf(law, {}, State)!, of = (length: number) => ({ ...states[0]!, rows: Array.from({ length }, () => ({ id: 0, amount: q(0) })) });
+    const held = (length: number) => { try { return checks(law, of(length)); } catch { return undefined; } };
+    let longest = 1, past = 50_000;
+    while (past - longest > 1) { const middle = (longest + past) >> 1; if (held(middle) === undefined) past = middle; else longest = middle; }
+    expect(longest).toBeLessThan(30_000);
+    expect([compiled(of(longest)), compiled(of(longest + 1))]).toStrictEqual([true, undefined]);
+  });
+
   // The longest list of each id the budget is enough for: an id settled by a later choice takes more steps for each row.
   it.each([[0, 49997], [1, 19998], [2, 33331]])("run out of the budget on the element the general reading does, over rows of id %i", (id, longest) => {
     const law = invariant<any>("law", (s: any) => c.bind(c.int(), c.fold(Row, c.int(), s.rows, 0, (n: any, row: any) => c.choose(row.id.$eq(0), n, c.choose(row.id.$eq(1), c.arithmetic("add", n, 1), n))), (n: any) => n.$gte(0))).holds;

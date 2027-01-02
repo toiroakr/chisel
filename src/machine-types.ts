@@ -121,8 +121,16 @@ function fieldsFit(fields: ReadonlyMap<string, Type>, target: Shaped): boolean {
 const shapeFits = (at: (key: string) => Type | undefined, keys: readonly string[], shape: ObjectShape): boolean =>
   keys.every(key => Object.hasOwn(shape, key)) && Object.keys(shape).every(key => {
     const type = at(key);
-    return type === undefined ? shape[key]!.kind === "optional" && !keys.includes(key) && invariantsOf(shape[key]!)?.length === 0 : shape[key]!.kind === "optional" ? false : fits(type, shape[key]!);
+    if (shape[key]!.kind !== "optional") return type !== undefined && fits(type, shape[key]!);
+    // A field that may be left out is taken where it is known to be there, or known not to be written.
+    const inner = heldBy(shape[key]!);
+    return inner !== undefined && (type === undefined ? !keys.includes(key) : fits(type, inner));
   });
+// What an optional without rules of its own holds.
+const heldBy = (schema: AnySchema): AnySchema | undefined => {
+  const inner = invariantsOf(schema)?.length === 0 && !(DATA in schema) ? (schema as unknown as { readonly schema: AnySchema }).schema : undefined;
+  return inner?.kind === "optional" ? undefined : inner;
+};
 
 function includes(source: AnySchema, schema: AnySchema, tags: readonly string[]): boolean {
   const from = source as Shaped, to = schema as Shaped;
@@ -133,7 +141,13 @@ function includes(source: AnySchema, schema: AnySchema, tags: readonly string[])
     case "enum": return from.values!.every(value => to.values!.includes(value));
     case "literal": return Object.is(from.value, to.value);
     case "array": return fits({ schema: from.element! }, to.element!);
-    case "object": return shapeFits(key => fieldOfShape(from, key), Object.keys(from.shape!), to.shape!);
+    // A field the source may leave out is not there as `undefined`, since parsing takes it out, so it goes into one that may be left out.
+    case "object": return Object.keys(from.shape!).every(key => Object.hasOwn(to.shape!, key)) && Object.entries(to.shape!).every(([key, field]) => {
+      const own = Object.hasOwn(from.shape!, key) ? from.shape![key] as AnySchema : undefined, inner = field.kind === "optional" ? heldBy(field) : field as AnySchema;
+      if (own === undefined) return field.kind === "optional" && inner !== undefined;
+      const held = own.kind === "optional" ? field.kind === "optional" ? heldBy(own) : undefined : own;
+      return held !== undefined && inner !== undefined && fits({ schema: held }, inner);
+    });
     case "variants": return typeof from.discriminant === "string" && from.discriminant === to.discriminant && tags.every(tag => {
       const mine = from.variants![tag], other = to.variants![tag];
       return mine !== undefined && other !== undefined && fits({ schema: mine }, other);

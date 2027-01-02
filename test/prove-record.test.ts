@@ -51,10 +51,9 @@ describe("an inductive proof of a transition that pairs the entries of a record 
       status: "undetermined", reason: "TLA+ translation pairs the entries of a record by their key: write each without by, or pair an array" });
   }, 60_000);
 
-  it("leaves a record out of the finite translation: TLC cannot enumerate its keys", async () => {
+  it("checks a record over the states that are reached: TLC cannot enumerate its keys", async () => {
     const declaration = c.machine("record finite", { state: State, command: Command, initial: [{ items: { a: { n: 1 } } }], update: state => ({ state }) });
-    expect(await v.checkMachineTla(v.specifyMachine(declaration, { transitions: [neverLowers] }))).toMatchObject({
-      status: "undetermined", reason: "TLA+ translation requires finite, exhaustively enumerated state and command schemas" });
+    expect(await v.checkMachineTla(v.specifyMachine(declaration, { transitions: [neverLowers] }))).toMatchObject({ status: "held", states: 2 });
   }, 60_000);
 });
 

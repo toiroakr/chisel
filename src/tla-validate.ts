@@ -147,6 +147,15 @@ function reachable<State, Command>(machine: Machine<State, Command>, commands: r
   return { states: queue, starts, complete };
 }
 
+// The states a module lists: every value of the state schema where they can be listed, and otherwise every state the machine reaches from its starts, found by
+// TypeScript. The second set is closed under the steps, so a run of TLC that leaves it is a step TypeScript does not take. Undefined where more than `limit` are reached.
+export function listedStates<State, Command>(machine: Machine<State, Command>, commands: readonly Command[], limit: number): readonly State[] | undefined {
+  const states = domainOf(machine.state as never, limit);
+  if (states.exhaustive) return states.values as State[];
+  const walked = reachable(machine, commands, limit, limit);
+  return walked.complete ? walked.states : undefined;
+}
+
 // Include continuations up to the next top-level definition. Reading just
 // the first line can silently drop a disjunct from a translated law.
 function definitionOf(source: string, name: string): string {
@@ -536,7 +545,8 @@ async function compareTranslation<State, Command>(
     return failure ?? compareGraph(specification, module.source, graph, validation);
   }
   const commands = domainOf(machine.command as never, domainLimit).values as Command[];
-  const states = domainOf(machine.state as never, domainLimit).values as State[];
+  const states = listedStates(machine, commands, domainLimit);
+  if (states === undefined) return { kind: "unvalidated", reason: `the translation could not be validated: more than ${domainLimit} states are reached` };
   const walked = graph ? { states: [...graph.states.values()], starts: [], complete: graph.complete }
     : reachable(machine, commands, limit, domainLimit);
   const { states: reached, complete } = walked;

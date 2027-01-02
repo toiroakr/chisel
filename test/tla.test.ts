@@ -151,8 +151,13 @@ describe("TLA+ translation of executable machines", () => {
 
   it("does not claim a proof for an open state space", async () => {
     const declaration = c.machine("open", { state: c.int(), command: c.boolean(), initial: [0], update: state => ({ state }) });
-    expect(() => v.toTla(v.specifyMachine(declaration))).toThrow("finite, exhaustively enumerated");
-    expect(await v.checkMachineTla(v.specifyMachine(declaration))).toMatchObject({ status: "undetermined" });
+    const counting = c.machine("counting", { state: c.int(), command: c.boolean(), initial: [0], update: state => ({ state: c.arithmetic("add", state, 1) }) });
+    expect(() => v.toTla(v.specifyMachine(counting), { domainLimit: 20 })).toThrow("holds more than domainLimit (20), and so does what the machine reaches");
+    expect(await v.checkMachineTla(v.specifyMachine(counting), { domainLimit: 20 })).toMatchObject({ status: "undetermined" });
+    // Where the machine reaches few of them, those are the states TLC is given, and the proof over every state still is not.
+    expect(await v.checkMachineTla(v.specifyMachine(declaration))).toMatchObject({ status: "held", states: 2, module: { states: 1 } });
+    const wide = c.machine("wide", { state: c.boolean(), command: c.string(), initial: [true], update: state => ({ state }) });
+    expect(() => v.toTla(v.specifyMachine(wide))).toThrow("finite, exhaustively enumerated command schema");
   });
 
   it("reports an indefinitely emitted command as undetermined", async () => {

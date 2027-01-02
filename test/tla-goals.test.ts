@@ -37,9 +37,9 @@ describe("reaches under the TLA+ engine", () => {
     expect(report).toMatchObject({ status: "broken", reason: "below 4", reached: [{ name: "at 2", status: "reached" }] });
   });
   it("answers undetermined, not unreached, when the translation cannot be read", async () => {
-    const big = c.machine("big", { state: c.int().min(0).max(1_000_000), command: Command, initial: [0], update: state => ({ state }) });
-    const report = await v.checkMachineTla(v.specifyMachine(big, { reaches: [at(3)] }));
-    expect(report).toMatchObject({ status: "undetermined", reached: [{ name: "at 3", status: "undetermined" }] });
+    const big = c.machine("big", { state: c.int().min(0).max(1_000_000), command: Command, initial: [0], update: state => ({ state: c.arithmetic("add", state, 1) }) });
+    const report = await v.checkMachineTla(v.specifyMachine(big, { reaches: [at(3)] }), { domainLimit: 10 });
+    expect(report).toMatchObject({ status: "undetermined", reason: expect.stringContaining("domainLimit (10)"), reached: [{ name: "at 3", status: "undetermined" }] });
   });
   it("is undetermined, not unreached, when a command's effects may meet the goal between them", async () => {
     const Deploy = c.enum(["deploy"] as const);
