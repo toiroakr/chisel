@@ -71,9 +71,9 @@ describe("walks of a compiled law", () => {
     const law = invariant<any>("law", (s: any) => counted(s, (a: any) => counted(s, (b: any) => a.$eq(b)))).holds;
     const compiled = lawOf(law, {}, State)!, of = (length: number) => ({ ...states[0]!, rows: Array.from({ length }, () => ({ id: 0, amount: q(0) })) });
     const held = (length: number) => { try { return checks(law, of(length)); } catch { return undefined; } };
-    let longest = 1, past = 50_000;
-    while (past - longest > 1) { const middle = (longest + past) >> 1; if (held(middle) === undefined) past = middle; else longest = middle; }
-    expect(longest).toBeLessThan(30_000);
+    // The longest list the budget is enough for when both walks are charged; one walk alone reaches about twice as far.
+    const longest = 24_997;
+    expect([held(longest), held(longest + 1)]).toStrictEqual([true, undefined]);
     expect([compiled(of(longest)), compiled(of(longest + 1))]).toStrictEqual([true, undefined]);
   });
 
