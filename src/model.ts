@@ -17,7 +17,6 @@ import { join, negate } from "./truth.js";
 import { conditionOf } from "./rule.js";
 import type { Facts } from "./outcomes.js";
 import type { Temporal as TemporalTypes } from "temporal-spec";
-import { stepLimitOf } from "./step-limit.js";
 import type { CalendarUnit, ClockUnit, Overflow } from "./temporal.js";
 import { countBetween, moveTemporal } from "./temporal.js";
 
@@ -645,8 +644,9 @@ export function interpret(template: unknown, scope: unknown, options: {
   readonly onPending?: (pending: PromiseLike<unknown>) => never;
 } = {}): unknown {
   const compiled = fast.compiled?.(template, options);
-  if (compiled) return compiled(scope, { remaining: options.steps ?? stepLimitOf(template) });
-  let remaining = options.steps ?? stepLimitOf(template);
+  const steps = options.steps ?? fast.steps?.(template) ?? 100000;
+  if (compiled) return compiled(scope, { remaining: steps });
+  let remaining = steps;
   const choices = options.arm === undefined ? [] : choicesOf(template);
   let distinguishing = options.distinguish;
   function parsed(schema: Schema<unknown>, value: unknown): unknown {
