@@ -66,7 +66,7 @@ const Listed = c.among(Line, [{ item: 1, unit: "box", quantity: 2 }, { item: 2, 
 const Command = c.variants("type", { create: c.object({ lines: c.array(Listed).max(2) }), close: c.object({}) }); // 7 lists of lines, and close
 ```
 
-A search lists those values and no others, so `item` and `quantity` need no bounds and the product of the fields counts against no limit. The type stays that of the schema, and a value the schema refuses is refused where it is written.
+A search lists those values and no others, so `item` and `quantity` need no bounds and the product of the fields counts against no limit. The type stays that of the schema, and a value the schema refuses is refused where it is written. A date or date-time named by itself is not listed whole, since the same date of another calendar equals it; name the object that holds it instead.
 
 In a separate `workflow.spec.ts` file used by CI:
 

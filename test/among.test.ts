@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, it } from "vitest";
 import * as c from "../src/index.js";
+import { Decimal } from "../src/decimal-js.js";
 import * as runtime from "../src/runtime.js";
 import { checkMachine, valuesOf } from "../src/verification.js";
 import { machine, specify } from "../src/plain.js";
@@ -29,9 +30,22 @@ it("keeps to the other rules of the schema, and lists a rule that names the valu
   expect(() => valuesOf(c.object({ a: c.int(), b: c.int() }).refine(v => v.a.$eq(1)))).toThrow("cannot enumerate");
 });
 
+it("claims to list a schema whole only where no other value passes the rule", () => {
+  // The decimal 1 and the same date of another calendar pass these, and neither is the value written.
+  expect(() => valuesOf(c.decimal().refine(value => c.at(value).$eq(1)))).toThrow("cannot enumerate");
+  expect(valuesOf(c.among(c.decimal(2), [new Decimal("1.5")]))).toStrictEqual([new Decimal("1.5")]);
+  const date = Temporal.PlainDate.from("2026-01-01");
+  expect(() => valuesOf(c.among(c.date(), [date]))).toThrow("cannot enumerate");
+  expect(valuesOf(c.among(c.object({ on: c.date() }), [{ on: date }]))).toStrictEqual([{ on: date }]);
+  expect(valuesOf(c.among(c.int(), [-0]))).toStrictEqual([0]);
+  expect(valuesOf(c.among(c.int(), [-0]), { negativeZero: true })).toStrictEqual([0, -0]);
+});
+
 it("refuses no value, and a value the schema refuses", () => {
   expect(() => c.among(Line, [])).toThrow("among takes the values");
   expect(() => c.among(c.int().max(3), [1, 4])).toThrow("among: value 2 is none of the schema");
+  expect(() => runtime.among(c.int().optional(), [1])).toThrow("among takes no optional schema");
+  expect(valuesOf(c.array(c.among(c.int(), [1]).optional()).length(1))).toHaveLength(2);
 });
 
 it("lets a machine take a few commands of a wide schema, searched whole", () => {
