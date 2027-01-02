@@ -114,3 +114,61 @@ describe("a law worked out by an expression", () => {
     expect(proof.obligations.find(item => item.name === "alike")!.reason).toBe("Lean has no translation of a comparison of two values whose schema shapes differ");
   });
 });
+
+describe("a field that may be left out, in Lean", () => {
+  const Ticket = c.object({ holder: c.string(), left: c.int().min(0).max(3), marks: c.array(c.object({ at: c.string() })) });
+  const Desk = c.object({ ticket: Ticket.optional(), log: c.array(c.string()) });
+  const Ask = c.variants("op", { issue: c.object({ holder: c.string() }), use: c.object({ at: c.string() }), end: c.object({}) });
+  type Desk = c.Infer<typeof Desk>;
+  type Ask = c.Infer<typeof Ask>;
+  // The type of an object's term has no $hasKey, which `terms` writes for a field that may be left out.
+  const held = (desk: c.TermOf<Desk>): c.Rule => (desk as never as { $hasKey(key: string): c.Rule }).$hasKey("ticket");
+  const desk = (asks = true) => c.machine("desk", {
+    state: Desk, command: Ask, initial: [{ log: [] }],
+    update: (desk, ask): c.WrittenUpdate<Desk, Ask> => c.matchValue(Ask, ask, {
+      issue: ({ holder }): c.WrittenUpdate<Desk, Ask> => c.choose(held(desk), { refused: "issued" }, { state: { ticket: { holder, left: 3, marks: [] }, log: desk.log } }),
+      use: ({ at }): c.WrittenUpdate<Desk, Ask> => c.choose(c.and(asks ? held(desk) : c.not(desk.log.$length().$lt(0)), desk.ticket.left.$gt(0)),
+        { state: { ticket: { holder: desk.ticket.holder, left: 0, marks: c.append(desk.ticket.marks, { at }) }, log: c.append(desk.log, at) } } as never, { refused: "no ticket" }),
+      end: (): c.WrittenUpdate<Desk, Ask> => c.choose(held(desk), { state: desk }, { state: { log: [] } }),
+    }),
+  });
+  const logged = invariant<Desk>("only a ticket is logged", desk => c.or(held(desk), desk.log.$length().$eq(0)));
+  const marked = invariant<Desk>("a mark uses the ticket up", desk => c.or(c.not(held(desk)), c.or(desk.ticket.marks.$length().$eq(0), desk.ticket.left.$eq(0))));
+  const wrong = invariant<Desk>("nothing is marked", desk => c.or(c.not(held(desk)), desk.ticket.marks.$length().$eq(0)));
+
+  withLean("is read where a choice found it there, and the proof takes both", async () => {
+    const proof = await proveMachine(specifyMachine(desk(), { invariants: [logged, marked, wrong] }), { backend: "lean", lean, search: false, timeoutMs: 20_000 });
+    expect(statuses(proof)).toStrictEqual({ initial: "proved", "state contract": "proved", "emitted commands": "proved", [logged.name]: "proved", [marked.name]: "proved", [wrong.name]: "undetermined" });
+  }, 120_000);
+
+  it("is refused where nothing asked whether it is there", async () => {
+    const proof = await proveMachine(specifyMachine(desk(false), { invariants: [logged] }), { backend: "lean", search: false, ...nowhere });
+    expect(proof.obligations.find(item => item.name === logged.name)!.reason).toContain("Lean has no translation of");
+  });
+});
+
+describe("the cases choices leave a sum, in Lean", () => {
+  const Form = c.variants("is", { open: c.object({ note: c.string() }), sent: c.object({ note: c.string(), to: c.string() }) });
+  const State = c.object({ form: Form, notes: c.array(c.string()) });
+  type State = c.Infer<typeof State>;
+  type Command = "go";
+  const machine = (to: (form: any, or: (value: unknown) => unknown) => unknown) => c.machine("form", {
+    state: State, command: c.enum(["go"]), initial: [{ form: { is: "open", note: "" }, notes: [] }],
+    update: (state): c.WrittenUpdate<State, Command> => to(state.form, note => ({ state: { form: state.form, notes: c.append(state.notes, note as never) } })) as never,
+  });
+  const kept = invariant<State>("no note before one is sent", state => c.or(state.form.is.$eq("sent"), state.notes.$length().$eq(0)));
+  const refused = (to: Parameters<typeof machine>[0]) => proveMachine(specifyMachine(machine(to), { invariants: [kept] }), { backend: "lean", search: false, ...nowhere })
+    .then(proof => proof.obligations.find(item => item.name === kept.name)!.reason);
+
+  withLean("leave out a side that no case comes to", async () => {
+    // Past both cases nothing is left, and `to`, which no case has there, is not read.
+    const proof = await proveMachine(specifyMachine(machine((form, add) => c.choose(form.is.$eq("open"), { refused: "open" }, c.choose(form.is.$eq("sent"), add(form.to) as never, add(form.to) as never))), { invariants: [kept] }), { backend: "lean", lean, search: false });
+    expect(proof).toMatchObject({ status: "proved" });
+  }, 120_000);
+
+  it("are needed to take a field only some of them have", async () => {
+    expect(await refused((_form, add) => add(_form.to))).toBe("Lean has no translation of the field to, which only some cases of a sum have, taken where a value is required");
+    // What the other side of a comparison says is not known of a case that is still open.
+    expect(await refused((form, add) => c.choose(form.is.$eq("sent"), { refused: "sent" }, add(form.to) as never))).toContain("only some cases of a sum have");
+  });
+});

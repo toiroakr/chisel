@@ -20,7 +20,7 @@ import { refuseAssumed } from "./machine-refine.js";
 // its state and command schemas, written with the translation `lean-prove.ts` already has. An obligation counts only when Lean closes it on its
 // standard axioms; a refusal of the translation, a failed search, a missing `lean` and a `sorry` all leave it `undetermined`, with the reason.
 
-const { newScope, assemble, proposition, constructed, bound, chosen, promises, withLocal, withSelf, walkFacts, checkSource, tyText, fieldsOf, project, Refusal, SYNTHESIS } = leanInternals;
+const { newScope, assemble, proposition, constructed, bound, chosen, promises, withLocal, withSelf, walkFacts, closed, checkSource, tyText, fieldsOf, project, Refusal, SYNTHESIS } = leanInternals;
 
 interface AnySchema { readonly kind: string; readonly [key: string]: any }
 
@@ -93,7 +93,9 @@ theorem foldl_take_false {α : Type} (p : α → Prop) [DecidablePred p] (xs k :
   simpa using this
 `;
 const WALKED = "(simp only [length_zero, foldl_snoc, foldl_take, foldl_take_false, List.foldl_append, List.foldl_cons, List.foldl_nil, String.reduceEq, reduceCtorEq, false_or, or_false, true_or, or_true, ite_true, ite_false, List.nil_append] at *; first | grind | (simp_all [Prod.ext_iff, List.eraseP_map, List.any_map, List.eraseP_cons, Function.comp_def]; done))";
-const byCase = (next: string, type: string, goal: string): string => `(obtain ⟨P, hP⟩ : ∃ P : ${type} → Prop, P = fun ${next} => ${goal} := ⟨_, rfl⟩; (suffices P ${next} by rw [hP] at this; exact this); rw [hn]; clear hn ${next}; (try dsimp only); (repeat' (refine ite_ind ?_ ?_ <;> intro _)) <;> (rw [hP]; clear hP P; (try dsimp only); (repeat' apply And.intro) <;> first | assumption | omega | grind | ${WALKED}))`;
+// What is left of a statement once a field that may be left out is known to be there, or not.
+const THERE = "Option.isSome_some, Option.isSome_none, Option.getD_some, Option.some.injEq, forall_eq', reduceCtorEq, Bool.false_eq_true, false_implies, implies_true, not_true_eq_false, not_false_eq_true, false_or, or_false, true_or, or_true, true_and, and_true, false_and, and_false, ite_true, ite_false";
+const byCase = (next: string, type: string, goal: string, known: string): string => `(obtain ⟨P, hP⟩ : ∃ P : ${type} → Prop, P = fun ${next} => ${goal} := ⟨_, rfl⟩; (suffices P ${next} by rw [hP] at this; exact this); rw [hn]; clear hn ${next}; (try dsimp only); (repeat' (refine ite_ind ?_ ?_ <;> intro _)) <;> (rw [hP]; clear hP P; (try dsimp only)) <;> ${known}(repeat' apply And.intro) <;> first | assumption | omega | grind | ${WALKED})`;
 
 // The statement over every state a command with effects may end in is a conjunction with a case split inside each part.
 const STEP_EACH_END = "first | ((try dsimp only); (repeat' (first | split | apply And.intro)) <;> first | omega | (simp_all; done) | (simp_all; omega) | grind) | grind";
@@ -258,8 +260,13 @@ export async function proveMachineWithLean<State, Command>(specification: Machin
     const proof = run.tactic ?? (parts.length > 1 ? `(refine ⟨${parts.map(() => "?_").join(", ")}⟩) <;> (${STEP})` : STEP);
     const { binders, named, preamble, unpack } = assemble(input, scope, extra);
     const walks = walkFacts(scope, named);
+    // An update that asks whether a field is there is proved where it is and where it is not, each with what it holds written out.
+    const asked = [...scope.asked].filter(item => !item.includes(N) && !item.includes(".getD") && closed(item)).slice(0, 3);
+    const held = `simp only [${asked.map((_, index) => `o${index}`).join(", ")}, ${THERE}]`;
+    const apart = asked.length === 0 || next === undefined || run.tactic !== undefined ? "" : [
+      ...asked.map((item, index) => `rcases o${index} : ${item} with _ | w${index}`), `(try ${held} at ${[...named.map(item => item.name), "hn"].join(" ")})`, ...walks.names.map(item => `(try ${held} at ${item})`)].join(" <;> ");
     const nextBinders = next === undefined ? "" : ` (${N} : ${stateTy}) (hn : ${N} = ${next})`;
-    return `${HEARTBEATS}${run.lemmas ?? ""}${next === undefined || run.tactic !== undefined ? "" : ITE_IND + WALK_FORMS}${walks.lemmas}${preamble}theorem ${name} ${binders}${nextBinders} :\n    ${goal} := by\n  ${unpack}${walks.facts}${next === undefined ? proof : run.tactic === undefined ? `first\n  | ${byCase(N, stateTy!, goal)}\n  | (subst hn; ${proof})` : `subst hn\n  ${proof}`}\n#print axioms ${name}\n`;
+    return `${HEARTBEATS}${run.lemmas ?? ""}${next === undefined || run.tactic !== undefined ? "" : ITE_IND + WALK_FORMS}${walks.lemmas}${preamble}theorem ${name} ${binders}${nextBinders} :\n    ${goal} := by\n  ${unpack}${walks.facts}${next === undefined ? proof : run.tactic === undefined ? `first\n  | ${apart === "" ? "" : `(${apart} <;> `}${byCase(N, stateTy!, goal, apart === "" ? "" : `(try ${held}) <;> `)}${apart === "" ? "" : ")"}\n  | (subst hn; ${proof})` : `subst hn\n  ${proof}`}\n#print axioms ${name}\n`;
   };
 
   const plans: Plan[] = [];
