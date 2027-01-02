@@ -10,7 +10,7 @@ import { evaluateCommand, positiveLimit } from "./machine.js";
 import type { EvaluatedCommand } from "./machine.js";
 import type { MachineSpecification } from "./machine-check.js";
 import { checks, refusedBy } from "./world.js";
-import { refuseAssumed } from "./machine-refine.js";
+import { refuseUnread } from "./machine-refine.js";
 import type { Carrying } from "./carrying.js";
 
 export interface InterleavingStep<State, Command, Faults extends boolean = false> {
@@ -167,7 +167,7 @@ export function exploreInterleavings<State, Command>(specification: MachineSpeci
   options: InterleavingOptions<State, Command>,
   observe?: (before: Joint<State, Command> | undefined, after: Joint<State, Command>, step?: ObservedStep<State, Command>) => void,
 ): InterleavingReport<State, Command, boolean, boolean> {
-  refuseAssumed(specification, "checkInterleavings");
+  refuseUnread(specification, "checkInterleavings");
   if (options.faults !== undefined && typeof options.faults !== "boolean") throw new SpecificationError("Expected faults to be a boolean");
   const maxStates = positiveLimit(options.maxStates, 10000, "maxStates");
   const maxCopies = positiveLimit(options.maxCopies, 2, "maxCopies");

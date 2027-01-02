@@ -58,9 +58,11 @@ export type MachineCommand<State, Command> = Template<{
 }>;
 
 // One template of every form, not a union of templates: a chosen or bound update may answer any of them, which is a value of the union and of no member alone.
-export type WrittenUpdate<State, Command> = Template<{
+export type WrittenUpdate<State, Command, Event = unknown> = Template<{
   readonly state: State;
   readonly commands?: readonly Command[];
+  // What the caller is to record of the command, for a machine that declares `event`: values of that schema, in order. Nothing is written by the machine itself.
+  readonly events?: readonly Event[];
 } | {
   readonly effects: readonly Effect<State>[];
   readonly commands?: readonly Command[];
@@ -70,12 +72,14 @@ export type WrittenUpdate<State, Command> = Template<{
   readonly refused: string;
 }>;
 
-export interface Machine<State, Command> {
+export interface Machine<State, Command, Event = unknown> {
   readonly kind: "machine";
   readonly name: string;
   readonly description?: string;
   readonly state: Schema<State>;
   readonly command: Schema<Command>;
+  // What a command records, where the machine says so.
+  readonly event?: Schema<Event>;
   // The listed starts; empty for a machine that gives `initialFrom` instead.
   readonly initial: readonly State[];
   // A start drawn from a schema, kept as the condition the starts must meet (`where`, written over a term of the state).
@@ -83,6 +87,8 @@ export interface Machine<State, Command> {
     // The state made of a drawn value of `schema`, which is then no state itself (`plain.ts`); undefined where the drawn value is no start.
     readonly build?: unknown };
   readonly update: MachineCommand<State, Command>;
+  // `update` with the events written beside each state; absent where it writes none. The analyses of the state read `update`, and what runs the machine reads this one.
+  readonly recording?: unknown;
   // The choices of `update` with the reason written where it refuses the command and null elsewhere; absent where it refuses none. `update` itself leaves the state as it was there.
   readonly refusals?: unknown;
 }
@@ -111,23 +117,48 @@ function refusalsOf(name: string, written: unknown, state: unknown): { readonly 
   return read(written);
 }
 
+// The update as the analyses of the state read it: the same choices, with no events beside the states. The template itself where it writes none.
+function withoutEvents(name: string, template: unknown): unknown {
+  const node = nodeOf(template);
+  if (node?.kind === "choose") {
+    const yes = withoutEvents(name, node.yes), no = withoutEvents(name, node.no);
+    return yes === node.yes && no === node.no ? template : expressionOf({ ...node, yes, no });
+  }
+  if (node?.kind === "bind") {
+    const body = withoutEvents(name, node.body);
+    return body === node.body ? template : expressionOf({ ...node, body });
+  }
+  if (node !== undefined || typeof template !== "object" || template === null || isTerm(template) || !Object.hasOwn(template, "events")) return template;
+  const { events: _events, ...rest } = template as { events: unknown };
+  if (Object.hasOwn(rest, "effects")) throw new SpecificationError(`Machine ${name} writes events beside effects: which of the effects succeed decides what happened, so events are written beside a state only`);
+  return rest;
+}
+
+// The machine with another update in place of its own, `written` with its events: what a mutant is.
+export function withUpdate<M extends { readonly name?: string; readonly update: unknown; readonly recording?: unknown }>(machine: M, written: unknown): M {
+  const update = withoutEvents(machine.name ?? "", written), { recording: _recording, ...rest } = machine;
+  return { ...rest, update, ...(update === written ? {} : { recording: written }) } as unknown as M;
+}
+
 // The state and the command are the ones the schemas declare, never what the starts or the update happen to write. TypeScript reads a callback's result against
 // its expected type as that type stands, so `update` and `derive` are typed through a conditional type, which is resolved to the schemas' types before the callback is read:
 // `{ status: "paid" }` is then a value of an enum field and not a `string`.
 type Settled<State, Written> = unknown extends State ? Written : Written;
-export function machine<State, Command>(name: string, definition: {
+export function machine<State, Command, Event = unknown>(name: string, definition: {
   // What the machine is, drawn as the title of its state diagram and written under its heading by `chisel docs`.
   readonly description?: string;
   readonly state: Schema<State>;
   readonly command: Schema<Command>;
+  // What a command records (a row of a history, the lines of a journal entry): the update then writes `{ state, events: [...] }`, and `decideMachine` answers them for the caller to store.
+  readonly event?: Schema<Event>;
   readonly initial?: readonly NoInfer<State>[];
   // The start as a schema and an optional constraint instead of a list: the machine is simulated from a start drawn at random and checked
   // over every start the schema holds when they are few enough (`domainLimit`). A machine gives `initial` or `initialFrom`, never both.
   // `derive` names fields of the state that are computed from the drawn ones instead of drawn (`derive: { tables: s => s.h.$at(s.cp) }`): `schema` stays the whole state, the
   // derived fields are left out of the draw and of the candidate count, each is set from the drawn fields, and `where` is checked on the full start.
   readonly initialFrom?: { readonly schema: Schema<State>; readonly where?: (state: TermOf<State>) => unknown; readonly derive?: Settled<State, { readonly [K in keyof State]?: (drawn: TermOf<State>) => Template<State[K]> }> };
-  readonly update: Settled<State, (state: TermOf<State>, command: TermOf<Command>) => WrittenUpdate<State, Command>>;
-}): Machine<State, Command> {
+  readonly update: Settled<State, (state: TermOf<State>, command: TermOf<Command>) => WrittenUpdate<State, Command, Event>>;
+}): Machine<State, Command, Event> {
   registerAt();
   if (Object.hasOwn(definition, "invariants") || Object.hasOwn(definition, "transitions")) {
     throw new SpecificationError(`Machine ${name} verification properties belong in a separate specifyMachine declaration`);
@@ -138,9 +169,11 @@ export function machine<State, Command>(name: string, definition: {
   const initial = (definition.initial ?? []).map((value, index) => parse(definition.state, value, `Initial state ${index + 1}`));
   const spreads = spreading(`Machine ${name}`);
   const stateFields = spreads.of("state", "its state", definition.state);
-  const { update, refusals } = refusalsOf(name, conditionsAsBooleans(definition.update(rootTerm<State>("state", stateFields), rootTerm<Command>("command", spreads.of("command", "its command", definition.command))), copiedEffectRecord), rootTerm<State>("state")) as { readonly update: MachineCommand<State, Command>; readonly refusals: unknown };
+  const { update: taken, refusals } = refusalsOf(name, conditionsAsBooleans(definition.update(rootTerm<State>("state", stateFields), rootTerm<Command>("command", spreads.of("command", "its command", definition.command))), copiedEffectRecord), rootTerm<State>("state")) as { readonly update: unknown; readonly refusals: unknown };
+  const update = withoutEvents(name, taken) as MachineCommand<State, Command>;
+  if (update !== taken && definition.event === undefined) throw new SpecificationError(`Machine ${name} writes events but declares no event: give the schema of one, event: c.variants(...)`);
   if (!update || (!nodeOf(update) && !Object.hasOwn(update, "state") && !Object.hasOwn(update, "effects"))) throw new SpecificationError(`Machine ${name} must return a state`);
-  if (hasCall(update)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in a transition`);
+  if (hasCall(taken)) throw new SpecificationError(`Machine ${name} cannot call external dependencies in a transition`);
   const from = definition.initialFrom;
   const where = from?.where?.(rootTerm<State>("state"));
   if (from?.where !== undefined && where === undefined) throw new SpecificationError(`Machine ${name} initialFrom.where must return a condition`);
@@ -150,7 +183,7 @@ export function machine<State, Command>(name: string, definition: {
   }));
   spreads.written();
   if (derive !== undefined && Object.keys(derive).length === 0) throw new SpecificationError(`Machine ${name} initialFrom.derive names no field`);
-  return { kind: "machine", name, ...definition.description === undefined ? {} : { description: definition.description }, state: definition.state, command: definition.command, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where }, ...derive === undefined ? {} : { derive } } }, update, ...refusals === null ? {} : { refusals } };
+  return { kind: "machine", name, ...definition.description === undefined ? {} : { description: definition.description }, state: definition.state, command: definition.command, ...definition.event === undefined ? {} : { event: definition.event }, initial, ...from === undefined ? {} : { initialFrom: { schema: from.schema, ...where === undefined ? {} : { where }, ...derive === undefined ? {} : { derive } } }, update, ...update === taken ? {} : { recording: taken }, ...refusals === null ? {} : { refusals } };
 }
 
 export function isMachine(value: unknown): value is Machine<unknown, unknown> {
@@ -177,7 +210,7 @@ export interface PerformedEffect {
   readonly outcome: "succeeded" | "failed";
 }
 
-export interface MachineStep<State, Command> {
+export interface MachineStep<State, Command, Event = unknown> {
   readonly command: Command;
   readonly before: State;
   readonly after: State;
@@ -187,11 +220,13 @@ export interface MachineStep<State, Command> {
   readonly died?: { readonly after: number };
   // Present when the update refused the command, with the reason it wrote: `after` is then `before`.
   readonly refused?: string;
+  // Present when the command wrote events to record, in order.
+  readonly events?: readonly Event[];
 }
 
-export interface MachineExecution<State, Command> {
+export interface MachineExecution<State, Command, Event = unknown> {
   readonly state: State;
-  readonly steps: readonly MachineStep<State, Command>[];
+  readonly steps: readonly MachineStep<State, Command, Event>[];
 }
 
 export class MachineFailure<State, Command> extends SpecificationError {
@@ -207,14 +242,14 @@ export class MachineLimitError<State = unknown, Command = unknown> extends Speci
 // `fails` says whether an effect fails and `dies` whether the process dies at a point of a
 // command with effects (before the first, and after each); by default neither happens, since
 // an effect is something the caller performs and this function only follows the machine.
-export function runMachine<State, Command>(definition: Machine<State, Command>, state: NoInfer<State>, command: NoInfer<Command>,
+export function runMachine<State, Command, Event = unknown>(definition: Machine<State, Command, Event>, state: NoInfer<State>, command: NoInfer<Command>,
   options: {
     readonly maxCommands?: number;
     readonly fails?: (effect: { readonly name: string; readonly index: number; readonly command: Command }) => boolean;
     readonly dies?: (point: { readonly completed: number; readonly command: Command }) => boolean;
     // The state is the value a schema parse answered (one the search took from an earlier step), so it is not parsed again.
     readonly parsed?: boolean;
-  } = {}): MachineExecution<State, Command> {
+  } = {}): MachineExecution<State, Command, Event> {
   const run = follow(definition, state, command, positiveLimit(options.maxCommands, 1000, "maxCommands"), options.parsed === true);
   let next = run.next();
   while (!next.done) {
@@ -234,19 +269,19 @@ export function runMachine<State, Command>(definition: Machine<State, Command>, 
   return next.value;
 }
 
-export type MachineDecision<State, Command> =
-  | { readonly accepted: true; readonly state: State; readonly steps: readonly MachineStep<State, Command>[] }
+export type MachineDecision<State, Command, Event = unknown> =
+  | { readonly accepted: true; readonly state: State; readonly events: readonly Event[]; readonly steps: readonly MachineStep<State, Command, Event>[] }
   | { readonly accepted: false; readonly reason: string };
 
-// Whether the machine takes a command, for code that asks before it writes: the state to write, or the reason the update refuses the command for.
+// Whether the machine takes a command, for code that asks before it writes: the state to write and the events to record (those of the commands it emits after its own), or the reason the update refuses the command for.
 // It performs nothing, so a command that performs effects is not answered here: which of them succeed decides the state it ends in.
-export function decideMachine<State, Command>(definition: Machine<State, Command>, state: NoInfer<State>, command: NoInfer<Command>,
-  options: { readonly maxCommands?: number } = {}): MachineDecision<State, Command> {
+export function decideMachine<State, Command, Event = unknown>(definition: Machine<State, Command, Event>, state: NoInfer<State>, command: NoInfer<Command>,
+  options: { readonly maxCommands?: number } = {}): MachineDecision<State, Command, Event> {
   const { state: next, steps } = runMachine(definition, state, command, options);
   const refused = steps[0]!.refused;
   if (refused !== undefined) return { accepted: false, reason: refused };
   if (steps.some(step => step.performed !== undefined && step.performed.length > 0)) throw new SpecificationError(`Machine ${definition.name} performs effects for this command, so the state it ends in depends on them: run it with driveMachine`);
-  return { accepted: true, state: next, steps };
+  return { accepted: true, state: next, events: steps.flatMap(step => step.events ?? []), steps };
 }
 
 // An effect as `driveMachine` hands it to `perform`: its name, its place among the command's
@@ -266,7 +301,7 @@ export interface EffectFailure<Command> {
   readonly error: unknown;
 }
 
-export interface DrivenExecution<State, Command> extends MachineExecution<State, Command> {
+export interface DrivenExecution<State, Command, Event = unknown> extends MachineExecution<State, Command, Event> {
   // The effects whose `perform` threw or rejected, in order. Each one stopped its command.
   readonly failures: readonly EffectFailure<Command>[];
 }
@@ -276,11 +311,11 @@ export interface DrivenExecution<State, Command> extends MachineExecution<State,
 // returns succeeded (and may hand back commands it observed, which run after the commands the
 // transition emits, as every command does); one whose `perform` throws or rejects failed, which
 // ends its command in the effect's failure state exactly as `runMachine` with `fails` does.
-export async function driveMachine<State, Command>(definition: Machine<State, Command>, state: NoInfer<State>, command: NoInfer<Command>,
+export async function driveMachine<State, Command, Event = unknown>(definition: Machine<State, Command, Event>, state: NoInfer<State>, command: NoInfer<Command>,
   options: {
     readonly perform: (effect: EffectToPerform<State, Command>) => Promise<void | { readonly commands?: readonly Command[] }> | void | { readonly commands?: readonly Command[] };
     readonly maxCommands?: number;
-  }): Promise<DrivenExecution<State, Command>> {
+  }): Promise<DrivenExecution<State, Command, Event>> {
   const run = follow(definition, state, command, positiveLimit(options.maxCommands, 1000, "maxCommands"));
   const failures: EffectFailure<Command>[] = [];
   let next = run.next();
@@ -311,18 +346,25 @@ type Point<State, Command> =
 
 // The one loop every way of running a machine shares: it stops at each point where the process
 // may die and at each effect, and the caller answers whether it died or the effect failed.
-function* follow<State, Command>(definition: Machine<State, Command>, state: State, command: Command, maxCommands: number, parsed = false):
-  Generator<Point<State, Command>, MachineExecution<State, Command>, boolean | EffectAnswer> {
+function* follow<State, Command, Event>(definition: Machine<State, Command, Event>, state: State, command: Command, maxCommands: number, parsed = false):
+  Generator<Point<State, Command>, MachineExecution<State, Command, Event>, boolean | EffectAnswer> {
   let current = parsed ? state : parse(definition.state, state, "Current state");
   const pending: unknown[] = [command];
-  const steps: MachineStep<State, Command>[] = [];
+  const steps: MachineStep<State, Command, Event>[] = [];
   while (pending.length > 0) {
     if (steps.length === maxCommands) throw new MachineLimitError(`Machine ${definition.name} exceeded ${maxCommands} commands`, [...steps]);
     try {
       const input = parse(definition.command, pending.shift(), "Command");
-      const output = interpret(definition.update, { state: current, command: input }) as { state?: unknown; effects?: unknown; commands?: unknown };
+      const output = interpret(definition.recording ?? definition.update, { state: current, command: input }) as { state?: unknown; effects?: unknown; commands?: unknown; events?: unknown };
       if (output === null || typeof output !== "object" || (!Object.hasOwn(output, "state") && !Object.hasOwn(output, "effects"))) {
         throw new SpecificationError("A machine transition must return a state");
+      }
+      let recorded: Event[] = [];
+      if (output.events !== undefined) {
+        if (definition.event === undefined) throw new SpecificationError(`Machine ${definition.name} writes events but declares no event`);
+        if (Object.hasOwn(output, "effects")) throw new SpecificationError("Events are written beside a state, not beside effects");
+        if (!Array.isArray(output.events)) throw new SpecificationError("Events must be an array");
+        recorded = output.events.map((value: unknown, index) => parse(definition.event!, value, `Event ${index + 1}`));
       }
       let next: State;
       let performed: PerformedEffect[] | undefined;
@@ -362,7 +404,7 @@ function* follow<State, Command>(definition: Machine<State, Command>, state: Sta
       const refused = definition.refusals === undefined || performed !== undefined || !(next === current || deepEqual(next, current)) ? null
         : interpret(definition.refusals, { state: current, command: input });
       if (refused !== null && (typeof refused !== "string" || refused.trim() === "")) throw new SpecificationError(`Machine ${definition.name} refuses a command for a reason that is no text: ${JSON.stringify(refused)}`);
-      steps.push({ command: input, before: current, after: next, ...(refused === null ? {} : { refused }), ...(performed === undefined ? {} : { performed }), ...(died === undefined ? {} : { died }) });
+      steps.push({ command: input, before: current, after: next, ...(refused === null ? {} : { refused }), ...(recorded.length === 0 ? {} : { events: recorded }), ...(performed === undefined ? {} : { performed }), ...(died === undefined ? {} : { died }) });
       if (died !== undefined) pending.length = 0;
       if (performed === undefined) emittedCommands = emittedBy();
       const observedCommands = (died === undefined ? observed : []).map((value: unknown) => parse(definition.command, value, "Emitted command"));

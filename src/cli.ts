@@ -796,7 +796,7 @@ const modelCheckCommand = defineCommand({
         };
         return [{ name: declaration.name, ...checked },
           ...(interleavingOptions === undefined ? [] : [{ name: `${declaration.name} (interleavings)`,
-            ...checkInterleavings(declaration, interleavingOptions), ...(interleavingOptions.faults === false ? { faults: false as const } : {}) }])];
+            ...checkInterleavings({ ...declaration, events: [] }, interleavingOptions), ...(interleavingOptions.faults === false ? { faults: false as const } : {}) }])];
       }
       const { module: _module, ...report } = await checkMachineTla(declaration,
         { ...(args.domainLimit === undefined ? {} : { domainLimit: args.domainLimit }),
@@ -1124,13 +1124,13 @@ class UsageError extends Error {
 function selectedProperties(machines: readonly MachineSpecification<unknown, unknown>[], only: readonly string[], except: readonly string[]): readonly MachineSpecification<unknown, unknown>[] {
   const requested = [...only, ...except];
   if (requested.length === 0) return machines;
-  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions, ...machine.reaches, ...machine.liveness].map(item => item.name);
+  const namesOf = (machine: MachineSpecification<unknown, unknown>) => [...machine.invariants, ...machine.transitions, ...machine.events ?? [], ...machine.reaches, ...machine.liveness].map(item => item.name);
   const known = [...new Set(machines.flatMap(namesOf))];
   const unknown = requested.filter(name => !known.includes(name));
-  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants, transitions, reach goals and liveness properties: ${known.join(", ")}`);
+  if (unknown.length > 0) throw new UsageError(`Unknown property ${unknown.join(", ")}. Known invariants, transitions, event laws, reach goals and liveness properties: ${known.join(", ")}`);
   const kept = (item: { readonly name: string }) => only.length > 0 ? only.includes(item.name) : !except.includes(item.name);
   return machines.filter(machine => only.length === 0 || namesOf(machine).some(name => only.includes(name)))
-    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept), reaches: machine.reaches.filter(kept), liveness: machine.liveness.filter(kept) }));
+    .map(machine => ({ ...machine, invariants: machine.invariants.filter(kept), transitions: machine.transitions.filter(kept), events: (machine.events ?? []).filter(kept), reaches: machine.reaches.filter(kept), liveness: machine.liveness.filter(kept) }));
 }
 
 async function loadSpecifications(file: string, name?: string): Promise<readonly MachineSpecification<unknown, unknown>[]> {

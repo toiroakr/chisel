@@ -376,8 +376,9 @@ export function lawOf(condition: unknown, roots: Readonly<Record<string, AnySche
 }
 
 // What each command of `commands` leaves of a state: the state itself where the command leaves it as it is, another value before it is parsed, or `undefined`
-// where the command is to be run as `runMachine` runs it (it emits commands, has effects or is not read here).
-export function compiledSteps<State, Command>(machine: { readonly state: Schema<State>; readonly command: Schema<Command>; readonly update: unknown }, commands: readonly Command[]): (state: State, index: number) => unknown {
+// (`wrote` is handed the events written beside it, as they are), where the command is to be run as `runMachine` runs it (it emits commands, has effects or is not read here).
+export function compiledSteps<State, Command>(machine: { readonly state: Schema<State>; readonly command: Schema<Command>; readonly update: unknown; readonly recording?: unknown }, commands: readonly Command[],
+  wrote: (events: unknown) => void = () => {}): (state: State, index: number) => unknown {
   let nodes = 0;
   const programs: (((state: unknown) => unknown) | null | undefined)[] = [];
   const program = (index: number) => {
@@ -387,15 +388,16 @@ export function compiledSteps<State, Command>(machine: { readonly state: Schema<
       const command = machine.command.parse(commands[index]);
       if (!command.success) return null;
       const names = new Map<string, Place>([["state", { slot: reader.slot(), path: [], type: { schema: machine.state as AnySchema } }], ["command", { value: command.value, type: { schema: machine.command as AnySchema } }]]);
-      const run = reader.run(reader.read(machine.update, { names }));
+      const run = reader.run(reader.read(machine.recording ?? machine.update, { names }));
       return framed(reader, run);
     } catch { return null; }
     finally { nodes += reader.nodes; }
   };
   return (state, index) => {
     const step = programs[index] === undefined ? programs[index] = program(index) : programs[index];
-    const output = step?.(state) as { readonly state?: unknown } | null | undefined;
-    if (typeof output !== "object" || output === null || !Object.hasOwn(output, "state") || Object.keys(output).length !== 1) return undefined;
+    const output = step?.(state) as { readonly state?: unknown; readonly events?: unknown } | null | undefined;
+    if (typeof output !== "object" || output === null || !Object.hasOwn(output, "state") || Object.keys(output).some(key => key !== "state" && key !== "events")) return undefined;
+    wrote(output.events);
     return output.state;
   };
 }
