@@ -20,6 +20,7 @@ import { compare, conditionOf, describeRule, isDecimal, isTerm, pathsRead, rebas
 import type { Rule, Term } from "./rule.js";
 import type { AnySchema } from "./schema.js";
 import { array, boolean, date, datetime, decimal, enumOf, instant, int, int64, jsDate, literal, number, object, rational as rationals, rawString, record, string, time, variants } from "./schema.js";
+import { LIBRARY } from "./lift-library.js";
 import { isFunction, written } from "./source.js";
 import type { Ast } from "./source.js";
 import { checks, invariant, lawBody, mulberry32, sampler, transition } from "./world.js";
@@ -47,11 +48,18 @@ const rangeOf = (value: unknown): Range => {
 };
 class Choice { constructor(readonly rule: Rule, readonly yes: unknown, readonly no: unknown) {} }
 // Where a function stands: its file and line, the text it was read from, and the outermost function of that text.
-interface Where { readonly file: string; readonly line: number; readonly text: string; readonly root?: Ast }
+// `called`: where a function of the library is asked, which is what a refusal in it names.
+interface Where { readonly file: string; readonly line: number; readonly text: string; readonly root?: Ast; readonly called?: { readonly at: Ast; readonly where: Where } }
 class Closure { constructor(readonly node: Ast, readonly env: Env, readonly where: Where) {} }
 // A variable given more than one value: what it holds is kept in the store, which each side of a choice changes for itself.
 class Cell {}
 type Store = ReadonlyMap<Cell, unknown>;
+// A Set, or a Map, made by the source: the list of what it holds, each once, or of its entries `{ key, value }`.
+class Kept { constructor(readonly kind: "set" | "map", readonly list: unknown) {} }
+// The characters of a text (`[...text]`), of which a rule says how many there are.
+class Characters { constructor(readonly of: Place) {} }
+// The length of a text, which JavaScript counts in UTF-16 units and a rule in characters: both say alike whether there are any.
+class Units { constructor(readonly of: Place) {} }
 // The sign of a rational, which is all that is read of its numerator.
 class Numerator { constructor(readonly of: Place | Computed) {} }
 class Performed { constructor(readonly name: string, readonly state: unknown, readonly options: Record<string, unknown>) {} }
@@ -73,7 +81,8 @@ const INSIDE = /^#(let|one|carried)\d/;
 const insides = new WeakMap<Rule, readonly string[]>();
 const insideOf = (rule: Rule): readonly string[] => { let roots = insides.get(rule); if (roots === undefined) insides.set(rule, roots = [...new Set(pathsRead(rule).map(path => path[0]!))].filter(root => INSIDE.test(root))); return roots; };
 // A text no expression writes, refused only where the model answers it: the message of an error the model never throws is none.
-class Unwritten { constructor(readonly refusal: Unread) {} }
+// `truly`: it counts as true whatever it is, as the set that `add` answers does.
+class Unwritten { constructor(readonly refusal: Unread, readonly truly = false) {} }
 
 export class Unread extends SpecificationError {}
 
@@ -155,7 +164,7 @@ const ruleIf = (rule: Rule, yes: boolean | Bool, no: boolean | Bool): boolean | 
 };
 const alike = (a: unknown, b: unknown): boolean => Object.is(a, b) || (a instanceof Place && b instanceof Place && placeKey(a.term) === placeKey(b.term)) || (a instanceof Bool && b instanceof Bool && keyOf(a.rule) === keyOf(b.rule));
 const rational = (value: unknown): boolean => value instanceof Place || value instanceof Computed ? value.schema.kind === "rational" : isRational(value);
-const symbolic = (value: unknown): boolean => value instanceof Place || value instanceof Bool || value instanceof Computed || value instanceof Choice || value instanceof Performed || value instanceof Unwritten || value instanceof Numerator;
+const symbolic = (value: unknown): boolean => value instanceof Place || value instanceof Bool || value instanceof Computed || value instanceof Choice || value instanceof Performed || value instanceof Unwritten || value instanceof Numerator || value instanceof Kept || value instanceof Characters || value instanceof Units;
 // Whether a value holds a symbol somewhere: one that does not is handed to a function of the program as it is.
 const holdsSymbol = (value: unknown): boolean => symbolic(value) || value instanceof Closure || (Array.isArray(value) ? value.some(holdsSymbol)
   : typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype && Object.values(value).some(holdsSymbol));
@@ -176,15 +185,35 @@ const inner = (schema: Any): Any => wrapped(schema) ? inner(schema.schema) : sch
 const NUMBERS = new Set(["integer", "number"]), OBJECTS = new Set(["object", "variants", "array", "record"]);
 // What `===` compares by value; anything else (a Decimal, a Temporal value, a record) it tells apart by identity.
 const PRIMITIVES = new Set(["integer", "number", "int64", "string", "enum", "literal", "boolean"]);
-const byIdentity = (value: unknown): boolean => value instanceof Place || value instanceof Computed ? !PRIMITIVES.has(value.schema.kind) : typeof value === "object" && value !== null && !symbolic(value);
+const byIdentity = (value: unknown): boolean => value instanceof Place || value instanceof Computed ? !PRIMITIVES.has(value.schema.kind) : value instanceof Kept || value instanceof Characters || typeof value === "object" && value !== null && !symbolic(value);
 const TYPES: Readonly<Record<string, string>> = { integer: "number", number: "number", int64: "bigint", string: "string", rawString: "string", enum: "string", decimal: "decimal", rational: "rational", boolean: "boolean" };
-const typeOf = (value: unknown): string => value instanceof Bool ? "boolean" : value instanceof Place || value instanceof Computed ? value.schema.kind === "literal" ? typeof value.schema.value : TYPES[value.schema.kind] ?? "object" : isDecimal(value) ? "decimal" : isRational(value) ? "rational" : typeof value;
+const typeOf = (value: unknown): string => { if (value instanceof Unwritten) throw value.refusal; return value instanceof Bool ? "boolean" : value instanceof Place || value instanceof Computed ? value.schema.kind === "literal" ? typeof value.schema.value : TYPES[value.schema.kind] ?? "object" : isDecimal(value) ? "decimal" : isRational(value) ? "rational" : value instanceof Units ? "number" : typeof value; };
 // A text nothing put before or after it changes when it is brought to NFC.
+// The schemas of a text in another case, which may no longer be in NFC ("J̌" in lower case is two characters that NFC writes as one): JavaScript compares it as it stands, and a rule in NFC.
+// A text beside itself in another case is the same either way: a letter that changes does not change back in NFC.
+const CASED = new WeakMap<object, string>();
+const placed = (place: Place): string => identityKey(compare("==", place.term, ""));
+const cased = (value: unknown): boolean => value instanceof Place && CASED.has(value.schema);
+const PLAIN = new WeakSet<object>(); // the schemas of such a text, whatever it is put together from
 const ascii = (text: string): boolean => /^[\x00-\x7f]*$/.test(text); // eslint-disable-line no-control-regex
-const plainText = (value: unknown): boolean => typeof value === "string" ? ascii(value) : value instanceof Place ? value.schema.kind === "enum" && value.schema.values.every(ascii) : value instanceof Computed && !value.schema.composed;
+const plainText = (value: unknown): boolean => typeof value === "string" ? ascii(value) : value instanceof Place ? value.schema.kind === "enum" && value.schema.values.every(ascii) || PLAIN.has(value.schema) : value instanceof Computed && !value.schema.composed;
 const maybeUndefined = (value: unknown): boolean => value === undefined || (value instanceof Choice && [value.yes, value.no].some(maybeUndefined));
 // Methods that change what they are called on: run once for both sides of a choice, they would answer for neither.
 const GROWING = new Set(["push", "unshift"]);
+// Those of them that are read where they change a variable of the function itself.
+const IN_PLACE = new Set([...GROWING, "sort", "reverse", "pop", "shift", "splice", "add", "delete", "set", "clear"]);
+// The methods read by way of what `lift-library.ts` writes for them.
+const WRITTEN_OUT = new Set(["toSorted", "toReversed", "findLast", "findLastIndex", "indexOf", "lastIndexOf", "reduceRight", "join", "flat", "with", "toSpliced"]);
+// Over how many values a place may have is read one value at a time, and how many turns a loop takes whose end is such a place.
+const VALUES = 32;
+// What answers by its arguments alone, and so may be asked for each value they may have.
+const PURE = new Set<unknown>([Number, String, parseInt, parseFloat, Number.parseInt, Number.parseFloat, Number.isInteger, Number.isSafeInteger, Number.isFinite, Number.isNaN, Math.floor, Math.ceil, Math.round, Math.trunc, Math.abs, Math.sign, Math.sqrt, Math.hypot, Math.pow, Math.cbrt, Math.log2, Math.log10]);
+const WHOLE = new Set<unknown>([Math.floor, Math.ceil, Math.round, Math.trunc]), FINITE = new Set<unknown>([Number.isInteger, Number.isSafeInteger, Number.isFinite]);
+const isText = (value: unknown): boolean => typeof value === "string" || ((value instanceof Place || value instanceof Computed) && ["string", "enum"].includes(value.schema.kind));
+const textual = (value: unknown): boolean => value instanceof Choice ? textual(value.yes) && textual(value.no) : isText(value);
+// A text of which every character comes before the surrogates: a text is before or after it in characters as it is in UTF-16 units.
+const basic = (text: string): boolean => /^[\u0000-\ud7ff]*$/.test(text); // eslint-disable-line no-control-regex
+const parsedLibrary = new Map<string, Ast>();
 const CHANGING = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear", "assign", "defineProperty", "defineProperties", "setPrototypeOf", "next"]);
 
 // The facts of the first that the second knows too.
@@ -431,8 +460,11 @@ class Reader {
     // One variable changed by a step that answers nothing is carried as it is, so a sum is a fold to a number.
     let alone = seed === undefined;
     const lone = () => alone && boxed && cells.length === 1 && !flagged;
-    const pack = (value: unknown, store: Store, threw: unknown): unknown => !boxed ? value : lone() ? store.get(cells[0]!) : Object.fromEntries([["value", value], ...cells.map((cell, index) => [`of${index}`, store.get(cell)]), ["threw", flagged ? threw : undefined]].filter(([, held]) => held !== undefined));
-    const opened = (from: unknown): Store => cells.reduce<Store>((store, cell, index) => new Map(store).set(cell, lone() ? from : this.read(from, `of${index}`, facts)), base);
+    // A set or a map is carried as the list of what it holds, which a variable that held one holds again in each step.
+    const listed = (held: unknown): unknown => held instanceof Kept ? held.list : held;
+    const again = (cell: Cell, held: unknown): unknown => { const before = base.get(cell); return before instanceof Kept ? new Kept(before.kind, held) : held; };
+    const pack = (value: unknown, store: Store, threw: unknown): unknown => !boxed ? value : lone() ? listed(store.get(cells[0]!)) : Object.fromEntries([["value", value], ...cells.map((cell, index) => [`of${index}`, listed(store.get(cell))]), ["threw", flagged ? threw : undefined]].filter(([, held]) => held !== undefined));
+    const opened = (from: unknown): Store => cells.reduce<Store>((store, cell, index) => new Map(store).set(cell, again(cell, lone() ? from : this.read(from, `of${index}`, facts))), base);
     const settled = (): Any => {
       const schema = schemaOf(pack(seed, base, false), refuse);
       if (schema !== ABSENT && !wrapped(schema)) return schema;
@@ -455,7 +487,8 @@ class Reader {
         last = answer === THROWN ? kept : flagged ? this.either(and(...mine.values()), facts, () => pack(answer, after, threw), () => kept) : pack(answer, after, threw);
         const shape = schemaOf(last, refuse);
         if ((!boxed || lone()) && (shape === ABSENT || wrapped(shape))) { boxed = true; alone = false; schema = settled(); continue; }
-        const next = joined(schema, shape, refuse);
+        // A sum grows with every step: after a few it is taken to be any whole number.
+        const met = joined(schema, shape, refuse), next = round < 3 ? met : bare(met);
         if (shapeKey(next) === shapeKey(schema)) break;
         schema = next;
       }
@@ -468,19 +501,49 @@ class Reader {
     this.store = opened(answer);
     return this.branch(flagged ? this.read(answer, "threw", facts) : false, facts, () => this.thrown(), known => lone() ? undefined : this.read(answer, "value", known));
   }
+  // What a spread, a loop or Array.from takes one after another.
+  private iterated(value: unknown, facts: Facts | undefined): unknown {
+    if (value instanceof Kept) return value.kind === "set" ? value.list : this.over(this.gathered(value.list, facts), facts, list => Array.isArray(list) ? list.map(one => this.tupled([this.read(one, "key", facts), this.read(one, "value", facts)], facts)) : this.library("entries", [list], facts));
+    if (value instanceof Set || typeof value === "string") return [...value];
+    if (value instanceof Map) return [...value];
+    if (value instanceof Place && value.schema.kind === "enum") return this.valued(value, facts, text => [...text as string])!.answer;
+    return value instanceof Place && value.schema.kind === "string" ? cased(value) ? this.refuse("the characters of a text in another case") : new Characters(value) : value;
+  }
+  // A list of a fixed length whose elements are of no one kind, as an element of a list a model holds: an object with a field for each place, which no source can name.
+  private tupled(item: unknown, facts: Facts | undefined): unknown {
+    return this.over(item, facts, (item, known) => {
+      if (!Array.isArray(item) || item.length === 0) return item;
+      const held = item.map(one => this.tupled(one, known));
+      try { listOf(held.map(one => schemaOf(one, what => this.refuse(what))).reduce((a, b) => joined(a, b, what => this.refuse(what)), NEVER), what => this.refuse(what)); return held; } catch (error) { if (!(error instanceof Unread)) throw error; }
+      return held.some(maybeUndefined) ? item : Object.fromEntries(held.map((one, index) => [`${PLACE}${index}`, one]));
+    });
+  }
   private appended(list: unknown, item: unknown, facts: Facts | undefined): unknown {
     if (Array.isArray(list)) return [...list, item];
     // What the facts settle is not written as a choice, so an item an error above leaves no other way for is there.
     item = this.over(item, facts, one => one);
     const held = (list as Place).schema, refuse = (what: string) => this.refuse(what);
+    item = this.tupled(item, facts);
     // Asked only where the list is walked or compared: one that is only kept is held to the schema it is kept under.
     let element: Any;
-    return new Computed(this.written(() => append(this.emit(list, facts) as Any, this.emit(item, facts) as Any)), { kind: "array", get element() { return element ??= listOf(joined(bare(held.element), schemaOf(item, refuse), refuse), refuse).element; } });
+    return new Computed(this.written(() => append(this.emit(list, facts) as Any, this.emit(item, facts) as Any)), { kind: "array", get element() { return element ??= listOf(joined(tight(held.element), schemaOf(item, refuse), refuse), refuse).element; } });
   }
+  // `[...a, ...b]`; of what is no list nothing is taken.
+  private spread(a: unknown, b: unknown, facts: Facts | undefined): unknown {
+    return this.over(b, facts, (b, known) => {
+      const list = this.iterated(b, known);
+      if (list instanceof Characters && Array.isArray(a) && a.length === 0) return list;
+      if (list === undefined || list === null || isBoolean(list) || ["number", "bigint"].includes(typeOf(list))) return this.thrown();
+      if (!(list instanceof Choice) && !Array.isArray(list) && !this.listLike(list)) return this.refuse("something else than a list put into one");
+      return this.together(a, list, known);
+    });
+  }
+  // `a.concat(b)`, which puts anything but a list into it as it is.
   private together(a: unknown, b: unknown, facts: Facts | undefined): unknown {
     return this.over(a, facts, (a, facts) => this.over(b, facts, (b, facts) => {
       if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
-      if (![a, b].every(list => Array.isArray(list) || this.listLike(list))) return this.refuse("something else than a list put into one");
+      if (!Array.isArray(a) && !this.listLike(a) || b instanceof Closure || b instanceof Unwritten) return this.refuse("something else than a list put into one");
+      if (!Array.isArray(b) && !this.listLike(b)) return isTuple(b) ? this.refuse("a list of unlike values put into a list") : this.appended(a, b, facts);
       if (Array.isArray(b)) return b.reduce((list: unknown, item) => this.appended(list, item, facts), a);
       if (Array.isArray(a) && a.length === 0) return b;
       return this.walked(b, a, (list, item, known) => this.appended(list, item, known), facts);
@@ -558,9 +621,8 @@ class Reader {
   private ofList(name: string, list: Place | Computed, args: readonly unknown[], facts: Facts | undefined): unknown {
     const [callback] = args, params = (this.closureOf(callback)?.node.params ?? []) as Ast[], rest = params.some(param => param.type === "RestElement");
     const element = list.schema.element;
-    const ask = (...given: unknown[]) => (known: Facts | undefined) => this.call(callback, given, known);
+    const ask = (...given: unknown[]) => (known: Facts | undefined) => this.call(callback, [...given, ...wants(given.length) ? [list] : []], known);
     const wants = (place: number) => rest || params.length > place;
-    if (wants(name === "reduce" ? 3 : 2)) return this.refuse(`${name} by a function that is handed the list itself`);
     const counting = wants(name === "reduce" ? 2 : 1);
     const walk = (seed: unknown, step: (carried: unknown, one: unknown, index: unknown, known: Facts | undefined) => unknown): unknown =>
       counting || name === "findIndex" ? this.walkedWith(list, seed, step, facts) : this.walked(list, seed, (carried, one, known) => step(carried, one, undefined, known), facts);
@@ -572,6 +634,7 @@ class Reader {
         let made: unknown, plain: boolean;
         try { made = attempt(() => this.call(callback, [this.place(termOf(`#one${key}`), element)], facts)); plain = made !== THROWN && mine.size === 0 && this.store === base; } finally { this.assumed = outer; this.store = base; }
         if (!plain) return each();
+        made = this.tupled(made, facts);
         const output = schemaOf(made, what => this.refuse(what));
         if (wrapped(output) || output === ABSENT) return this.refuse("a list whose elements may be left out");
         return this.later(listOf(output, what => this.refuse(what)), facts, () => mapped(settledLists(element), settledLists(output), this.emit(list, facts) as Any, (one: Any) =>
@@ -585,7 +648,7 @@ class Reader {
       case "some": return walk(false, (found, one, index, known) => this.branch(found, known, () => true, open => this.truth(ask(one, index)(open), open)));
       case "every": return walk(true, (held, one, index, known) => this.branch(held, known, open => this.truth(ask(one, index)(open), open), () => false));
       case "reduce": {
-        if (args.length < 2) return this.refuse("reduce without what it begins from");
+        if (args.length < 2) return this.library(counting ? "reduceAt" : "reduce", [list, callback], facts);
         return walk(args[1], (carried, one, index, known) => ask(carried, one, index)(known));
       }
       default: return this.refuse(`${name} of a list the state holds`);
@@ -597,9 +660,40 @@ class Reader {
   private refusal(what: string): Unread {
     return new Unread(`${this.standingAt()}: ${what}${this.at === undefined ? "" : ` (${this.snippet()})`}`);
   }
-  private snippet(): string { return this.where.text.slice(this.at.start - 1, this.at.end - 1).split("\n")[0]!.slice(0, 80); }
+  // Where the source stands that is read: a function of the library stands where it is asked.
+  private seen(): { readonly at: Ast; readonly where: Where } { let { at, where } = this; while (where.called !== undefined) ({ at, where } = where.called); return { at, where }; }
+  private snippet(): string { const { at, where } = this.seen(); return where.text.slice(at.start - 1, at.end - 1).split("\n")[0]!.slice(0, 80); }
   private standingAt(): string {
-    return `${this.where.file}:${this.where.line + this.where.text.slice(0, Math.max(0, (this.at?.start ?? 1) - 1)).split("\n").length - 1}`;
+    const { at, where } = this.seen();
+    return `${where.file}:${where.line + where.text.slice(0, Math.max(0, (at?.start ?? 1) - 1)).split("\n").length - 1}`;
+  }
+  private library(name: keyof typeof LIBRARY, args: readonly unknown[], facts: Facts | undefined): unknown { return this.call(this.libraryFunction(name), args, facts); }
+  private libraryFunction(name: keyof typeof LIBRARY): Closure {
+    let node = parsedLibrary.get(name);
+    if (node === undefined) { node = (parseSync("library.ts", `(${LIBRARY[name]})`).program as Any).body[0].expression as Ast; while (node.type === "ParenthesizedExpression") node = node.expression; parsedLibrary.set(name, node!); }
+    return new Closure(node, { names: new Map() }, { file: "", line: 1, text: LIBRARY[name], root: node, called: { at: this.at, where: this.where } });
+  }
+  // What is made of a place that has a few values only is made of each of them: an enum, or a whole number between bounds that lie close together. Undefined for any other.
+  private valued(value: unknown, facts: Facts | undefined, build: (value: unknown, facts: Facts | undefined) => unknown): { readonly answer: unknown } | undefined {
+    const values = this.valuesOf(value);
+    if (values === undefined) return undefined;
+    const left = values.filter(one => decide(this.compared("==", value, one, facts), facts) !== false);
+    const under = (index: number, known: Facts | undefined): unknown => index >= left.length - 1 ? build(left[index] ?? values[0], known) : this.either(this.compared("==", value, left[index], known), known, inside => build(left[index], inside), others => under(index + 1, others));
+    return { answer: under(0, facts) };
+  }
+  private valuesOf(value: unknown): readonly unknown[] | undefined {
+    if (!(value instanceof Place || value instanceof Computed)) return undefined;
+    if (value.schema.kind === "enum") return value.schema.values as string[];
+    if (value.schema.kind !== "integer") return undefined;
+    const [low, high] = rangeOf(value);
+    return high - low < VALUES ? Array.from({ length: Math.max(high - low + 1, 1) }, (_, index) => low + index) : undefined;
+  }
+  // `build` asked of values alone, each place among them read one value at a time; undefined where one has too many.
+  private settled(values: readonly unknown[], facts: Facts | undefined, build: (values: readonly unknown[], facts: Facts | undefined) => unknown): { readonly answer: unknown } | undefined {
+    const spread = values.reduce<number>((count, value) => count * (!holdsSymbol(value) ? 1 : value instanceof Choice ? NaN : this.valuesOf(value)?.length ?? NaN), 1);
+    if (!(spread <= VALUES * 4)) return undefined;
+    const from = (index: number, known: Facts | undefined, held: readonly unknown[]): unknown => index === values.length ? build(held, known) : !holdsSymbol(values[index]) ? from(index + 1, known, [...held, values[index]]) : this.valued(values[index], known, (one, inside) => from(index + 1, inside, [...held, one]))!.answer;
+    return { answer: from(0, facts, []) };
   }
 
   // Every operation is made on both sides of a choice, under what each side knows.
@@ -623,7 +717,7 @@ class Reader {
     if (left !== right) this.store = new Map([...left, ...right].map(([cell]) => [cell, !left.has(cell) ? right.get(cell) : !right.has(cell) ? left.get(cell) : this.chosen(known, left.get(cell), right.get(cell))]));
     return this.chosen(known, a, b);
   }
-  private chosen(rule: Rule, a: unknown, b: unknown): unknown { return alike(a, b) ? a : isBoolean(a) && isBoolean(b) ? ruleIf(rule, a, b) : new Choice(rule, a, b); }
+  private chosen(rule: Rule, a: unknown, b: unknown): unknown { return a instanceof Kept && b instanceof Kept && a.kind === b.kind ? alike(a.list, b.list) ? a : new Kept(a.kind, this.chosen(rule, a.list, b.list)) : alike(a, b) ? a : isBoolean(a) && isBoolean(b) ? ruleIf(rule, a, b) : new Choice(rule, a, b); }
   truth(value: unknown, facts: Facts | undefined): unknown {
     return this.over(value, facts, (value, facts) => {
       if (value instanceof Bool) return value;
@@ -637,8 +731,9 @@ class Reader {
         if (["rational", "decimal", "instant", "date", "time", "datetime", "jsDate"].includes(kind)) return true;
         return this.refuse(`whether a ${kind} counts as true`);
       }
-      if (value instanceof Unwritten) throw value.refusal;
+      if (value instanceof Unwritten) { if (value.truly) return true; throw value.refusal; }
       if (value instanceof Numerator) return this.refuse("whether a numerator counts as true");
+      if (value instanceof Units) return new Bool(this.compared("!=", value.of, "", facts));
       return Boolean(value);
     });
   }
@@ -658,7 +753,9 @@ class Reader {
     if (holdsSymbol(value)) return this.refuse("a comparison of a value that holds places of the state");
     return Object.is(value, -0) ? 0 : value;
   }
+  private comparable(a: unknown, b: unknown): void { for (const [one, other] of [[a, b], [b, a]]) if (cased(one) && !(typeof other === "string" ? ascii(other) : other instanceof Place && CASED.get((one as Place).schema) === placed(other))) this.refuse("a text in another case compared with anything but an ASCII text written out, which JavaScript compares as it stands and a rule in NFC"); }
   private compared(operator: Any, a: unknown, b: unknown, facts: Facts | undefined): Rule {
+    this.comparable(a, b);
     for (const side of [a, b]) if (side instanceof Computed) for (const rounded of side.sums) if (decide(rounded, facts) !== false) this.assumes(facts, rounded);
     const left = this.operand(a, facts), right = this.operand(b, facts);
     if (!isTerm(left)) return compare(({ "<": ">", "<=": ">=", ">": "<", ">=": "<=" } as Any)[operator] ?? operator, right, left);
@@ -702,6 +799,10 @@ class Reader {
     object = this.gathered(object, facts);
     return this.over(object, facts, (object, facts) => this.over(key, facts, (key, facts) => {
       if (object === undefined || object === null) throw THROWN;
+      if (isTuple(object) && !String(key).startsWith(PLACE)) {
+        const places = Object.keys(object instanceof Place ? object.schema.shape : object as object).length;
+        return key === "length" ? places : typeof key === "number" ? key >= 0 && key < places && Number.isInteger(key) ? this.read(object, `${PLACE}${key}`, facts) : undefined : this.refuse("a list of unlike values read at a place that turns on the state");
+      }
       if (object instanceof Computed && this.listLike(object)) return this.read(this.placed(object, facts), key, facts);
       if (object instanceof Place) {
         const { schema, term } = object;
@@ -714,7 +815,11 @@ class Reader {
           const index = this.operand(key, facts);
           return this.either(this.within(index, term), facts, known => this.picked(term, index, schema.element, known), () => undefined);
         }
-        if (schema.kind === "string" && key === "length") return this.refuse("the length of a text, which a rule counts in characters and not in UTF-16 units");
+        if (schema.kind === "string" && key === "length") return new Units(object);
+        if (schema.kind === "string" || schema.kind === "enum") {
+          const read = this.valued(object, facts, (text, known) => this.read(text, key, known));
+          return read === undefined ? this.refuse("a part of a text, which no rule reads") : read.answer;
+        }
         // An enum names one of a few fields, so the reading is a choice among them.
         if (key instanceof Place && key.schema.kind === "enum" && schema.kind === "object" && !key.schema.values.some((name: string) => INHERITED.includes(name)))
           return key.schema.values.slice(0, -1).reduceRight((rest: (known: Facts | undefined) => unknown, name: string) => (known: Facts | undefined) => this.either(this.compared("==", key, name, known), known, inside => this.read(object, name, inside), rest), (known: Facts | undefined) => this.read(object, key.schema.values.at(-1), known))(facts);
@@ -735,6 +840,8 @@ class Reader {
         return Object.hasOwn(schema.shape, key) ? this.field(object, key, schema.shape[key], facts) : undefined;
       }
       if (rational(object) && key === "numerator" && symbolic(object)) return new Numerator(object as Place);
+      if (object instanceof Characters) return key === "length" ? this.length(object.of) : this.refuse("the characters of a text, of which only how many there are is read");
+      if (object instanceof Kept) return key === "size" ? this.read(object.list, "length", facts) : this.refuse(`${String(key)} of a ${object.kind} made here`);
       if (symbolic(object) || object instanceof Closure) return this.refuse(`a field of what is computed`);
       if (symbolic(key)) {
         // A list or object written in the source, read at a place of the state: a choice among what it holds.
@@ -769,6 +876,7 @@ class Reader {
   // `told`: whether the caller tells a field written as undefined from one left out, which a list worked out does not.
   private entriesOf(object: unknown, facts: Facts | undefined, told = true): [string, unknown][] {
     if (object === undefined || object === null) return [];
+    if (told && isTuple(object)) return this.refuse("the fields of a list of unlike values");
     if (object instanceof Place) {
       const found = this.shapeOf(object, facts) ?? this.refuse(`the fields of a ${object.schema.kind} whose case is not settled`);
       return [...found.tag === undefined ? [] : [[object.schema.discriminant, found.tag] as [string, unknown]], ...Object.keys(found.shape).filter(key => key !== object.schema.discriminant).map((key): [string, unknown] => {
@@ -784,11 +892,15 @@ class Reader {
   same(a: unknown, b: unknown, facts: Facts | undefined): unknown {
     return this.over(a, facts, (a, facts) => this.over(b, facts, (b, facts) => {
       if (!holdsSymbol(a) && !holdsSymbol(b)) return sameValues(a, b);
+      for (const one of [a, b]) { if (one instanceof Unwritten) throw one.refusal; if (one instanceof Kept || one instanceof Characters) return this.refuse(one instanceof Kept ? `a ${one.kind} compared with another value` : "the characters of a text compared with another value"); }
+      if (a instanceof Units || b instanceof Units) return this.units("===", a, b, facts);
       if (a === undefined || b === undefined || a === null || b === null) return a === b;
       if (isBoolean(a) || isBoolean(b)) return isBoolean(a) && isBoolean(b) ? this.sameBooleans(a, b) : false;
       // A rule reads a Decimal and a number, or a text of digits, as one number; values of two types are never the same.
       if (typeOf(a) !== typeOf(b)) return false;
-      if (a instanceof Place && b instanceof Place) return new Bool(compare("==", a.term, b.term));
+      if (a instanceof Place && b instanceof Place) { this.comparable(a, b); return new Bool(compare("==", a.term, b.term)); }
+      // A list of unlike values is made of its places wherever one that stands in a list is compared with it.
+      if (isTuple(a) !== isTuple(b) && [a, b].some(Array.isArray)) { const places = (value: unknown) => Array.isArray(value) ? Object.fromEntries(value.map((one, index) => [`${PLACE}${index}`, one])) : value; return (Array.isArray(a) ? a : b as unknown[]).length === 0 ? false : this.same(places(a), places(b), facts); }
       const list = (value: unknown) => Array.isArray(value) || this.listLike(value);
       if (list(a) || list(b)) return Array.isArray(a) && Array.isArray(b)
         ? a.length === b.length && this.every(a.map((item, index) => (known: Facts | undefined) => this.same(item, (b as unknown[])[index], known)), facts)
@@ -834,11 +946,28 @@ class Reader {
       return this.same(a, b, facts);
     }));
   }
+  // The length of a text asked whether there is anything in it.
+  private units(operator: string, a: unknown, b: unknown, facts: Facts | undefined): unknown {
+    if (!(a instanceof Units)) return this.units(({ "<": ">", "<=": ">=", ">": "<", ">=": "<=" } as Any)[operator] ?? operator, b, a, facts);
+    const some = ({ ">0": true, ">=1": true, "<1": false, "<=0": false, "===0": false } as Readonly<Record<string, boolean>>)[`${operator}${Object.is(b, -0) ? 0 : typeof b === "number" ? b : "?"}`];
+    return some === undefined ? this.refuse("the length of a text, which JavaScript counts in UTF-16 units and a rule in characters, compared with anything but nothing; write [...text].length, which counts characters") : new Bool(this.compared(some ? "!=" : "==", a.of, "", facts));
+  }
+  // Two texts put in order as JavaScript does, by UTF-16 units: undefined where a rule, which goes by characters, may say otherwise.
+  private textOrder(operator: string, a: unknown, b: unknown, facts: Facts | undefined): unknown {
+    return this.settled([a, b], facts, ([a, b]) => calculate(operator, a, b))?.answer ?? this.over(a, facts, (a, facts) => this.over(b, facts, (b, facts) => {
+      const each = (one: unknown, build: (text: unknown, known: Facts | undefined) => unknown) => this.valued(one, facts, build)?.answer;
+      if (a instanceof Place && a.schema.kind === "enum") return each(a, (a, known) => this.textOrder(operator, a, b, known));
+      if (b instanceof Place && b.schema.kind === "enum") return each(b, (b, known) => this.textOrder(operator, a, b, known));
+      if (!holdsSymbol(a) && !holdsSymbol(b)) return calculate(operator, a, b);
+      if ([a, b].some(one => one instanceof Computed && one.schema.composed)) return this.refuse(`${operator} of a text put together`);
+      if ([a, b].some(one => typeof one === "string" && basic(one))) return new Bool(this.compared(operator, a, b, facts));
+      return this.refuse(`${operator} of two texts, which JavaScript orders by UTF-16 units and a rule by characters; an enum, or a text written out, is read`);
+    }));
+  }
   private binary(operator: string, a: unknown, b: unknown, facts: Facts | undefined): unknown {
     if (operator === "===" || operator === "!==") return this.over(this.strictly(a, b, facts), facts, equal => operator === "===" ? equal : equal instanceof Bool ? new Bool(not(equal.rule)) : !equal);
     if ((operator === "==" || operator === "!=") && b === null) return this.over(a, facts, value => (value === undefined || value === null) === (operator === "=="));
-    if (operator === "in" && typeof a !== "string") return this.refuse("a key computed from the state");
-    if (operator === "in") return this.holding(b, a as string, facts, true);
+    if (operator === "in") return this.over(a, facts, (a, facts) => typeof a === "string" || a === undefined || a === null || typeof a === "number" || typeof a === "boolean" ? this.holding(b, String(a), facts, true) : typeOf(a) !== "string" ? this.refuse("a key that is no text") : this.valued(a, facts, (key, known) => this.holding(b, key as string, known, true))?.answer ?? this.refuse("a key computed from the state"));
     return this.over(a, facts, (a, facts) => this.over(b, facts, (b, facts) => {
       if (a instanceof Unwritten || b instanceof Unwritten) return a instanceof Unwritten ? a : b;
       if (a instanceof Numerator || b instanceof Numerator) {
@@ -847,13 +976,28 @@ class Reader {
       }
       if (!holdsSymbol(a) && !holdsSymbol(b)) return native(() => calculate(operator, a as Any, b as Any));
       const number = (value: unknown) => typeof value === "number" || ((value instanceof Place || value instanceof Computed) && NUMBERS.has(value.schema.kind));
-      if (operator === "+" && [a, b].some(value => typeof value === "string" || ((value instanceof Place || value instanceof Computed) && ["string", "enum"].includes(value.schema.kind)))) {
-        const text = (value: unknown) => typeof value === "string" || ((value instanceof Place || value instanceof Computed) && ["string", "enum"].includes(value.schema.kind));
-        if (!text(a) || !text(b)) return new Unwritten(this.refusal("something else than a text written into a text"));
+      if (operator === "+" && [a, b].some(isText)) {
+        const text = isText;
+        // A number of a few values, and a boolean, are written into it as the text each of them is.
+        for (const [one, other, first] of [[a, b, true], [b, a, false]] as const) if (!text(one)) {
+          const said = this.textOf(one, facts);
+          if (said !== undefined) return this.over(said, facts, (said, known) => first ? this.binary("+", said, other, known) : this.binary("+", other, said, known));
+        }
+        if (!text(a) || !text(b)) return new Unwritten(this.refusal("something else than a text, or a number whose schema leaves it a few values, written into a text"));
         return new Computed(this.written(() => concat(this.emit(a) as Any, this.emit(b) as Any)), { kind: "string", ...[a, b].every(plainText) ? {} : { composed: true } });
       }
+      if (a instanceof Units || b instanceof Units) return this.units(operator, a, b, facts);
+      if (["<", "<=", ">", ">="].includes(operator) && isText(a) && isText(b)) return this.textOrder(operator, a, b, facts);
+      // A loop is read only as far as the bounds of its end let it go.
+      if (["<", "<=", ">", ">="].includes(operator) && this.turning > 0 && number(a) && number(b)) {
+        const [[low, high], [from, to]] = [rangeOf(a), rangeOf(b)], ends = [[low, from], [low, to], [high, from], [high, to]].map(([a, b]) => calculate(operator, a, b));
+        if ([a, b].every(one => typeof one === "number" || one instanceof Place && one.schema.kind === "integer" || one instanceof Computed && one.schema.kind === "integer" && one.sums.length === 0) && ends.every(one => one === ends[0])) return ends[0];
+      }
+      // What is not there is less than nothing and more than nothing.
+      if (["<", "<=", ">", ">="].includes(operator) && (a === undefined || b === undefined) && [a, b].every(one => one === undefined || number(one) || isText(one) || typeOf(one) === "bigint")) return false;
       if (["<", "<=", ">", ">="].includes(operator)) return number(a) && number(b) || [a, b].every(one => typeOf(one) === "bigint") ? new Bool(this.compared(operator, a, b, facts)) : this.refuse(`${operator} of anything but numbers`);
       const named = ({ "+": "add", "-": "subtract", "*": "multiply" } as Record<string, Any>)[operator];
+      if (named === undefined && number(a) && number(b)) return this.settled([a, b], facts, ([a, b]) => calculate(operator, a, b))?.answer ?? this.refuse(`${operator} of a number the state holds, which is read where its schema leaves it no more than ${VALUES} values`);
       if (named === undefined || !number(a) || !number(b)) return this.refuse(`${operator} of these`);
       const [left, right] = [a instanceof Computed ? a.term : a instanceof Place ? a.term : a, b instanceof Computed ? b.term : b instanceof Place ? b.term : b] as Any[];
       const linear = left === undefined || right === undefined || operator === "*" ? undefined
@@ -866,6 +1010,15 @@ class Reader {
       const past = [...most > SAFE ? [compare(">", linear, SAFE)] : [], ...least < -SAFE ? [compare("<", linear, -SAFE)] : []];
       return answer(linear, [Math.max(least, -SAFE), Math.min(most, SAFE)], [a, b].flatMap(side => side instanceof Computed ? side.sums : []).concat(past.length === 0 ? [] : [or(...past)]));
     }));
+  }
+
+  // How many loops whose end may turn on the state are asked whether they go on.
+  private turning = 0;
+  // A value written into a text, where that is one of a few; undefined otherwise.
+  private textOf(value: unknown, facts: Facts | undefined): unknown {
+    if (value instanceof Bool) return this.over(new Choice(value.rule, "true", "false"), facts, text => text);
+    if (value instanceof Place || value instanceof Computed) return isText(value) ? value : value.schema.kind === "integer" ? this.valued(value, facts, one => String(one))?.answer : undefined;
+    return ["number", "boolean", "bigint", "undefined", "string"].includes(typeof value) || value === null ? String(value) : undefined;
   }
 
   // `"key" in object`, and `Object.hasOwn`, which does not see what every object answers to.
@@ -897,6 +1050,8 @@ class Reader {
     if (value instanceof Performed) return writtenEffect(value.name, inside(value.state) as Any, Object.fromEntries(Object.entries(value.options).map(([key, option]) => [key, inside(option)])) as Any);
     if (value instanceof Unwritten) throw value.refusal;
     if (value instanceof Numerator) return this.refuse("a numerator answered as a value");
+    if (value instanceof Kept) return this.refuse(`a ${value.kind} answered as a value; write [...${value.kind}] for the list of what it holds`);
+    if (value instanceof Units || value instanceof Characters) return this.refuse(value instanceof Units ? "the length of a text, which JavaScript counts in UTF-16 units and a rule in characters; write [...text].length, which counts characters" : "the characters of a text answered as a value");
     if (value instanceof Closure) return this.refuse("a function answered as a value");
     if (Array.isArray(value)) return value.map(item => inside(item));
     if (!plainObject(value) || Object.getPrototypeOf(value) !== Object.prototype) return value;
@@ -925,6 +1080,13 @@ class Reader {
     for (let at = env; at !== undefined; at = at.outer) if (at.names.has(name)) return at.lent?.has(name) ?? false;
     return false;
   }
+  // The calls that look as if they made a list (`box.slice()`), of something that is none.
+  private readonly unsure = new WeakSet<Ast>();
+  private own(name: string, value: Ast | null): void {
+    let node = value;
+    while (node !== null && node.expression !== undefined) node = node.expression as Ast;
+    if (node !== null && this.unsure.has(node) && this.changes().inPlace.has(name)) this.refuse(`${name} changed in place, which a method of no list made`);
+  }
   private changes(): Changes { return changesOf(this.where.root); }
   // The variable whose value, a list or an object, is about to be changed in place: one made here that nothing else holds yet, so that changing it is giving the variable another value.
   private owned(name: string, env: Env): Cell {
@@ -942,8 +1104,60 @@ class Reader {
   private keyOf(target: Ast, env: Env, facts: Facts | undefined): unknown { return target.computed ? this.standingStill(target.object.name, env, () => this.eval(target.property, env, facts)) : target.property.name; }
   private grown(name: string, how: string, items: readonly unknown[], env: Env, facts: Facts | undefined): unknown {
     const cell = this.owned(name, env), list = this.gathered(this.store.get(cell), facts);
+    if (!GROWING.has(how)) return this.changedList(cell, name, how, list, items, facts);
+    if (list instanceof Kept) return this.refuse(`${how} of a ${list.kind}`);
     this.give(cell, how === "push" ? items.reduce<unknown>((list, item) => this.over(this.gathered(list, facts), facts, (list, known) => this.appended(list, item, known)), list) : this.together([...items], list, facts));
     return new Unwritten(this.refusal(`what ${how} answers`));
+  }
+  // The other methods that change a list, a set or a map in place: the variable holds what they leave, and what they answer is read where it is no other name for it.
+  private changedList(cell: Cell, name: string, how: string, held: unknown, items: readonly unknown[], facts: Facts | undefined): unknown {
+    const silent = new Unwritten(this.refusal(`what ${how} answers`), how !== "splice" || Array.isArray(held)), wants = (value: unknown, build: (list: unknown, known: Facts | undefined) => unknown) => this.over(value, facts, build);
+    if (held instanceof Kept) {
+      const { kind, list } = held, [item, value] = items, keep = (next: unknown) => this.give(cell, new Kept(kind, next));
+      if (how === "clear") { keep([]); return undefined; }
+      if (how === "add" && kind === "set") { this.keyed(item); keep(this.library("added", [list, item], facts)); return silent; }
+      if (how === "set" && kind === "map") { this.keyed(item); keep(this.library("put", [list, item, value], facts)); return silent; }
+      if (how === "delete") { const was = this.method(held, "has", [item], facts); keep(this.library(kind === "set" ? "removed" : "dropped", [list, item], facts)); return was; }
+      return this.refuse(`${how} of a ${kind}`);
+    }
+    const lists = (value: unknown): boolean => value instanceof Choice ? lists(value.yes) && lists(value.no) : Array.isArray(value) || this.listLike(value);
+    if (!lists(held)) return this.refuse(`${how} of ${name}, which changes a value in place`);
+    if (how === "pop" || how === "shift") {
+      const answer = this.method(held, "at", [how === "pop" ? -1 : 0], facts);
+      this.give(cell, wants(held, (list, known) => Array.isArray(list) ? how === "pop" ? list.slice(0, -1) : list.slice(1) : this.library(how === "pop" ? "popped" : "shifted", [list], known)));
+      return answer;
+    }
+    if (!["sort", "reverse", "splice"].includes(how)) return this.refuse(`${how}, which changes a value in place`);
+    this.give(cell, this.method(held, ({ sort: "toSorted", reverse: "toReversed", splice: "toSpliced" } as Readonly<Record<string, string>>)[how]!, items, facts));
+    return silent;
+  }
+  // What a set holds and a map is asked by, which both tell apart as === does, a number that is none aside.
+  private keyed(value: unknown): void {
+    if (value instanceof Choice) { this.keyed(value.yes); this.keyed(value.no); return; }
+    if (byIdentity(value) || value instanceof Closure) this.refuse("a set or a map that tells objects apart by identity");
+  }
+  // What `new Set(…)` and `new Map(…)` make.
+  private kept(kind: "set" | "map", from: unknown, facts: Facts | undefined): unknown {
+    return this.over(from === undefined ? [] : this.iterated(from, facts), facts, (from, facts) => {
+      if (from === null) return new Kept(kind, []);
+      if (from instanceof Kept) return new Kept(kind, kind === "set" ? this.iterated(from, facts) : from.kind === "map" ? from.list : this.refuse("a map made of a set"));
+      const list = this.iterated(from, facts);
+      if (kind === "map" && this.listLike(list)) return new Kept(kind, this.library("paired", [list, this.libraryFunction("itself")], facts));
+      if (kind === "map") return !Array.isArray(list) ? this.refuse("a map made of anything but a list of pairs") : new Kept(kind, list.reduce<unknown>((list, one) => { const key = this.read(one, 0, facts); this.keyed(key); return this.library("put", [list, key, this.read(one, 1, facts)], facts); }, []));
+      if (Array.isArray(list)) { list.forEach(one => { this.keyed(one); }); return new Kept(kind, holdsSymbol(list) ? this.library("unique", [list], facts) : [...new Set(list)]); }
+      if (!this.listLike(list)) return this.refuse("a set made of anything but a list");
+      return list.schema.element !== NEVER && !PRIMITIVES.has(list.schema.element.kind) ? this.refuse("a set or a map that tells objects apart by identity") : new Kept(kind, this.library("unique", [list], facts));
+    });
+  }
+  private ofKept({ kind, list }: Kept, name: string, args: readonly unknown[], facts: Facts | undefined): unknown {
+    const [item] = args;
+    if (["has", "get"].includes(name)) this.keyed(item);
+    if (name === "has") return kind === "set" ? this.method(list, "includes", [item], facts) : this.library("named", [list, item], facts);
+    if (name === "get" && kind === "map") return this.library("got", [list, item], facts);
+    if (name === "keys" || name === "values") return kind === "set" ? list : this.library(name, [list], facts);
+    if (name === "entries" && kind === "map") return this.iterated(new Kept(kind, list), facts);
+    if (name === "forEach") return kind === "map" ? this.library("eachEntry", [list, item], facts) : (this.closureOf(item)?.node.params.length ?? 2) > 1 ? this.refuse("forEach of a set by a function that takes more than what it holds") : this.method(list, name, [item], facts);
+    return this.refuse(IN_PLACE.has(name) ? `${name}, which changes a ${kind} in place where no variable of this function holds it` : `${name} of a ${kind}`);
   }
   private changedField(object: string, key: unknown, env: Env, facts: Facts | undefined, build: (fields: Record<string, unknown>, key: string, known: Facts | undefined) => Record<string, unknown>): void {
     const cell = this.owned(object, env);
@@ -960,6 +1174,12 @@ class Reader {
       return keptOrder({ ...fields, ...Object.fromEntries(names.map(one => [one, this.either(this.compared("==", key, one, facts), facts, known => build(fields, one, known)[one], () => fields[one])])) }, fields);
     })));
   }
+  // Whether a method of a variable changes it in place: one of a list does, and \`add\` or \`delete\` of anything but a set made here is a method like any other.
+  private changedHere(cell: Cell | undefined, how: string): boolean {
+    if (cell === undefined) return false;
+    const held = (value: unknown): boolean => value instanceof Choice ? held(value.yes) || held(value.no) : value instanceof Kept || Array.isArray(value) || this.listLike(value);
+    return GROWING.has(how) || held(this.store.get(cell));
+  }
   private deleted(target: Ast, env: Env, facts: Facts | undefined): unknown {
     if (target.type !== "MemberExpression" || target.object.type !== "Identifier") return this.refuse("a field changed in place");
     const key = this.keyOf(target, env, facts);
@@ -970,7 +1190,17 @@ class Reader {
   private assigned(node: Ast, env: Env, facts: Facts | undefined): unknown {
     const target = node.type === "UpdateExpression" ? node.argument : node.left;
     const member = target.type === "MemberExpression" && target.object.type === "Identifier";
-    if (target.type !== "Identifier" && !member) return this.refuse(target.type === "MemberExpression" ? "a field of a field changed in place" : "several variables given values at once");
+    if ((target.type === "ArrayPattern" || target.type === "ObjectPattern") && node.operator === "=") {
+      const value = this.eval(node.right, env, facts), names: Env = { names: new Map(), outer: env };
+      this.bindTo(target, value, names, facts);
+      for (const name of names.names.keys()) {
+        const cell = this.cellOf(env, name) ?? this.refuse(`${name}, which is not declared in this function, given another value`);
+        this.give(cell, this.lookup(names, name));
+        this.rebound.set(cell, (this.rebound.get(cell) ?? 0) + 1);
+      }
+      return value;
+    }
+    if (target.type !== "Identifier" && !member) return this.refuse(target.type === "MemberExpression" ? "a field of a field changed in place, which something else may hold; write { ...one, field: { ...one.field, … } }" : "several variables given values at once");
     const cell = member ? this.owned(target.object.name, env) : this.cellOf(env, target.name) ?? this.refuse(`${target.name}, which is not declared in this function, given another value`);
     const key = !member ? undefined : this.keyOf(target, env, facts);
     const held = (known: Facts | undefined) => member ? this.read(this.store.get(cell), key, known) : this.store.get(cell);
@@ -984,7 +1214,7 @@ class Reader {
       return node.prefix ? after : before;
     }
     const { operator } = node, right = (known: Facts | undefined) => member ? this.standingStill(target.object.name, env, () => this.eval(node.right, env, known)) : this.eval(node.right, env, known);
-    if (operator === "=") return given(right(facts), facts);
+    if (operator === "=") { const value = right(facts); if (!member) this.own(target.name, node.right); return given(value, facts); }
     const before = held(facts);
     if (operator === "??=") return this.over(before, facts, (value, known) => value === undefined || value === null ? given(right(known), known) : value);
     if (operator === "||=") return this.branch(before, facts, () => before, known => given(right(known), known));
@@ -1032,6 +1262,8 @@ class Reader {
     if (closure === undefined) {
       if (typeof fn !== "function") return this.refuse("a call of what is no function");
       if (!args.some(holdsSymbol)) return native(() => (fn as Any)(...args));
+      const answer = this.ofNative(fn, args, facts);
+      if (answer !== undefined) return answer.answer;
       return this.refuse(`a call of ${fn.name || "a function"}, whose source is not in sight (the plugin reads the file of a helper where source({ include: […] }) names it)`);
     }
     const { node } = closure;
@@ -1046,6 +1278,65 @@ class Reader {
       if (node.body.type !== "BlockStatement") return this.eval(node.body, env, facts);
       return this.block(node.body.body, env, facts, () => undefined, {});
     } finally { [this.at, this.where] = kept; }
+  }
+  // What a function of JavaScript answers of places of the state; undefined where it is not read.
+  private ofNative(fn: unknown, args: readonly unknown[], facts: Facts | undefined): { readonly answer: unknown } | undefined {
+    const [value] = args, whole = (one: unknown) => one instanceof Place || one instanceof Computed ? one.schema.kind === "integer" : one instanceof Units || Number.isInteger(one);
+    const read = (build: (value: unknown, known: Facts | undefined) => unknown) => ({ answer: this.over(value, facts, build) });
+    const few = () => { const some = (value: unknown, known: Facts | undefined): unknown => this.over(value, known, (value, known) => value instanceof Bool && fn !== String ? this.either(value.rule, known, () => (fn as Any)(true), () => (fn as Any)(false)) : this.settled([value, ...args.slice(1)], known, given => native(() => (fn as Any)(...given) as unknown))?.answer ?? this.refuse(`${(fn as Any).name} of what the state holds, which is read where that is an enum or a whole number whose schema leaves it no more than ${VALUES} values`)); return { answer: some(value, facts) }; };
+    if (fn === Boolean) return read((value, known) => this.truth(value, known));
+    if (fn === String) return read((value, known) => this.textOf(value, known) ?? new Unwritten(this.refusal("a text written of a number the state holds, which is read where its schema leaves it a few values")));
+    if (fn === Number || WHOLE.has(fn)) return read((one, known) => whole(one) || fn === Number && (one instanceof Place || one instanceof Computed) && one.schema.kind === "number" ? one : this.ofNativeFew(fn, [one, ...args.slice(1)], known));
+    if (FINITE.has(fn)) return read((one, known) => whole(one) ? true : one instanceof Place && one.schema.kind === "number" ? this.ofNativeFew(fn, [one], known) : false);
+    if (fn === Math.abs || fn === Math.sign) return { answer: this.library(fn === Math.abs ? "abs" : "sign", [value], facts) };
+    if (fn === Array.isArray) return read(one => Array.isArray(one) || isTuple(one) || this.listLike(one) || one instanceof Characters);
+    if (fn === structuredClone && args.length === 1) return read(one => one instanceof Kept || holdsClosure(one) ? this.refuse("structuredClone of a set, a map or a function") : one);
+    if (fn === Array.from) return read((from, known) => {
+      const length = plainObject(from) && Object.hasOwn(from, "length") ? from.length : undefined;
+      if (length !== undefined && !(typeof length === "number" && length <= 10000)) return this.refuse("Array.from of a length that turns on the state");
+      const list = length === undefined ? this.spread([], from, known) : Array.from({ length });
+      return args[1] === undefined ? list : this.method(list, "map", [args[1]], known);
+    });
+    return PURE.has(fn) ? few() : undefined;
+  }
+  private ofNativeFew(fn: unknown, args: readonly unknown[], facts: Facts | undefined): unknown {
+    return this.settled(args, facts, given => native(() => (fn as Any)(...given) as unknown))?.answer ?? this.refuse(`${(fn as Any).name} of what the state holds, which is read where that is an enum or a whole number whose schema leaves it no more than ${VALUES} values`);
+  }
+  // A method of a text one side of which turns on the state.
+  private ofText(text: unknown, name: string, args: readonly unknown[], facts: Facts | undefined): unknown {
+    if (isText(text) && text instanceof Place && text.schema.kind === "enum" || typeof text === "string") {
+      const read = this.settled([text, ...args], facts, ([text, ...args]) => native(() => typeof (text as Any)[name] === "function" ? (text as Any)[name](...args) as unknown : this.thrown()));
+      if (read !== undefined) return read.answer;
+    }
+    if (typeof text === "string") return this.refuse(`${name} of a text written out, by what the state holds`);
+    if (text instanceof Place && text.schema.kind === "enum") return this.valued(text, facts, (one, known) => this.method(one, name, args, known))!.answer;
+    if (["toString", "valueOf", "normalize"].includes(name) && args.length === 0) return text;
+    if (text instanceof Computed) { if (text.schema.composed) return this.refuse(`${name} of a text put together`); text = this.placed(text, facts); }
+    const { term } = text as Place, [other] = args, transform = ({ trim: "$trim", toLowerCase: "$lowercase", toUpperCase: "$uppercase" } as Readonly<Record<string, string>>)[name];
+    if (transform !== undefined) {
+      const schema = string();
+      if (name !== "trim" || cased(text)) CASED.set(schema, cased(text) ? "" : placed(text as Place));
+      return new Place(term[transform](), schema);
+    }
+    const relation = ({ startsWith: "startsWith", endsWith: "endsWith", includes: "contains" } as Readonly<Record<string, string>>)[name];
+    if (relation === undefined) return this.refuse(`${name} of a text the state holds, for which there is no term`);
+    if (args.length !== 1) return this.refuse(`${name} from a place on`);
+    return this.over(other, facts, (other, facts) => !isText(other) || other instanceof Computed && other.schema.composed ? this.refuse(`${name} of anything but a text`) : new Bool(conditionOf({ kind: "relation", relation, subject: term, other: this.operand(other, facts) } as Rule)));
+  }
+  // Whether a regular expression that says no more than how a text begins, ends, is or what it holds, finds it.
+  private matched(expression: RegExp, text: unknown, facts: Facts | undefined): unknown {
+    if (/[gy]/.test(expression.flags)) return this.refuse("a regular expression that goes on from where it stopped (g, y)");
+    return this.over(text, facts, (text, facts) => {
+      if (!holdsSymbol(text)) return native(() => expression.test(text as string));
+      if (!isText(text)) return this.refuse("a regular expression asked of anything but a text");
+      const read = this.settled([text], facts, ([text]) => expression.test(text as string));
+      if (read !== undefined) return read.answer;
+      const { source } = expression, blank = ({ "\\S": true, "^\\s*$": false } as Readonly<Record<string, boolean>>)[source];
+      if (blank !== undefined && /^u?$/.test(expression.flags)) return this.binary(blank ? "!==" : "===", this.ofText(text, "trim", [], facts), "", facts);
+      const ways = /^u?$/.test(expression.flags) ? waysOfText(source) : undefined;
+      if (ways === undefined) return this.refuse("a regular expression that says more than how a text begins, ends, is or what it holds, for which there is no term");
+      return this.some(ways.map(({ start, end, says }) => known => start && end ? this.same(text, says, known) : says === "" ? true : this.ofText(text, start ? "startsWith" : end ? "endsWith" : "includes", [says], known)), facts);
+    });
   }
   private known({ name, names = [] }: { name: string; names?: readonly string[] }, args: readonly unknown[], facts: Facts | undefined, fn: unknown): unknown {
     const [a, b, c] = args;
@@ -1089,14 +1380,21 @@ class Reader {
     return this.over(object, facts, (object, facts) => {
       if (object === undefined || object === null) throw THROWN;
       const callback = args[0];
+      if (object instanceof Kept) return this.ofKept(object, name, args, facts);
+      if (object instanceof Set && args.some(holdsSymbol) || object instanceof Map && args.some(holdsSymbol)) return this.ofKept(this.kept(object instanceof Set ? "set" : "map", object, facts) as Kept, name, args, facts);
+      if (object instanceof RegExp && name === "test" && holdsSymbol(args[0])) return this.matched(object, args[0], facts);
+      if (object instanceof Place && ["string", "enum"].includes(object.schema.kind) || object instanceof Computed && object.schema.kind === "string" || typeof object === "string" && args.some(holdsSymbol)) return this.each(args, facts, (args, known) => this.ofText(object, name, args, known));
+      if (name === "toString" && args.length === 0 && (object instanceof Bool || (object instanceof Place || object instanceof Computed) && object.schema.kind === "integer")) return this.ofNative(String, [object], facts)!.answer;
       if (rational(object) && (symbolic(object) || args.some(holdsSymbol))) return this.reckoned(object, name, callback, facts);
       // A list nothing is put into is the empty one.
       if (this.listLike(object) && object.schema.element === NEVER) object = [];
       if (Array.isArray(object) && name === "concat" && args.some(arg => this.listLike(arg) || arg instanceof Choice) || this.listLike(object) && name === "concat") return args.reduce((list, item) => this.together(list, item, facts), object as unknown);
       if (object instanceof Computed && this.listLike(object)) object = this.placed(object, facts);
+      if (WRITTEN_OUT.has(name) && (object instanceof Place && name !== "indexOf" && object.schema.kind === "array" || Array.isArray(object) && (holdsSymbol(object) || args.some(holdsSymbol)))) return this.writtenOut(object, name, args, facts);
       if (object instanceof Place && object.schema.kind === "array") {
         const { element } = object.schema;
         // A function whose source is not seen is handed the index and the list too, and may read them.
+        if (WALKS.has(name) && ONE_BY_ONE.has(callback)) return this.method(object, name, [this.closureOver(callback), ...args.slice(1)], facts);
         if (WALKS.has(name) && this.closureOf(callback) === undefined) return this.refuse(`${name} of a list the state holds, by a function whose source is not in sight`);
         if (["map", "flatMap", "filter", "find", "findIndex", "reduce", "forEach"].includes(name)) return this.ofList(name, object, args, facts);
         if (wrapped(element)) return this.refuse("a list whose elements may be left out");
@@ -1126,6 +1424,7 @@ class Reader {
             return new Bool(rule);
           } finally { this.assumed = outer; }
         }
+        if ((name === "includes" || name === "indexOf") && args.length === 2) return PRIMITIVES.has(element.kind) ? this.library(name === "includes" ? "includesFrom" : "indexOfFrom", [object, ...args], facts) : this.refuse(`${name}, which tells objects apart by identity`);
         if (name === "includes" && args.length !== 1) return this.refuse("includes from a place on");
         if (name === "includes" && !PRIMITIVES.has(element.kind)) return this.refuse("includes, which tells objects apart by identity; write some(one => same(one, item))");
         if (name === "includes") return this.over(callback, facts, item => item === undefined || item === null || typeOf(item) !== typeOf(new Place(undefined, element)) ? false : new Bool(conditionOf({ kind: "relation", relation: "includes", subject: object.term, other: this.operand(item, facts) } as Rule)));
@@ -1136,13 +1435,20 @@ class Reader {
           const past = (index: unknown, end: number, known: Facts | undefined) => end < 0 ? this.binary(">=", index, this.binary("+", length, end, known), known) : this.binary(">=", index, end, known);
           return this.walkedWith(object, [], (kept, one, index, known) => this.branch(past(index, from, known), known, inside => to === undefined ? this.appended(kept, one, inside) : this.branch(past(index, to, inside), inside, () => kept, held => this.appended(kept, one, held)), () => kept), facts);
         }
-        if (name === "at") return this.over(callback, facts, (index, known) => typeof index === "number" && Number.isInteger(index) && index < 0 ? this.either(this.compared(">=", this.length(object), -index, known), known, inside => this.picked(object.term, object.term.$length().$minus(-index), element, inside), () => undefined) : (typeof index === "number" && Number.isInteger(index) || (index instanceof Place || index instanceof Computed) && index.schema.kind === "integer") && rangeOf(index)[0] >= 0 ? this.read(object, index, known) : this.refuse("at of an index that may be negative"));
+        if (name === "slice" && args.every(arg => this.wholeOr(arg, undefined))) return this.library("slice", [object, ...args], facts);
+        if (name === "entries") return this.library("counted", [object], facts);
+        if (name === "values") return object;
+        if (name === "at") return this.over(callback, facts, (index, known) => typeof index === "number" && Number.isInteger(index) && index < 0 ? this.either(this.compared(">=", this.length(object), -index, known), known, inside => this.picked(object.term, object.term.$length().$minus(-index), element, inside), () => undefined) : (typeof index === "number" && Number.isInteger(index) || (index instanceof Place || index instanceof Computed) && index.schema.kind === "integer") ? this.picking(object, index, known) : this.refuse("at of a place that is no whole number"));
         return this.refuse(`${name} of a list the state holds`);
       }
+      if (object instanceof Characters) return this.refuse("the characters of a text, of which only how many there are is read");
       if (symbolic(object)) return this.refuse(`${name} of ${object instanceof Place ? `a ${object.schema.kind}` : "what is computed"}`);
       if (Array.isArray(object)) {
         if (WALKS.has(name) && typeof callback !== "function" && !(callback instanceof Closure)) return symbolic(callback) ? this.refuse(`${name} by a function that turns on the state`) : this.thrown();
         const items = object.map((item, index) => (known: Facts | undefined) => this.call(callback, [item, index, object], known));
+        if (name === "at" && holdsSymbol(callback)) return this.over(callback, facts, (index, known) => !holdsSymbol(index) ? object.at(index as number) : this.wholeOr(index) ? this.picking(object, index, known) : this.refuse("at of a place that is no whole number"));
+        if (name === "slice" && args.some(holdsSymbol)) return args.every(arg => this.wholeOr(arg, undefined)) ? this.library("slice", [object, ...args], facts) : this.refuse("slice at a place that is no whole number");
+        if (ONE_BY_ONE.has(callback) && WALKS.has(name) && holdsSymbol(object)) return this.method(object, name, [this.closureOver(callback), ...args.slice(1)], facts);
         const walked = WALKS.has(name) && this.closureOf(callback) !== undefined ? this.walkedOnce(name, object, args, items, facts) : undefined;
         if (walked !== undefined) return walked.answer;
         if (name === "forEach") return items.reduce<(known: Facts | undefined) => unknown>((before, item) => known => { before(known); item(known); return undefined; }, () => undefined)(facts);
@@ -1158,6 +1464,8 @@ class Reader {
         if (name === "includes") return args.length !== 1 ? holdsSymbol(object) || holdsSymbol(callback) ? this.refuse("includes from a place on") : native(() => object.includes(callback, args[1] as number))
           : this.some(object.map(item => known => holdsSymbol(item) || holdsSymbol(callback) ? this.strictly(item, callback, known) : [item].includes(callback)), facts);
       }
+      // A function an object made here holds, which may be another on either side of a choice.
+      if (plainObject(object) && Object.hasOwn(object, name) && holdsSymbol(object[name])) return this.over(object[name], facts, (fn, known) => this.call(fn, args, known));
       const fn = (object as Any)[name];
       if (CHANGING.has(name) && !written.has(fn)) return this.refuse(`${name}, which changes a value in place`);
       if (object === Math && name === "random" || object === Date && name === "now") return this.refuse(`${name}, which answers otherwise each time`);
@@ -1170,17 +1478,49 @@ class Reader {
         return name === "entries" ? entries : entries.map(entry => entry[name === "keys" ? 0 : 1]);
       });
       if (object === Object && name === "fromEntries") return Array.isArray(callback) && callback.every(entry => Array.isArray(entry) && typeof entry[0] === "string") ? Object.fromEntries(callback) : this.refuse("fromEntries of keys computed from the state");
-      if (object === Object && name === "hasOwn") return typeof args[1] === "string" ? this.holding(callback, args[1], facts, false) : this.refuse("a key computed from the state");
+      if (object === Object && name === "hasOwn") return this.over(args[1], facts, (key, known) => typeof key === "string" ? this.holding(callback, key, known, false) : this.valued(key, known, (key, inside) => this.holding(callback, String(key), inside, false))?.answer ?? this.refuse("a key computed from the state"));
       if (object === Math && (name === "max" || name === "min") && args.some(holdsSymbol)) return args.reduce((left, right) => this.branch(this.binary(name === "max" ? ">=" : "<=", left, right, facts), facts, () => left, () => right));
       if (written.has(fn) || fn[Symbol.for("chisel.lift")] !== undefined) return this.call(fn, args, facts);
+      if (args.some(holdsSymbol) && !Array.isArray(object)) { const answer = this.ofNative(fn, args, facts); if (answer !== undefined) return answer.answer; }
       // Code whose source is not read is never run on a symbol, which it would take for a value of its own; these only move the elements about.
       if (holdsSymbol(object) && !(Array.isArray(object) && (["slice", "at", "toReversed"].includes(name) || (name === "concat" && args.every(Array.isArray))))) return this.refuse(`${name} of a list that holds values of the state`);
       const moved = (arg: unknown) => !(arg instanceof Choice || arg instanceof Unwritten || ((arg instanceof Place || arg instanceof Computed) && arg.schema.kind === "array"));
-      if (args.some(holdsSymbol) && !(name === "concat" && Array.isArray(object) && args.every(moved))) return this.refuse(`${name}, whose source is not in sight, of what the state holds`);
+      if (args.some(holdsSymbol) && !(name === "concat" && Array.isArray(object) && args.every(moved))) return this.refuse(`${name}, whose source is not in sight, of what the state holds${object === JSON ? "; two values are compared with same(a, b)" : ""}`);
       return native(() => fn.apply(object, args));
     });
   }
 
+  private each(values: readonly unknown[], facts: Facts | undefined, build: (values: readonly unknown[], known: Facts | undefined) => unknown): unknown {
+    const from = (index: number, held: readonly unknown[], known: Facts | undefined): unknown => index === values.length ? build(held, known) : this.over(values[index], known, (one, inside) => from(index + 1, [...held, one], inside));
+    return from(0, [], facts);
+  }
+  // Whether a value is a whole number, or one of `others`, on every side.
+  private wholeOr(value: unknown, ...others: readonly unknown[]): boolean { return value instanceof Choice ? this.wholeOr(value.yes, ...others) && this.wholeOr(value.no, ...others) : others.includes(value) || Number.isSafeInteger(value) || (value instanceof Place || value instanceof Computed) && value.schema.kind === "integer"; }
+  // `filter(Boolean)`: a function of JavaScript asked of each element alone.
+  private closureOver(fn: unknown): unknown { return new Closure(ONE_BY_ONE.get(fn)!, { names: new Map([["asked", fn]]) }, { file: "", line: 1, text: "", called: { at: this.at, where: this.where } }); }
+  private writtenOut(list: unknown, name: string, args: readonly unknown[], facts: Facts | undefined): unknown {
+    const [first, second] = args, params = (this.closureOf(first)?.node.params ?? []) as Ast[], more = (than: number) => params.length > than || params.some(param => param.type === "RestElement");
+    const elements = Array.isArray(list) ? list : [new Place(undefined, (list as Place).schema.element)];
+    switch (name) {
+      case "toSorted":
+        if (first === undefined && !elements.every(textual)) return this.refuse("a sort without a function that compares, which orders anything but texts as the texts they would be written as");
+        return this.library("toSorted", [list, first ?? this.libraryFunction("inOrder")], facts);
+      case "toReversed": return this.library(name, [list], facts);
+      case "findLast": case "findLastIndex": return this.library(more(1) ? `${name}At` : name, [list, first], facts);
+      case "indexOf": return this.wholeOr(second ?? 0) ? this.library("indexOfFrom", [list, first, second ?? 0], facts) : this.refuse("indexOf from a place that is no whole number");
+      case "lastIndexOf": return args.length !== 1 ? this.refuse("lastIndexOf from a place on") : this.library(name, [list, first], facts);
+      case "reduceRight": return args.length < 2 ? this.refuse("reduceRight without what it begins from") : this.library(more(2) ? "reduceRightAt" : name, [list, first, second], facts);
+      case "join": return elements.some(one => one === undefined || one === null || one instanceof Choice && maybeUndefined(one)) ? this.refuse("join of a list some of whose elements may be undefined") : this.library(name, [list, first], facts);
+      case "flat": return args.length > 0 && first !== 1 ? this.refuse("flat of more than the lists in the list") : elements.every(one => !(one instanceof Choice) && !Array.isArray(one) && !this.listLike(one)) ? list : this.library(name, [list], facts);
+      case "with": return this.wholeOr(first) ? this.library(name, [list, first, second], facts) : this.refuse("with of a place that is no whole number");
+      default: {
+        if (args.length === 0) return list;
+        if (!this.wholeOr(first) || args.length > 1 && !this.wholeOr(second)) return this.refuse(`${name} at a place that is no whole number`);
+        return args.length === 1 ? this.library("cut", [list, first], facts) : this.library("toSpliced", [list, first, second, args.slice(2)], facts);
+      }
+    }
+  }
+  private picking(list: unknown, index: unknown, facts: Facts | undefined): unknown { return rangeOf(index)[0] >= 0 ? this.read(list, index, facts) : this.library("at", [list, index], facts); }
   private thrown(): never { throw THROWN; }
   private bindTo(pattern: Ast, value: unknown, env: Env, facts: Facts | undefined): void {
     switch (pattern.type) {
@@ -1194,7 +1534,8 @@ class Reader {
       }
       case "AssignmentPattern": this.bindTo(pattern.left, this.over(value, facts, (held, known) => held === undefined ? this.eval(pattern.right, env, known) : held), env, facts); return;
       case "ArrayPattern":
-        if (!Array.isArray(value) && !(value instanceof Place && value.schema.kind === "array")) return this.refuse("something else than a list taken apart as one");
+        if (value instanceof Choice) value = this.gatheredObject(value, facts);
+        if (!Array.isArray(value) && !isTuple(value) && !(value instanceof Place && value.schema.kind === "array")) return this.refuse("something else than a list taken apart as one");
         pattern.elements.forEach((element: Ast, index: number) => { if (element !== null) this.bindTo(element, this.read(value, index, facts), env, facts); }); return;
       case "ObjectPattern": {
         const taken: string[] = [];
@@ -1243,7 +1584,7 @@ class Reader {
         if (node.kind === "var" && node.declarations.some((item: Ast) => item.init === null)) return this.refuse("a var given its value later; write let");
         // What follows an `if` is read once for each of its sides, so each reading has names of its own.
         const inner: Env = { names: new Map(), outer: env };
-        for (const item of node.declarations) { this.bindTo(item.id, item.init === null ? undefined : this.eval(item.init, inner, facts), inner, facts); }
+        for (const item of node.declarations) { this.bindTo(item.id, item.init === null ? undefined : this.eval(item.init, inner, facts), inner, facts); if (item.id.type === "Identifier") this.own(item.id.name, item.init); }
         return rest(facts, inner);
       }
       case "IfStatement": {
@@ -1280,34 +1621,40 @@ class Reader {
         if (node.await || node.left.type !== "VariableDeclaration") return this.refuse("a loop that gives its elements to anything but a variable of its own");
         // `list.entries()` hands each element with its place.
         const { right } = node, counted = right.type === "CallExpression" && right.arguments.length === 0 && right.callee.type === "MemberExpression" && !right.callee.computed && right.callee.property.name === "entries" && right.callee.object.name !== "Object";
-        const list = this.eval(counted ? right.callee.object : right, env, facts);
+        let list = this.eval(counted ? right.callee.object : right, env, facts);
+        // Each entry of a map is its key and its value.
+        const entries = list instanceof Kept && list.kind === "map" || list instanceof Map;
+        if (counted && !entries && (list instanceof Kept || list instanceof Set)) return this.refuse("the entries of a set");
+        if (entries) list = (list instanceof Map ? this.kept("map", list, facts) as Kept : list as Kept).list;
+        else list = this.over(list, facts, (list, known) => this.iterated(list, known));
         const named = (one: unknown, index: unknown, known: Facts | undefined): Env => {
           const inside: Env = { names: new Map(), outer: env };
-          this.bindTo(node.left.declarations[0].id, counted ? [index, one] : one, inside, known);
+          this.bindTo(node.left.declarations[0].id, entries ? [this.read(one, "key", known), this.read(one, "value", known)] : counted ? [index, one] : one, inside, known);
           return inside;
         };
         this.at = node;
-        return this.looped(list, counted, node.body, named, facts, rest, out);
+        return this.looped(list, counted && !entries, node.body, named, facts, rest, out);
       }
-      case "ForStatement": case "WhileStatement": {
+      case "ForInStatement": {
+        if (node.left.type !== "VariableDeclaration") return this.refuse("a loop that gives its keys to anything but a variable of its own");
+        const held = this.eval(node.right, env, facts), keys = this.method(Object, "keys", [this.over(held, facts, one => Array.isArray(one) || this.listLike(one) ? this.refuse("the places of a list as the texts for … in makes of them") : one ?? {})], facts);
+        this.at = node;
+        return this.looped(keys, false, node.body, (key, _, known) => { const inside: Env = { names: new Map(), outer: env }; this.bindTo(node.left.declarations[0].id, key, inside, known); return inside; }, facts, rest, out);
+      }
+      case "ForStatement": case "WhileStatement": case "DoWhileStatement": {
         const first: Env = { names: new Map(), outer: env };
         if (node.init?.type === "VariableDeclaration") { if (node.init.kind === "var") return this.refuse("a var in a loop; write let"); for (const item of node.init.declarations) this.bindTo(item.id, item.init === null ? undefined : this.eval(item.init, first, facts), first, facts); }
         else if (node.init) this.eval(node.init, first, facts);
         const leaves = leavesOf(node.body), onward = leaves.has("return") || leaves.has("break");
-        const turn = (names: Env, known: Facts | undefined): unknown => {
+        // What follows a loop nothing leaves is read once, with what each way through it gave the variables.
+        const past = onward ? rest : nothing;
+        const asked = (names: Env, known: Facts | undefined) => { this.turning++; try { return this.truth(this.eval(node.test, names, known), known); } finally { this.turning--; } };
+        let turns = 0;
+        const turn = (names: Env, known: Facts | undefined, started = false): unknown => {
           this.counted();
           this.at = node;
-          const test = node.test ? this.truth(this.eval(node.test, names, known), known) : true;
-          if (test === false) return rest(known);
-          if (test !== true) {
-            const over = names === first ? this.countedOver(node, first) : undefined;
-            if (over === undefined) return this.refuse("a loop whose end turns on the state; write for … of, or for (let i = 0; i < list.length; i++)");
-            const cell = this.cellOf(first, over.root), held = cell && this.store.get(cell);
-            const named = (_: unknown, index: unknown): Env => cell !== undefined && this.store.get(cell) !== held ? this.refuse(`${over.root}, which the loop over it changes`) : { names: new Map([[over.name, index]]), outer: env };
-            const list = this.eval(over.list, first, known);
-            this.at = node;
-            return this.looped(list, true, node.body, named, known, rest, out);
-          }
+          const test = node.test && !(started && node.type === "DoWhileStatement") ? asked(names, known) : true;
+          if (test === false) return past(known);
           // Each turn has variables of its own, which a function made in it keeps.
           const next = (known: Facts | undefined): unknown => {
             const own: Env = { names: new Map(), outer: env };
@@ -1315,11 +1662,24 @@ class Reader {
             if (node.update) this.eval(node.update, own, known);
             return turn(own, known);
           };
-          if (onward) return this.run([node.body], 0, names, known, next, { ...out, next, leave: known => rest(known) });
-          this.run([node.body], 0, names, known, nothing, { ...out, next: nothing });
-          return next(known);
+          const body = (known: Facts | undefined): unknown => {
+            if (onward) return this.run([node.body], 0, names, known, next, { ...out, next, leave: known => rest(known) });
+            this.run([node.body], 0, names, known, nothing, { ...out, next: nothing });
+            return next(known);
+          };
+          if (test !== true) {
+            const over = names === first ? this.countedOver(node, first) : undefined;
+            if (over === undefined) return ++turns > VALUES || test instanceof Choice ? this.refuse(`a loop whose end turns on the state; write for … of, for (let i = 0; i < list.length; i++), or one that ends within ${VALUES} turns by the bounds of the schema`) : this.branch(test, known, body, past);
+            const cell = this.cellOf(first, over.root), held = cell && this.store.get(cell);
+            const named = (_: unknown, index: unknown): Env => cell !== undefined && this.store.get(cell) !== held ? this.refuse(`${over.root}, which the loop over it changes`) : { names: new Map([[over.name, index]]), outer: env };
+            const list = this.eval(over.list, first, known);
+            this.at = node;
+            return this.looped(list, true, node.body, named, known, past, out);
+          }
+          return body(known);
         };
-        return turn(first, facts);
+        const answer = turn(first, facts, true);
+        return onward ? answer : rest(facts);
       }
       case "ExpressionStatement": this.eval(node.expression, env, facts); return rest(facts);
       default: return this.refuse(`a ${node.type}`);
@@ -1385,7 +1745,7 @@ class Reader {
   private evaluated(node: Ast, env: Env, facts: Facts | undefined): unknown {
     const read = (child: Ast, known = facts) => this.eval(child, env, known);
     switch (node.type) {
-      case "Literal": return node.regex ? this.refuse("a regular expression") : node.bigint ? BigInt(node.bigint) : node.value;
+      case "Literal": return node.regex ? new RegExp(node.regex.pattern, node.regex.flags) : node.bigint ? BigInt(node.bigint) : node.value;
       case "Identifier": return this.lookup(env, node.name);
       case "TSNonNullExpression": case "ParenthesizedExpression": case "TSAsExpression": case "TSSatisfiesExpression": case "TSInstantiationExpression": return read(node.expression);
       case "ChainExpression": return this.over(read(node.expression), facts, value => value === SKIPPED ? undefined : value);
@@ -1420,7 +1780,14 @@ class Reader {
         return this.over(object, facts, (value, known) => value === SKIPPED || ((value === undefined || value === null) && node.optional) ? SKIPPED : this.read(value, key(known), known));
       }
       case "NewExpression": {
+        // `new Map(list.map(one => [key, value]))`: the pairs are no list a model holds, so each is put into the map as it is made.
+        const [from] = node.arguments as Ast[], pairs = from?.type === "CallExpression" && from.arguments.length === 1 && from.callee.type === "MemberExpression" && !from.callee.computed && from.callee.property.name === "map" ? from : undefined;
+        if (pairs !== undefined && node.arguments.length === 1 && node.callee.type === "Identifier" && read(node.callee) === Map) {
+          const list = this.gathered(read(pairs.callee.object), facts), pair = read(pairs.arguments[0]);
+          if (!Array.isArray(list)) return this.over(list, facts, (list, known) => Array.isArray(list) ? this.kept("map", this.method(list, "map", [pair], known), known) : this.listLike(list) ? new Kept("map", this.library(this.closureOf(pair)?.node.params.length === 1 ? "paired" : "pairedAt", [list, pair], known)) : this.refuse("a map made of anything but a list"));
+        }
         const made = read(node.callee), args = node.arguments.map((arg: Ast) => read(arg)) as unknown[];
+        if (made === Set || made === Map) return args.length > 1 ? this.refuse("a set or a map made of more than one value") : this.kept(made === Set ? "set" : "map", args[0], facts);
         if (typeof made !== "function" || made === Date && args.length === 0) return this.refuse("a value made by new that is not the same each time");
         return [made, ...args].some(holdsSymbol) ? this.refuse("a value made by new of what the state holds") : native(() => Reflect.construct(made, args) as unknown);
       }
@@ -1435,12 +1802,23 @@ class Reader {
           const answer = run();
           return this.lending === undefined ? answer : this.refuse("what is changed in place later, handed to a function that may keep it");
         };
-        const args = (known: Facts | undefined) => node.arguments.flatMap((arg: Ast) => {
-          if (arg.type !== "SpreadElement") return [read(arg, known)];
-          const list = read(arg.argument, known);
-          return Array.isArray(list) ? list : this.refuse("a list of the state spread into a call");
-        });
-        if (GROWING.has(callee.property?.name) && !callee.computed && callee.object.type === "Identifier" && this.cellOf(env, callee.object.name) !== undefined) {
+        const spread = node.arguments.some((arg: Ast) => arg.type === "SpreadElement");
+        const args = (known: Facts | undefined): unknown[] => {
+          const given = !spread ? node.arguments.map((arg: Ast) => read(arg, known)) as unknown[] : this.list({ ...node, elements: node.arguments }, env, known);
+          return Array.isArray(given) ? given : this.refuse("a list of the state spread into a call");
+        };
+        // `Math.max(...list)`, and `list.push(...more)`: what is spread is a list whose length turns on the state.
+        const method = callee.type === "MemberExpression" && !callee.computed ? callee.property.name as string : undefined;
+        if (spread && (method === "max" || method === "min") && read(callee.object) === Math) {
+          const given = (node.arguments as Ast[]).map(arg => arg.type === "SpreadElement" ? this.gathered(this.list({ ...node, elements: [arg] }, env, facts), facts) : [read(arg)]), written = given.filter(Array.isArray).flat() as unknown[];
+          return given.filter(one => !Array.isArray(one)).reduce((most, list) => this.over(most, facts, (most, known) => this.over(list, known, (list, inside) => this.library(method, [list, most], inside))), written.length === 0 ? undefined : this.method(Math, method, written, facts));
+        }
+        if (spread && method === "push" && callee.object.type === "Identifier" && this.cellOf(env, callee.object.name) !== undefined && lent.length === 0) {
+          const more = this.standingStill(callee.object.name, env, () => this.list({ ...node, elements: node.arguments }, env, facts));
+          if (!Array.isArray(more)) { const cell = this.owned(callee.object.name, env); this.give(cell, this.together(this.store.get(cell), more, facts)); return new Unwritten(this.refusal("what push answers")); }
+          return this.grown(callee.object.name, method, more, env, facts);
+        }
+        if (IN_PLACE.has(callee.property?.name) && !callee.computed && callee.object.type === "Identifier" && this.changedHere(this.cellOf(env, callee.object.name), callee.property.name)) {
           if (lent.length > 0) return this.refuse("what is changed in place later, put into a list that holds it");
           return this.grown(callee.object.name, callee.property.name, this.standingStill(callee.object.name, env, () => args(facts)), env, facts);
         }
@@ -1451,7 +1829,10 @@ class Reader {
           if (typeof name !== "string") return this.refuse("a method whose name is computed from the state");
           // What a reduce begins from is handed on as what is carried, and is the answer where there is nothing to walk.
           if (name === "reduce" && lent.includes(1)) return this.refuse("what is changed in place later, handed to a reduce that may answer it");
+          if (!(Array.isArray(object) || this.listLike(object) || object === Object || object === Array || isText(object) || object instanceof Kept)) this.unsure.add(node);
           const given = args(known);
+          // A list made by the very expression is no one else's, so sorting it in place is answering it sorted.
+          if (name === "sort" || name === "reverse") { if (!freshList(callee.object) || this.unsure.has(callee.object)) return this.refuse(`${name}, which changes a list in place; write ${name === "sort" ? "toSorted" : "toReversed"}, or [...list].${name}`); return lending(() => this.method(object, name === "sort" ? "toSorted" : "toReversed", given, known)); }
           return lending(() => this.method(object, name, given, known));
         });
         return this.over(read(callee), facts, (fn, known) => fn === SKIPPED || ((fn === undefined || fn === null) && node.optional) ? SKIPPED : ((given: unknown[]) => lending(() => this.call(fn, given, known)))(args(known)));
@@ -1465,7 +1846,14 @@ class Reader {
     if (property.type === "SpreadElement") return this.cased(this.eval(property.argument, env, facts), facts, (value, known) => {
       const next = keptOrder({ ...built }, built, value);
       if (value instanceof Closure) return this.refuse("a function spread into an object");
-      for (const [key, held] of isBoolean(value) ? [] : this.entriesOf(value, known)) {
+      if (isTuple(value)) return this.refuse("a list of unlike values spread into an object");
+      for (const [key, held] of isBoolean(value) ? [] : this.entriesOf(value, known, false)) {
+        // Whether such a field is there is not known, nor asked where nothing stands in its place: what is made has it as the one it is made of does.
+        if (value instanceof Place && value.schema.shape !== undefined && MADE.has(value.schema.shape[key]) && maybeUndefined(held)) {
+          if (Object.hasOwn(built, key)) return this.refuse(`whether ${key}, which may be undefined, is there`);
+          next[key] = this.read(value, key, undefined);
+          continue;
+        }
         // A field the state is known to lack is not there to be spread.
         if (held === undefined && value instanceof Place) continue;
         if (!maybeUndefined(held) || !Object.hasOwn(built, key)) next[key] = held;
@@ -1478,19 +1866,65 @@ class Reader {
     });
     if (property.kind !== "init" || property.method) return this.refuse("a method or accessor");
     const key = property.computed ? this.eval(property.key, env, facts) : property.key.name ?? String(property.key.value);
+    if (typeof key !== "string" && holdsSymbol(key)) return this.over(key, facts, (key, known) => this.keyedBy(key, properties, from, built, env, known));
     if (typeof key !== "string") return this.refuse("a key computed from the state");
     if (key === "__proto__") return this.refuse("a key that gives an object its prototype");
     const value = this.eval(property.value, env, facts);
     return this.object(properties, from + 1, keptOrder({ ...built, [key]: value }, built), env, facts);
   }
+  // `{ ...counts, [item.kind]: 1 }`: each field the name may be holds the value where it is, or, where the object lacks one of them, an object for each name.
+  private keyedBy(key: unknown, properties: readonly Ast[], from: number, built: Record<string, unknown>, env: Env, facts: Facts | undefined): unknown {
+    const names = this.valuesOf(key), property = properties[from]!, goOn = (made: Record<string, unknown>, known: Facts | undefined) => this.object(properties, from + 1, keptOrder(made, built), env, known);
+    if (typeof key === "string") return key === "__proto__" ? this.refuse("a key that gives an object its prototype") : goOn({ ...built, [key]: this.eval(property.value, env, facts) }, facts);
+    if (names === undefined || names.includes("__proto__") || names.some(name => typeof name !== "string")) return this.refuse("a key computed from the state");
+    const value = this.eval(property.value, env, facts);
+    if (!names.every(name => Object.hasOwn(built, name as string))) return this.valued(key, facts, (name, known) => goOn({ ...built, [name as string]: value }, known))!.answer;
+    return goOn({ ...built, ...Object.fromEntries((names as string[]).map(name => [name, this.either(this.compared("==", key, name, facts), facts, () => value, () => built[name])])) }, facts);
+  }
   private list(node: Ast, env: Env, facts: Facts | undefined): unknown {
     let built: unknown = [];
     for (const element of node.elements) {
+      if (element === null) return this.refuse("a list with a hole in it");
       const value = this.eval(element.type === "SpreadElement" ? element.argument : element, env, facts);
-      built = element.type === "SpreadElement" ? this.together(built, value, facts) : this.over(built, facts, (list, known) => this.appended(list, value, known));
+      if (built instanceof Characters) return this.refuse("the characters of a text put into a list with others");
+      built = element.type === "SpreadElement" ? this.spread(built, value, facts) : this.over(built, facts, (list, known) => this.appended(list, value, known));
     }
     return built;
   }
+}
+// The functions of JavaScript that read of what a list hands them no more than the element.
+const ONE_BY_ONE = new Map<unknown, Ast>([Boolean, String, Number, Number.isInteger, Number.isSafeInteger, Number.isFinite, Array.isArray, Math.abs, Math.floor, Math.ceil, Math.round, Math.trunc].map(fn => [fn, (parseSync("one.ts", "one => asked(one)").program as Any).body[0].expression as Ast]));
+const holdsClosure = (value: unknown): boolean => value instanceof Closure || typeof value === "function" || (Array.isArray(value) ? value.some(holdsClosure) : plainObject(value) && Object.values(value).some(holdsClosure));
+// The texts a regular expression finds, where it is made of texts alone: each at the start, at the end, both or anywhere. Undefined for any other.
+function waysOfText(source: string): readonly { readonly start: boolean; readonly end: boolean; readonly says: string }[] | undefined {
+  const split = (text: string): string[] | undefined => {
+    const parts = [""];
+    let depth = 0;
+    for (let index = 0; index < text.length; index++) {
+      const one = text[index]!;
+      if (one === "\\") { parts[parts.length - 1] += one + (text[++index] ?? ""); continue; }
+      if (one === "(") depth++;
+      if (one === ")" && --depth < 0) return undefined;
+      if (one === "|" && depth === 0) parts.push(""); else parts[parts.length - 1] += one;
+    }
+    return depth === 0 ? parts : undefined;
+  };
+  const literal = (text: string): string | undefined => /^(?:[^\\^$.*+?()[\]{}|]|\\[\\^$.*+?()[\]{}|/-])*$/.test(text) ? text.replace(/\\(.)/g, "$1") : undefined;
+  const ways = split(source)?.flatMap(way => {
+    const start = way.startsWith("^"), end = /(?:^|[^\\])(?:\\\\)*\$$/.test(way), body = way.slice(start ? 1 : 0, end ? -1 : undefined);
+    const group = /^\((?:\?:)?(.*)\)$/s.exec(body), inside = group && split(group[1]!);
+    return (inside && split(body)?.length === 1 && inside.every(one => literal(one) !== undefined) ? inside : [body]).map(one => ({ start, end, says: literal(one) }));
+  });
+  return ways?.every((way): way is { start: boolean; end: boolean; says: string } => way.says !== undefined) ? ways : undefined;
+}
+// Whether an expression answers a list nothing else holds.
+function freshList(node: Ast): boolean {
+  if (["ParenthesizedExpression", "TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression"].includes(node.type)) return freshList(node.expression);
+  if (node.type === "ArrayExpression") return true;
+  if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression" || node.callee.computed) return false;
+  const { object, property } = node.callee;
+  if (object.type === "Identifier" && (object.name === "Object" && ["keys", "values", "entries"].includes(property.name) || object.name === "Array" && ["from", "of"].includes(property.name))) return true;
+  return ["map", "filter", "flatMap", "slice", "concat", "toSorted", "toReversed", "toSpliced", "with", "flat", "split"].includes(property.name) || ["sort", "reverse"].includes(property.name) && freshList(object);
 }
 const calculate = (operator: string, a: Any, b: Any): unknown => {
   switch (operator) {
@@ -1532,12 +1966,12 @@ function namesIn(pattern: Ast): readonly string[] {
 }
 // The variables of a function given another value somewhere, and of those whose value is changed in place, why it may be held by something else too.
 // `lends`: where one of them is handed to a function before it is changed again, which is well where that function only reads it.
-interface Changes { readonly names: ReadonlySet<string>; readonly shared: ReadonlyMap<string, string>; readonly lends: ReadonlySet<Ast>; readonly uses: ReadonlyMap<string, readonly Standing[]>; readonly declared: ReadonlyMap<string, readonly Standing[]> }
+interface Changes { readonly names: ReadonlySet<string>; readonly inPlace: ReadonlySet<string>; readonly shared: ReadonlyMap<string, string>; readonly lends: ReadonlySet<Ast>; readonly uses: ReadonlyMap<string, readonly Standing[]>; readonly declared: ReadonlyMap<string, readonly Standing[]> }
 interface Standing { readonly node: Ast; readonly above: readonly Ast[] }
 const changed = new WeakMap<object, Changes>();
-const NO_CHANGES: Changes = { names: new Set(), shared: new Map(), lends: new Set(), uses: new Map(), declared: new Map() };
+const NO_CHANGES: Changes = { names: new Set(), inPlace: new Set(), shared: new Map(), lends: new Set(), uses: new Map(), declared: new Map() };
 // Methods that read a list and keep nothing of it but its elements.
-const READING = new Set(["at", "every", "some", "filter", "find", "findIndex", "findLast", "findLastIndex", "map", "flatMap", "reduce", "includes", "indexOf", "slice", "concat", "join", "forEach", "entries"]);
+const READING = new Set(["at", "every", "some", "filter", "find", "findIndex", "findLast", "findLastIndex", "map", "flatMap", "reduce", "includes", "indexOf", "slice", "concat", "join", "forEach", "entries", "toSorted", "toReversed", "lastIndexOf", "reduceRight", "with", "toSpliced", "flat", "has", "get", "keys", "values"]);
 function changesOf(root: Ast | undefined, namesOnly = false): Changes {
   if (root === undefined) return NO_CHANGES;
   const known = changed.get(root);
@@ -1550,7 +1984,7 @@ function changesOf(root: Ast | undefined, namesOnly = false): Changes {
     const changedIn = (target: Ast): void => { if (target.type === "MemberExpression" && target.object.type === "Identifier") { names.add(target.object.name); note(inPlace, target.object.name, at); } else for (const name of namesIn(target)) names.add(name); };
     if (node.type === "AssignmentExpression") changedIn(node.left);
     if (node.type === "UpdateExpression" || node.type === "UnaryExpression" && node.operator === "delete") changedIn(node.argument);
-    if (node.type === "CallExpression" && node.callee.type === "MemberExpression" && !node.callee.computed && GROWING.has(node.callee.property.name)) changedIn(node.callee);
+    if (node.type === "CallExpression" && node.callee.type === "MemberExpression" && !node.callee.computed && IN_PLACE.has(node.callee.property.name)) changedIn(node.callee);
     if (node.type === "VariableDeclarator") for (const name of namesIn(node.id)) note(declared, name, at);
     if (isFunction(node)) { for (const param of node.params) for (const name of namesIn(param)) note(declared, name, at); if (node.id) note(declared, node.id.name, at); }
     if (node.type === "Identifier" && !(parent?.type === "MemberExpression" && parent.property === node && !parent.computed) && !(parent?.type === "Property" && parent.key === node && !parent.computed && !parent.shorthand)) note(uses, node.name, at);
@@ -1559,7 +1993,7 @@ function changesOf(root: Ast | undefined, namesOnly = false): Changes {
   visit(root, []);
   const shared = new Map<string, string>();
   if (!namesOnly) for (const [name, changes] of inPlace) { const why = sharedBy(name, changes, uses.get(name) ?? [], declared.get(name) ?? [], lends); if (why !== undefined) shared.set(name, why); }
-  const made = { names, shared, lends, uses, declared };
+  const made = { names, inPlace: new Set(inPlace.keys()), shared, lends, uses, declared };
   if (!namesOnly) changed.set(root, made);
   return made;
 }
@@ -1570,7 +2004,7 @@ function readAt({ node, above }: Standing): boolean | { readonly method: string;
   if (parent.type === "MemberExpression" && parent.object === node) {
     if (!(over?.type === "CallExpression" && over.callee === parent)) return true;
     const method = parent.computed ? undefined : parent.property.name as string;
-    if (GROWING.has(method!)) return true;
+    if (IN_PLACE.has(method!)) return true;
     return method !== undefined && READING.has(method) && (over.arguments as Ast[]).every(arg => !isFunction(arg) || arg.params.length <= (method === "reduce" ? 3 : 2) && arg.params.every((param: Ast) => param.type !== "RestElement")) ? { method, call: over } : false;
   }
   return parent.type === "SpreadElement" || parent.type === "VariableDeclarator" && parent.init === node && parent.id.type !== "Identifier" || parent.type === "ForOfStatement" && parent.right === node;
@@ -1586,7 +2020,7 @@ function readsOnly(fn: Ast, index: number, root: Ast | undefined): string | unde
 }
 // The value a variable holds is its own while it was made for it (`[]`, `{ … }`) and nothing else was handed it before the last time it is changed.
 function sharedBy(name: string, changes: readonly Standing[], uses: readonly Standing[], declared: readonly Standing[], lends: Set<Ast>): string | undefined {
-  const fresh = (value: Ast | null): boolean => value !== null && (["ArrayExpression", "ObjectExpression"].includes(value.type) || ["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "ParenthesizedExpression"].includes(value.type) && fresh(value.expression));
+  const fresh = (value: Ast | null): boolean => value !== null && (["ArrayExpression", "ObjectExpression"].includes(value.type) || ["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "ParenthesizedExpression"].includes(value.type) && fresh(value.expression) || freshList(value) || value.type === "NewExpression" && value.callee.type === "Identifier" && ["Set", "Map"].includes(value.callee.name));
   const [at, ...more] = declared;
   if (at === undefined || more.length > 0) return more.length > 0 ? "where another variable has the same name" : "though it is not made in this function";
   if (at.node.type !== "VariableDeclarator" || at.node.id.type !== "Identifier" || !fresh(at.node.init)) return "though it is not made here as a list or an object of its own (`[]`, `{ … }`)";
@@ -1619,11 +2053,13 @@ const ABSENT = { kind: "absent" }, NEVER = { kind: "never" };
 function schemaOf(value: unknown, refuse: (what: string) => never): Any {
   if (value === undefined) return ABSENT;
   if (value instanceof Choice) return joined(schemaOf(value.yes, refuse), schemaOf(value.no, refuse), refuse);
-  if (value instanceof Computed && value.schema.composed) return refuse("a text put together in a walk, which a rule compares in NFC and JavaScript as it is");
-  if (value instanceof Place || value instanceof Computed) return bare(value.schema);
+  if (cased(value) || value instanceof Computed && value.schema.composed) return refuse("a text put together in a walk, which a rule compares in NFC and JavaScript as it is");
+  if (value instanceof Computed && value.schema.kind === "string") return plainly(string());
+  if (value instanceof Computed && value.schema.kind === "integer") return ranged(rangeOf(value));
+  if (value instanceof Place || value instanceof Computed) return tight(value.schema);
   if (isBoolean(value)) return boolean();
   if (typeof value === "string") return value === value.normalize("NFC") ? literal(value) : refuse("a text that is not in NFC");
-  if (typeof value === "number") return !Number.isFinite(value) ? refuse(`${value} carried in a walk`) : Number.isSafeInteger(value) ? int() : number();
+  if (typeof value === "number") return !Number.isFinite(value) ? refuse(`${value} carried in a walk`) : Number.isSafeInteger(value) ? ranged([value, value]) : number();
   if (typeof value === "bigint") return int64();
   if (isDecimal(value)) return decimal();
   if (isRational(value)) return rationals();
@@ -1631,6 +2067,7 @@ function schemaOf(value: unknown, refuse: (what: string) => never): Any {
   if (plainObject(value) && Object.getPrototypeOf(value) === Object.prototype) return mixed(object(Object.fromEntries(Object.entries(value).map(([key, held]) => { const schema = schemaOf(held, refuse); return [key, key.startsWith("$") ? refuse(`a field named ${key} in what is worked out from a list`) : schema === ABSENT ? refuse("a field written as undefined in what is worked out from a list") : schema]; })) as Any), UNORDERED.has(value));
   return refuse("a value computed from a list, of a kind that is not read");
 }
+const plainly = (schema: Any): Any => { PLAIN.add(schema); return schema; };
 const listOf = (element: Any, refuse: (what: string) => never): Any => element === ABSENT || wrapped(element) ? refuse("a list whose elements may be left out") : holdsNever(element) ? { kind: "array", element } : array(element);
 // The optional fields of an object made in the source: written as undefined and left out read alike in a list worked out, and not where the source asks which fields there are.
 const MADE = new WeakSet<object>();
@@ -1650,15 +2087,22 @@ const identities = new WeakMap<object, number>();
 let identified = 0;
 const holdsNever = (schema: Any): boolean => schema === NEVER || schema.kind === "array" && holdsNever(schema.element) || schema.kind === "optional" && holdsNever(schema.schema)
   || schema.kind === "object" && Object.values(schema.shape).some(holdsNever) || schema.kind === "variants" && Object.values(schema.variants).some(holdsNever);
+// The whole numbers an expression may come to, which is what the reader knows of it: no schema it writes is held to them, so a list or a sum is what it is when they are passed.
+const TIGHT = new WeakSet<object>();
+const ranged = ([low, high]: Range): Any => { if (low <= -SAFE && high >= SAFE) return int(); const schema = int().min(Math.max(low, -SAFE)).max(Math.min(high, SAFE)); TIGHT.add(schema); return schema; };
+const tight = (schema: Any): Any => bare(schema, held => ranged(held.kind === "literal" ? [held.value, held.value] : rangeOf(new Place(undefined, held))));
+const holdsTight = (schema: Any): boolean => TIGHT.has(schema) || [schema.schema, schema.element, schema.value, ...Object.values(schema.shape ?? {}), ...Object.values(schema.variants ?? {})].some(part => typeof part === "object" && part !== null && "kind" in part && holdsTight(part));
+const PLACE = "#place";
+const isTuple = (value: unknown): boolean => value instanceof Place ? value.schema.kind === "object" && Object.hasOwn(value.schema.shape, `${PLACE}0`) : plainObject(value) && Object.hasOwn(value, `${PLACE}0`);
 // Without what bounds it: an accumulator may pass what the list it began from was held to.
-function bare(schema: Any): Any {
+function bare(schema: Any, whole: (schema: Any) => Any = () => int()): Any {
   switch (schema.kind) {
-    case "integer": return int();
+    case "integer": return whole(schema);
     case "number": return number();
-    case "string": return string();
+    case "string": return PLAIN.has(schema) ? schema : string();
     case "enum": return enumOf(schema.values);
-    case "optional": return optional(bare(schema.schema), MADE.has(schema));
-    case "literal": return typeof schema.value === "string" ? schema : typeof schema.value === "boolean" ? boolean() : typeof schema.value === "number" ? Number.isSafeInteger(schema.value) ? int() : number() : schema;
+    case "optional": return optional(bare(schema.schema, whole), MADE.has(schema));
+    case "literal": return typeof schema.value === "string" ? schema : typeof schema.value === "boolean" ? boolean() : typeof schema.value === "number" ? Number.isSafeInteger(schema.value) ? whole(schema) : number() : schema;
     case "decimal": return decimal(schema.scale);
     case "int64": return int64();
     case "rational": return rationals();
@@ -1668,10 +2112,10 @@ function bare(schema: Any): Any {
     case "time": return time();
     case "datetime": return datetime();
     case "jsDate": return jsDate();
-    case "record": return schema.value === undefined ? schema : record(bare(schema.value));
-    case "array": return holdsNever(schema.element) ? { kind: "array", element: schema.element } : array(bare(schema.element));
-    case "object": return mixed(object(Object.fromEntries(Object.entries(schema.shape).map(([key, held]) => [key, bare(held)])) as Any), MIXED.has(schema));
-    case "variants": return mixed(variants(schema.discriminant, Object.fromEntries(Object.entries(schema.variants).map(([tag, held]) => [tag, bare(held)])) as Any), MIXED.has(schema));
+    case "record": return schema.value === undefined ? schema : record(bare(schema.value, whole));
+    case "array": return holdsNever(schema.element) ? { kind: "array", element: schema.element } : array(bare(schema.element, whole));
+    case "object": return mixed(object(Object.fromEntries(Object.entries(schema.shape).map(([key, held]) => [key, bare(held, whole)])) as Any), MIXED.has(schema));
+    case "variants": return mixed(variants(schema.discriminant, Object.fromEntries(Object.entries(schema.variants).map(([tag, held]) => [tag, bare(held, whole)])) as Any), MIXED.has(schema));
     default: return schema;
   }
 }
@@ -1712,7 +2156,9 @@ const shapeKey = (schema: Any): string => {
     // In the order they stand in, which the source may ask for.
     case "object": if (schema.shape !== undefined) return `${MIXED.has(schema) ? "~" : ""}{${Object.keys(schema.shape).map(key => `${JSON.stringify(key)}:${shapeKey(schema.shape[key])}`).join()}}`;
     case "variants": return `${MIXED.has(schema) ? "~" : ""}${schema.discriminant}|${Object.keys(schema.variants).sort().map(tag => `${JSON.stringify(tag)}${shapeKey(schema.variants[tag])}`).join("|")}`;
-    case "integer": case "number": case "string": case "boolean": return schema.kind;
+    case "string": return PLAIN.has(schema) ? "plain" : "string";
+    case "integer": return TIGHT.has(schema) ? `integer ${rangeOf(new Place(undefined, schema)).join("..")}` : "integer";
+    case "number": case "boolean": return schema.kind;
     // Any other kind is one with itself alone: two of them may hold different values.
     default: { let id = identities.get(schema); if (id === undefined) identities.set(schema, id = ++identified); return `${schema.kind} ${id}`; }
   }
@@ -1728,7 +2174,8 @@ function joined(a: Any, b: Any, refuse: (what: string) => never): Any {
   const texts = (schema: Any): string[] | undefined => schema.kind === "enum" ? schema.values : schema.kind === "literal" && typeof schema.value === "string" ? [schema.value] : undefined;
   const [left, right] = [texts(a), texts(b)];
   if (left !== undefined && right !== undefined) return enumOf([...new Set([...left, ...right])] as Any);
-  if ([a, b].every(one => one.kind === "string" || texts(one) !== undefined)) return string();
+  if ([a, b].every(one => one.kind === "string" || texts(one) !== undefined)) return [a, b].every(one => PLAIN.has(one) || texts(one)?.every(ascii)) ? plainly(string()) : string();
+  if (a.kind === "integer" && b.kind === "integer") { const [[low, high], [from, to]] = [a, b].map(one => rangeOf(new Place(undefined, one))) as [Range, Range]; return ranged([Math.min(low, from), Math.max(high, to)]); }
   if (NUMBERS.has(a.kind) && NUMBERS.has(b.kind)) return number();
   if (a.kind === "array" && b.kind === "array") return listOf(joined(a.element, b.element, refuse), refuse);
   if (a.kind === "object" && b.kind === "object") return mixed(object(Object.fromEntries([...new Set([...Object.keys(a.shape), ...Object.keys(b.shape)])].map(key => [key, a.shape[key] === undefined ? lacked(b.shape[key]) : b.shape[key] === undefined ? lacked(a.shape[key]) : joined(a.shape[key], b.shape[key], refuse)])) as Any), MIXED.has(a) || MIXED.has(b) || !ordered(a.shape, b.shape));
@@ -1751,7 +2198,7 @@ function joined(a: Any, b: Any, refuse: (what: string) => never): Any {
   return refuse(`a value that is ${a.kind === "array" ? "a list" : `a ${a.kind}`} on one side and a ${b.kind} on the other`);
 }
 // The elements of a list no one is put into.
-const settledLists = (schema: Any): Any => !holdsNever(schema) ? schema : schema === NEVER ? literal("never") : schema.kind === "array" ? array(settledLists(schema.element)) : schema.kind === "optional" ? optional(settledLists(schema.schema), false)
+const settledLists = (schema: Any): Any => !holdsNever(schema) && !holdsTight(schema) ? schema : TIGHT.has(schema) ? int() : schema === NEVER ? literal("never") : schema.kind === "array" ? array(settledLists(schema.element)) : schema.kind === "optional" ? optional(settledLists(schema.schema), false)
   : schema.kind === "object" ? object(Object.fromEntries(Object.entries(schema.shape).map(([key, held]) => [key, settledLists(held)])) as Any)
   : schema.kind === "variants" ? variants(schema.discriminant, Object.fromEntries(Object.entries(schema.variants).map(([tag, held]) => [tag, settledLists(held)])) as Any) : schema;
 
