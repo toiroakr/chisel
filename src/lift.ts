@@ -182,6 +182,9 @@ const rational = (value: unknown): boolean => value instanceof Place || value in
 const symbolic = (value: unknown): boolean => value instanceof Place || value instanceof Bool || value instanceof Computed || value instanceof Choice || value instanceof Performed || value instanceof Unwritten || value instanceof Numerator || value instanceof Characters;
 // A Set or a Map made in the source: an object holding its elements in the order they were put in (`lift-library.ts`).
 const SET = "#set", MAP = "#map";
+// The names of those and of the places of a tuple: what a source or a state holds under one of them would be taken for what is made here.
+const RESERVED = /^#(?:set|map|place\d+)$/;
+const reserved = (value: unknown): boolean => typeof value === "object" && value !== null && Object.keys(value).some(key => RESERVED.test(key));
 const collectionOf = (value: unknown): typeof SET | typeof MAP | undefined => {
   const held = value instanceof Place ? value.schema.shape as object | undefined : typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype ? value : undefined;
   return held === undefined ? undefined : Object.hasOwn(held, SET) ? SET : Object.hasOwn(held, MAP) ? MAP : undefined;
@@ -1097,7 +1100,7 @@ class Reader {
     for (let at = env; at !== undefined; at = at.outer) {
       if (at.names.has(name)) { const held = at.names.get(name); return held instanceof Cell ? this.store.get(held) : held; }
       if (at.declared?.has(name)) return this.refuse(`${name}, read by a function written before it is given its value`);
-      if (at.scope !== undefined && Object.hasOwn(at.scope, name)) return at.scope[name];
+      if (at.scope !== undefined && Object.hasOwn(at.scope, name)) { const held = at.scope[name]; return reserved(held) ? this.refuse(`${name}, which has a field the reader gives to what it makes`) : held; }
     }
     if (name === "undefined") return undefined;
     if (name in globalThis) return (globalThis as Any)[name];
@@ -1364,9 +1367,15 @@ class Reader {
     const [low, high] = rangeOf(a), [from, to] = rangeOf(b);
     return operator === "<" ? high < from ? true : low >= to ? false : undefined : high <= from ? true : low > to ? false : undefined;
   }
+  // Whether the source asks for `Object.groupBy`, whose answer inherits nothing where what `lift-library.ts` makes does.
+  private grouping = false;
   private ofMath(name: string, args: readonly unknown[], facts: Facts | undefined): unknown {
     const [value] = args;
-    if (["max", "min"].includes(name)) return args.reduce((left, right) => this.branch(this.binary(name === "max" ? ">=" : "<=", left, right, facts), facts, () => left, () => right));
+    if (name === "max" || name === "min") {
+      // JavaScript turns anything else into a number first, or answers NaN.
+      for (const one of args) this.over(one, facts, one => (holdsSymbol(one) ? NUMBERS.has(kindIn(one) ?? "") : typeof one === "number" && !Number.isNaN(one)) ? one : this.refuse(`${name} of something else than a number`));
+      return args.reduce((left, right) => this.branch(this.binary(name === "max" ? ">=" : "<=", left, right, facts), facts, () => left, () => right));
+    }
     return this.over(value, facts, (value, facts) => {
       if (!holdsSymbol(value)) return native(() => (Math as Any)[name](value) as unknown);
       if (!NUMBERS.has(kindIn(value) ?? "")) return this.refuse(`${name} of something else than a number`);
@@ -1440,7 +1449,7 @@ class Reader {
   // `key in object` and `Object.hasOwn`, by a key that may turn on the state.
   private keyed(object: unknown, key: unknown, facts: Facts | undefined, inherited: boolean): unknown {
     return this.over(object, facts, (object, facts) => {
-      if (inherited && typeof key === "string" && INHERITED.includes(key) && !(object instanceof Closure) && typeof object === "object" && object !== null && !textual(object)) return true;
+      if (inherited && typeof key === "string" && INHERITED.includes(key) && !(object instanceof Closure) && typeof object === "object" && object !== null && !textual(object)) return this.grouping ? this.refuse("whether a name every object answers to is in an object, beside Object.groupBy, whose answer has none of them") : true;
       if (recordLike(object)) { if (inherited) this.uninherited(key, facts); return this.hasEntry(object, key, facts); }
       if (typeof key === "string") return this.holding(object, key, facts, inherited);
       if (key instanceof Place && key.schema.kind === "enum" && key.schema.values.length <= NAMED) return this.eachOf(key, facts, (one, known) => this.holding(object, one, known, inherited));
@@ -1499,8 +1508,8 @@ class Reader {
       const [left, right] = [whose(a), whose(b)];
       if (left === undefined || right === undefined) return this.refuse(`${name} of a decimal with any number of digits, which decimal.js rounds`);
       const scale = operator === "multiply" ? left + right : Math.max(left, right), answer = new Computed(this.written(() => arithmetic(operator, this.emit(a) as Any, this.emit(b) as Any)), { kind: "decimal", scale });
-      // decimal.js keeps twenty digits of an answer, which is all of them below this.
-      const room = 20 - scale;
+      // decimal.js keeps as many digits of an answer as it is set to, twenty unless a program says otherwise, which is all of them below this.
+      const room = (Decimal as unknown as { readonly precision: number }).precision - scale;
       if (room <= 0) return this.refuse(`${name} of decimals with more digits than decimal.js keeps`);
       const term = this.placed(answer, facts).term, most = new Decimal(10).pow(room), past = or(compare(">=", term, most), compare("<=", term, most.negated()));
       if (decide(past, facts) !== false) this.assumes(facts, past);
@@ -1692,6 +1701,7 @@ class Reader {
       if (object instanceof RegExp && (name === "test" || name === "exec") && args.some(holdsSymbol)) return name === "test" ? this.matching(object, callback, facts) : this.refuse("exec; write test where only whether it matches is asked");
       if (object === Math && args.some(one => one instanceof Spread)) {
         if (name !== "max" && name !== "min") return this.refuse("a list of the state spread into a call");
+        for (const one of args) if (one instanceof Spread) this.over(one.list, facts, list => this.listLike(list) && (list.schema.element === NEVER || NUMBERS.has(list.schema.element.kind)) ? list : this.refuse(`${name} of something else than numbers`));
         const bound = name === "max" ? "largest" : "smallest", others = args.filter(one => !(one instanceof Spread)), first = others.length > 0 ? this.ofMath(name, others, facts) : undefined;
         return (args.filter(one => one instanceof Spread) as Spread[]).reduce<unknown>((most, { list }) => most === undefined ? this.library(name === "max" ? "greatest" : "least", [list], facts) : this.over(most, facts, (most, known) => this.library(bound, [most, list], known)), first);
       }
@@ -1709,13 +1719,14 @@ class Reader {
         if (!holdsSymbol(one)) return native(() => (Number as Any)[name](one) as unknown);
         if (!NUMBERS.has(kind ?? "")) return this.refuse(`${name} of something else than a number`);
         if (name === "isInteger") return whole(one) ? true : this.applied("isInteger", [one], boolean(), facts);
-        return name === "isNaN" ? false : name === "isFinite" ? true : name === "isSafeInteger" && one instanceof Place && whole(one) ? true : this.refuse(`${name}, whose source is not in sight, of what the state holds`);
+        const finite = one instanceof Place && (parsedPlace(one) || whole(one)) || whole(one) && rangeOf(one).every(end => Math.abs(end) < SAFE);
+        return finite && name === "isNaN" ? false : finite && name === "isFinite" ? true : name === "isSafeInteger" && one instanceof Place && whole(one) ? true : this.refuse(`${name}, whose source is not in sight, of what the state holds`);
       });
       if (NUMBERS.has(kindIn(object) ?? "") && name === "toString" && args.length === 0) return this.textOf(object, facts);
       if (NUMBERS.has(kindIn(object) ?? "") && name === "toFixed" && args.length === 1) return this.toFixed(object, callback, facts);
       if (object === Array && (name === "isArray" || name === "from") && args.some(holdsSymbol)) {
         if (name === "isArray") return this.over(callback, facts, one => Array.isArray(one) || this.listLike(one) || isTuple(one) || one instanceof Characters);
-        const list = this.over(this.elementsOf(callback, facts), facts, (one, known) => textual(one) || isTuple(one) ? this.iterated(one, known) : one), length = plainObject(list) ? (list as Any).length as unknown : undefined, made = typeof length === "number" ? Array.from({ length }, () => undefined) : list;
+        const list = this.over(this.elementsOf(callback, facts), facts, (one, known) => textual(one) || isTuple(one) ? this.iterated(one, known) : one), length = plainObject(list) ? (list as Any).length as unknown : undefined, made = typeof length === "number" ? Object.keys(list as object).length > 1 ? this.refuse("Array.from of an object with more than a length") : Array.from({ length }, () => undefined) : list;
         return this.over(made, facts, (made, facts) => made instanceof Characters && args[1] === undefined ? made : !Array.isArray(made) && !this.listLike(made) ? this.refuse("Array.from of something else than a list") : args[1] === undefined ? made : this.method(made, "map", [args[1]], facts));
       }
       if ((Array.isArray(object) && (args.some(holdsSymbol) || holdsSymbol(object)) || this.listLike(object)) && !(this.listLike(object) && object.schema.element === NEVER)) { const answer = this.writtenOut(object, name, args, facts); if (answer !== undefined) return answer.answer; }
@@ -1817,7 +1828,7 @@ class Reader {
         const entries = list.map((entry): [unknown, unknown] => [this.read(entry, 0, facts), this.read(entry, 1, facts)]);
         return entries.every(([key]) => typeof key === "string") ? Object.fromEntries(entries as [string, unknown][]) : entries.reduce<unknown>((made, [key, value]) => this.over(made, facts, (made, known) => this.put(made, key, value, known)), {});
       });
-      if (object === Object && name === "groupBy" && args.some(holdsSymbol)) return this.library("grouped", [this.elementsOf(callback, facts), args[1]], facts);
+      if (object === Object && name === "groupBy" && args.some(holdsSymbol)) { this.grouping = true; return this.library("grouped", [this.elementsOf(callback, facts), args[1]], facts); }
       if (object === Object && name === "hasOwn") return this.over(args[1], facts, (key, known) => this.keyed(callback, key, known, false));
       if (written.has(fn) || fn[Symbol.for("chisel.lift")] !== undefined) return this.call(fn, args, facts);
       // Code whose source is not read is never run on a symbol, which it would take for a value of its own; these only move the elements about.
@@ -2085,7 +2096,7 @@ class Reader {
   private evaluated(node: Ast, env: Env, facts: Facts | undefined): unknown {
     const read = (child: Ast, known = facts) => this.eval(child, env, known);
     switch (node.type) {
-      case "Literal": return node.regex ? new RegExp(node.regex.pattern, node.regex.flags) : node.bigint ? BigInt(node.bigint) : node.value;
+      case "Literal": return typeof node.value === "string" && RESERVED.test(node.value) ? this.refuse(`the name ${node.value}, which the reader gives to what it makes`) : node.regex ? new RegExp(node.regex.pattern, node.regex.flags) : node.bigint ? BigInt(node.bigint) : node.value;
       case "Identifier": return this.lookup(env, node.name);
       case "TSNonNullExpression": case "ParenthesizedExpression": case "TSAsExpression": case "TSSatisfiesExpression": case "TSInstantiationExpression": return read(node.expression);
       case "ChainExpression": return this.over(read(node.expression), facts, value => value === SKIPPED ? undefined : value);
@@ -2121,6 +2132,7 @@ class Reader {
       }
       case "NewExpression": {
         const made = read(node.callee);
+        if (["Set", "Map"].includes(node.callee.name) && made !== (globalThis as Any)[node.callee.name]) return this.refuse(`a class of the program named ${node.callee.name as string}`);
         if (made === Set || made === Map) this.consumes(node.arguments[0]);
         const args = node.arguments.map((arg: Ast) => read(arg)) as unknown[];
         if ((made === Set || made === Map) && args.length <= 1) return this.collected(made, args[0], facts);
@@ -2131,6 +2143,7 @@ class Reader {
       case "AssignmentExpression": case "UpdateExpression": return this.assigned(node, env, facts);
       case "CallExpression": {
         const { callee } = node;
+        if (callee.name === "structuredClone" && read(callee) !== structuredClone) return this.refuse("a function of the program named structuredClone");
         // The arguments whose owner changes them later, by their places.
         const lent = (node.arguments as Ast[]).flatMap((arg, index) => arg.type === "Identifier" && (this.changes().lends.has(arg) || this.lentTo(env, arg.name)) ? [index] : []);
         if (lent.length > 0 && node.arguments.some((arg: Ast) => arg.type === "SpreadElement")) return this.refuse("a list spread into a call beside what is changed in place later");
@@ -2211,6 +2224,7 @@ class Reader {
     if (key instanceof Choice) return this.over(key, facts, (key, known) => this.object(properties, from, written, env, known, key));
     if (!recordLike(written) && Object.keys(built).length > 0 && this.numeral(key) !== undefined) return this.spelled(key, facts, (key, known) => this.object(properties, from, written, env, known, key));
     if (key === "__proto__") return this.refuse("a key that gives an object its prototype");
+    if (typeof key === "string" && RESERVED.test(key) && this.where.file !== WRITTEN_OUT) return this.refuse(`a field named ${key}, which the reader gives to what it makes`);
     const value = this.eval(property.value, env, facts);
     if (recordLike(written)) return this.over(this.put(written, key, value, facts), facts, (next, known) => this.object(properties, from + 1, next, env, known));
     if (key instanceof Place && key.schema.kind === "enum" && key.schema.values.length <= NAMED && Object.keys(built).length > 0) {
@@ -2681,6 +2695,7 @@ function lifted<State, Command, Event>(specification: MachineSpecification<State
   if (laws === undefined || functions === undefined) throw new SpecificationError("terms takes a specification written with @toiroakr/chisel/plain");
   const readers: [string, Reader][] = [["update", updating]], kinds = [machine.state, machine.command].flatMap(schema => [...partsOf(schema)]).filter(schema => schema.kind === "object" || schema.kind === "variants");
   updating.kinds = kinds;
+  for (const { shape } of kinds) for (const key of Object.keys(shape ?? {})) if (RESERVED.test(key)) throw new Unread(`terms does not read a state or a command with a field named ${key}, which it gives to what it makes`);
   const sourced = (what: string, fn: unknown, by: Reader) => by.closureOf(fn) ?? (() => { throw new Unread(`The source of ${what} is not in sight: write it as a function (\`${what.split(" ").at(-1)}: state => …\`, not as a method \`${what.split(" ").at(-1)}(state) { … }\`), in a file the plugin of @toiroakr/chisel/source reads`); })();
   const answering = (by: Reader, fn: unknown, args: readonly unknown[], facts?: Facts, writes = false): unknown => { const answer = attempt(() => writes ? by.stepOf(by.call(fn, args, facts)) : by.call(fn, args, facts)); return answer === THROWN ? by.refuse("a function that answers nothing but an error") : answer; };
   const update = answering(updating, sourced("update", functions.update, updating), [updating.place(termOf("state"), machine.state), updating.place(termOf("command"), machine.command)], undefined, true);

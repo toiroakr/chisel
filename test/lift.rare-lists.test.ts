@@ -124,7 +124,7 @@ it.each<[string, "read" | "refused"]>([
   ["const [a, b] = s.k; return a === 'a' && b === 'b';", "read"],
   ["const [a] = s.text; return a === 'x';", "refused"],
   ["return Math.max(...s.ids, 2) === 3 && Math.min(...s.ids) === 1;", "read"],
-  ["return Math.max(...s.k) > 0;", "read"],
+  ["return Math.max(...s.k) > 0;", "refused"],
   ["return [...s.n].length === 0;", "read"],
   ["return [...(s.n > 3 ? s.ids : undefined)].length === 3;", "read"],
   ["return [...s.o].length === 0;", "read"],
@@ -194,15 +194,36 @@ it.each<[string, "read" | "refused"]>([
   ["return s.ids.toSorted((a, b) => b - a).join() === '3,2,1';", "read"],
   ["return s.ids.toSorted().join() === '1,2,3';", "refused"],
   ["return s.ids.join('') === '123';", "read"],
+  ["return !('constructor' in Object.groupBy([s.n], () => 'x'));", "refused"],
+  ["return !('constructor' in Object.groupBy(s.ids, () => 'x'));", "refused"],
+  ["return ({ '#set': [s.n] }).size === 1;", "refused"],
+  ["return ({ ['#map']: [s.n] }).size === 1;", "refused"],
+  ["return Array.isArray({ '#place0': s.n });", "refused"],
+  ["return Math.max(s.n, undefined) === undefined;", "refused"],
+  ["return Math.min(undefined, s.n) === undefined;", "refused"],
+  ["return Math.max(...s.tags) === 3;", "refused"],
+  ["return Math.max(s.text) === 1;", "refused"],
+  ["return Math.max(...s.ids, s.n) === 4;", "read"],
+  ["return Number.isFinite(s.n ** 1024);", "refused"],
+  ["return Number.isNaN(s.n ** 1024 - s.n ** 1024);", "refused"],
+  ["return Number.isFinite(s.n) && !Number.isNaN(s.m);", "read"],
+  ["return Array.from({ length: 1, 0: s.n })[0] === 4;", "refused"],
+  ["const all = [...s.ids]; const structuredClone = x => x; const l = structuredClone(all); l.push(7); return all.length === l.length;", "refused"],
+  ["const all = [...s.ids]; const l = structuredClone(all); l.push(7); return all.length + 1 === l.length;", "read"],
 ])("answers as the function does where no draw comes: %s", (body, how) => {
   const law = written(`s => { if (!s.text.endsWith('x'.repeat(30))) return true; ${body} }`) as (state: unknown) => boolean;
   const plain = specify(machine("rare", { state: State, command: c.object({}), initial: [start], update: written("state => ({ state })") }), { invariants: { law } });
   if (how === "refused") { expect(() => terms(plain)).toThrow(Unread); return; }
   const { specification, assumes } = terms(plain);
+  let compared = 0;
   for (const state of RARE) {
     const answer = asked(() => law(state));
     // An assumption fails wherever the function throws, and is read as the function answers wherever all of them hold.
     if (answer === "throws") expect(assumes.every(one => checks(one.holds, state)), JSON.stringify(state)).toBe(false);
-    else if (assumes.every(one => checks(one.holds, state))) expect(checks(specification.invariants[0]!.holds, state), JSON.stringify(state)).toBe(answer);
+    else if (!assumes.every(one => checks(one.holds, state))) continue;
+    else expect(checks(specification.invariants[0]!.holds, state), JSON.stringify(state)).toBe(answer);
+    compared++;
   }
+  // An assumption that held nowhere would leave what was read compared with nothing.
+  expect(compared).toBeGreaterThan(0);
 });

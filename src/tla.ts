@@ -1113,7 +1113,8 @@ export class Compiler {
     for (const [key, table] of this.tables) { const name = (JSON.parse(key) as [string])[0]; named.set(name, [...named.get(name) ?? [], [key, table]]); }
     hearing((name, args, other, answer) => {
       for (const [key, { fixed, rows }] of named.get(name) ?? []) {
-        if (key !== JSON.stringify([name, other ?? null, fixed.map((arg, index) => arg === undefined ? null : args[index] ?? null)])) continue;
+        // The same function asked with more arguments or fewer is another question.
+        if (args.length !== fixed.length || key !== JSON.stringify([name, other ?? null, fixed.map((arg, index) => arg === undefined ? null : args[index] ?? null)])) continue;
         const given = args.filter((_, index) => fixed[index] === undefined).map(plain), said = plain(answer);
         if (said !== undefined && !given.includes(undefined)) rows.set(given.join(", "), `<<${[...given, said].join(", ")}>>`);
       }
